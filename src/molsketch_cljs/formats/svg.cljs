@@ -125,44 +125,86 @@
   (reduce (fn [style property]
             (let [value (get attrs property)
                   keyword-value (some-> value str str/lower-case)]
-              (if (or (nil? value)
-                      (#{"inherit" "unset"} keyword-value)
-                      (and (= :color property) (= "currentcolor" keyword-value)))
-                style
-                (assoc style property value))))
+              (cond
+                (or (nil? value)
+                    (#{"inherit" "unset"} keyword-value)
+                    (and (= :color property) (= "currentcolor" keyword-value))) style
+                (= :color property) (if (translucent-colour value) (assoc style property value) (dissoc style property))
+                (= "currentcolor" keyword-value) (assoc style property "currentColor")
+                :else (dissoc style property))))
           inherited [:color :fill :stroke]))
 
-(defn- resolve-current-colour [attrs style properties]
+(defn- resolve-current-colour [attrs style properties restore-current-colour?]
   (reduce (fn [attrs property]
             (if (= "currentcolor" (some-> (get style property) str str/lower-case))
               (let [colour (:color style)]
-                (assoc attrs property (or (when (translucent-colour colour) colour)
-                                          "currentColor")))
+                (cond
+                  colour (assoc attrs property colour)
+                  restore-current-colour? (assoc attrs property "currentColor")
+                  :else attrs))
               attrs))
           attrs properties))
 
+(defn- paint-contexts [tree]
+  (letfn [(index [refs node inherited]
+            (if (svg-element? node)
+              (let [[_ attrs & children] node
+                    refs (if-let [id (:id attrs)] (assoc refs id [node inherited]) refs)
+                    style (paint-style inherited attrs)]
+                (reduce #(index %1 %2 style) refs children))
+              (if (sequential? node) (reduce #(index %1 %2 inherited) refs node) refs)))]
+    (index {} tree {})))
+
+(defn- copy-without-ids [tree]
+  (walk/postwalk (fn [node] (if (svg-element? node) (update node 1 dissoc :id) node)) tree))
+
+(defn- translucent-current-colour? [tree]
+  (some #(and (svg-element? %) (translucent-colour (get-in % [1 :color])))
+        (tree-seq sequential? seq tree)))
+
 (defn- inherited-paints [tree]
-  (let [reused (into #{} (keep (fn [node]
-                                (when (and (svg-element? node) (= :use (first node)))
-                                  (let [attrs (second node)]
-                                    (some-> (or (:href attrs) (:xlink-href attrs)) (subs 1))))))
-                     (tree-seq sequential? seq tree))]
-    (letfn [(visit [node inherited]
+  (let [contexts (paint-contexts tree)
+        variants (volatile! {})
+        definitions (volatile! [])]
+    (letfn [(use-variant [attrs style visiting]
+              (let [href (or (:href attrs) (:xlink-href attrs))
+                    id (when (and href (str/starts-with? href "#")) (subs href 1))]
+                (when-let [[target origin] (and (not (visiting id)) (contexts id))]
+                  (when (not= style origin)
+                    (let [key [id style]]
+                      (if-let [known (find @variants key)]
+                        (val known)
+                        ;; <use> inherits from the placement. Share the original
+                        ;; when the portable paint is the same in both contexts.
+                        (let [at-origin (visit target origin visiting)
+                              at-use (visit target style visiting)
+                              replacement (when (not= at-origin at-use)
+                                            (let [alias (str "molsketch-painted-use-" (count @definitions))]
+                                              (vswap! definitions conj (assoc-in (copy-without-ids at-use) [1 :id] alias))
+                                              (str "#" alias)))]
+                          (vswap! variants assoc key replacement)
+                          replacement)))))))
+            (visit [node inherited visiting]
               (if (svg-element? node)
                 (let [[tag attrs & children] node
-                      ;; A <use> target inherits from its caller. Only resolve
-                      ;; the colours declared within the reused subtree.
-                      style (paint-style (if (reused (:id attrs)) {} inherited) attrs)
+                      style (paint-style inherited attrs)
+                      visiting (cond-> visiting (:id attrs) (conj (:id attrs)))
                       attrs (cond
-                              (painted-elements tag) (resolve-current-colour attrs style paint-properties)
+                              (painted-elements tag)
+                              (resolve-current-colour attrs style paint-properties (= tag :tspan))
+
                               (= tag :stop) (resolve-current-colour attrs (assoc style :stop-color (:stop-color attrs))
-                                                                    [:stop-color])
+                                                                    [:stop-color] false)
+                              (= tag :use) (if-let [href (use-variant attrs style visiting)]
+                                             (assoc attrs :href href)
+                                             attrs)
                               :else attrs)]
                   ;; Pass authored styles to children, including tspans whose
                   ;; own colour can override a transparent parent text run.
-                  (into [tag attrs] (map #(visit % style)) children))
-                (if (sequential? node) (mapv #(visit % inherited) node) node)))]
-      (visit tree {}))))
+                  (into [tag attrs] (map #(visit % style visiting)) children))
+                (if (sequential? node) (mapv #(visit % inherited visiting) node) node)))]
+      (let [tree (visit tree {} #{})]
+        [(when (seq @definitions) (into [:defs] @definitions)) tree]))))
 
 (defn- portable-paints [tree]
   (let [paints (volatile! {})
@@ -173,11 +215,15 @@
                                  (str "molsketch-solid-paint-" (count @paints)))]
                       (vswap! paints assoc colour id)
                       (str "url(#" id ")")))
-        tree (walk/postwalk
+        [variants tree] (if (translucent-current-colour? tree) (inherited-paints tree) [nil tree])
+        [variants tree] (walk/postwalk
               (fn [node]
                 (if (and (vector? node) (map? (second node)))
                   (let [[tag attrs] node
-                        attrs (portable-opacity attrs)]
+                        attrs (portable-opacity attrs)
+                        ;; Inkscape can skip instances when only some links use XLink.
+                        attrs (cond-> attrs (and (= tag :use) (:href attrs))
+                                (assoc :xlink-href (:href attrs)))]
                     (assoc node 1
                            (if (= tag :stop)
                              (portable-stop attrs)
@@ -189,8 +235,9 @@
                                          attrs))
                                      attrs paint-properties))))
                   node))
-              (inherited-paints tree))]
-    [(when (seq @paints) (into [:defs] (map solid-gradient) (sort-by val @paints))) tree]))
+              [variants tree])]
+    [(when (or variants (seq @paints))
+       (into (or variants [:defs]) (map solid-gradient) (sort-by val @paints))) tree]))
 
 (defn artwork [document {:keys [left top width height]}]
   (let [embedded? (seq (drawing/embedded-artwork-items document))

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="240" height="86" viewBox="0 0 240 86">
+  <defs>
+    <clipPath id="corners">
+      <rect width="20" height="20" rx="3"/>
+    </clipPath>
+    <g id="mark" fill="currentColor" clip-path="url(#corners)">
+      <rect id="body" width="20" height="20"/>
+      <rect x="5" y="5" width="10" height="10" fill="none" stroke="currentColor" stroke-width="3"/>
+      <circle cx="17" cy="17" r="1.5" fill="#c94732"/>
+    </g>
+    <symbol id="tile" viewBox="0 0 20 20" preserveAspectRatio="xMidYMid meet">
+      <use xlink:href="#mark"/>
+    </symbol>
+    <rect id="themed" color="rgba(116,70,173,.5)" width="30" height="20"/>
+  </defs>
+  <rect width="240" height="86" fill="#ffffff"/>
+  <g color="rgba(0,102,204,.5)">
+    <use href="#tile" x="4" y="4" width="36" height="40"/>
+    <use href="#tile" x="47" y="4" width="36" height="40" opacity=".5"/>
+  </g>
+  <use href="#tile" x="90" y="4" width="36" height="40" color="rgba(186,93,20,.5)"/>
+  <use href="#tile" x="133" y="4" width="36" height="40" color="#117733"/>
+  <use href="#tile" x="176" y="4" width="36" height="40" color="transparent"/>
+  <g color="rgba(148,43,99,.5)">
+    <rect id="visible" x="4" y="56" width="30" height="20" fill="currentColor"/>
+  </g>
+  <use href="#visible" x="43" color="#117733"/>
+  <use href="#themed" x="96" y="56" fill="currentColor"/>
+</svg>

@@ -1878,8 +1878,8 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   }
 });
 
-async function changedSvgPixels(page, original, portable, size) {
-  return page.evaluate(async ({ original, portable, size: [width, height] }) => {
+async function changedSvgPixels(page, original, portable, size, tolerance = 0) {
+  return page.evaluate(async ({ original, portable, size: [width, height], tolerance }) => {
     async function pixels(svg) {
       const image = new Image();
       image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
@@ -1892,8 +1892,8 @@ async function changedSvgPixels(page, original, portable, size) {
       return ctx.getImageData(0, 0, width, height).data;
     }
     const [before, after] = await Promise.all([pixels(original), pixels(portable)]);
-    return before.reduce((count, value, index) => count + Number(value !== after[index]), 0);
-  }, { original, portable, size });
+    return before.reduce((count, value, index) => count + Number(Math.abs(value - after[index]) > tolerance), 0);
+  }, { original, portable, size, tolerance });
 }
 
 async function checkVectorClipExport(t, { fixture, filename, sourceSelector, clipCount, fillColours,
@@ -2048,6 +2048,48 @@ test("export translucent SVG fills and strokes with vector chemistry and live la
   emfNotice: "EMF sampled partly transparent SVG solid paint into transparent images. Save SVG to retain the vector artwork.",
   alphaImages: 3, textRuns: ["Translucent fill", "Translucent stroke"], dropAt: [750, 320],
 }));
+
+test("transfer nested SVG symbols with a separate inherited colour for each placement", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const name = "reused-svg-paint.svg";
+  const source = await readFile(new URL(`../fixtures/transfer/${name}`, import.meta.url), "utf8");
+  await tool("Benzene");
+  await click(255, 300);
+  await countBonds(6);
+  await tool("Select");
+  const placement = await page.evaluateHandle(({ name, source }) => {
+    const data = new DataTransfer();
+    data.items.add(new File([source], name, { type: "image/svg+xml" }));
+    return data;
+  }, { name, source });
+  const [clientX, clientY] = await point([690, 310]);
+  await canvas.dispatchEvent("drop", { dataTransfer: placement, clientX, clientY });
+  await placement.dispose();
+  const artwork = canvas.locator("[data-svg-artwork]");
+  await artwork.locator('use[x="176"]').waitFor({ state: "attached" });
+  await click(1000, 580);
+
+  const saved = await saveChainFixture(page, tools, "benzene-with-reused-svg-paint", "svg");
+  const figure = await page.evaluate(output => {
+    const root = new DOMParser().parseFromString(output, "image/svg+xml").documentElement;
+    const artwork = root.querySelector("[data-svg-artwork] svg");
+    for (const defs of Array.from(root.children).filter(element => element.localName === "defs")) {
+      artwork.prepend(defs.cloneNode(true));
+    }
+    artwork.setAttribute("width", "240");
+    artwork.setAttribute("height", "86");
+    return new XMLSerializer().serializeToString(artwork);
+  }, saved.buffer.toString());
+  // Solid gradients and flat CSS colours can round differently at antialiased edges.
+  assert.ok(await changedSvgPixels(page, source, figure, [480, 172], 2) < 48);
+  assert.equal(await changedSvgPixels(page, source, figure, [480, 172], 10), 0);
+
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText("Opened " + saved.name, { exact: false }).waitFor();
+  await countBonds(6);
+  await artwork.locator('use[x="176"]').waitFor({ state: "attached" });
+});
 
 test("export isolated SVG group opacity with vector chemistry and live labels", t => checkVectorClipExport(t, {
   fixture: "group-opacity-artwork.svg", filename: "Benzene with overlapping panels",
