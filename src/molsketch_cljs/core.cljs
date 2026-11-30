@@ -3970,7 +3970,7 @@
         (if (> left-room right-room) 6 (- canvas-width width 6))))))
 
 (defn- selection-popover-style [[canvas-width canvas-height :as size] [left top _ bottom :as toolbar]
-                                artwork ink face-centre width preferred-height dock?]
+                                artwork ink selection face-centre width preferred-height dock?]
   (let [width (max 0 (min width (- canvas-width 12)))
         height (max 0 (min preferred-height (- canvas-height 12)))
         room-below (- canvas-height bottom 11)
@@ -3979,15 +3979,21 @@
         left-edge (min left (- canvas-width width 6))
         preferred-top (if below? (+ bottom 5) (- top height 5))
         preferred {:left left-edge :top (max 6 (min preferred-top (- canvas-height height 6))) :max-height height}
-        locate (fn [boxes]
+        ;; A short action menu can fit where a longer list would show only one command.
+        readable-height (if (<= preferred-height 80) 46 72)
+        locate (fn [boxes minimum-height]
                  (let [boxes (cond-> boxes face-centre (conj face-centre))
                        position (clear-inline-controls size preferred [width height] toolbar boxes
-                                                       {:minimum-height 72 :top-positioned? true})]
+                                                       {:minimum-height minimum-height :top-positioned? true})]
                    (when (:max-width position) position)))
-        clear (locate @artwork)
+        clear (locate @artwork readable-height)
         position (if (and clear (>= (:max-height clear) height))
                    clear
-                   (or (locate @ink) clear
+                   (or (locate @ink readable-height) clear
+                       ;; Keep the selected item and the menu trigger visible when space is tight.
+                       (locate @selection readable-height)
+                       (locate [] readable-height)
+                       (locate [] 46)
                        (when-let [left (side-of-face canvas-width width face-centre)]
                          (assoc preferred :left left))))]
     (merge {:width width :left (- (if position (:left position) left-edge) left) :right "auto"}
@@ -4001,9 +4007,9 @@
 
 (defonce ^:private selection-popover-cache (js/WeakMap.))
 
-(defn- selection-popover-styles [{:keys [size view]} document toolbar obstacles grips face-centre]
+(defn- selection-popover-styles [{:keys [size view]} document toolbar bounds obstacles grips face-centre]
   ;; Hover changes neither the placement nor the artwork the menus need to clear.
-  (let [layout [size view toolbar grips face-centre]
+  (let [layout [size view toolbar bounds grips face-centre]
         [previous styles] (.get selection-popover-cache document)]
     (if (= layout previous)
       styles
@@ -4011,7 +4017,8 @@
             artwork (delay (mapv screen obstacles))
             ink (delay (let [fills (map (comp v/points-box :points) (ring-fills/layers document))]
                          (mapv screen (concat (formatting-ink document) fills grips))))
-            styles (memoize (partial selection-popover-style size toolbar artwork ink (some-> face-centre screen)))]
+            selection (delay (mapv screen (conj grips bounds)))
+            styles (memoize (partial selection-popover-style size toolbar artwork ink selection (some-> face-centre screen)))]
         (.set selection-popover-cache document [layout styles])
         styles))))
 
@@ -5879,7 +5886,7 @@
                         :else (:max-width position width))
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
-            menu-style (selection-popover-styles state document toolbar obstacles grips face-centre)]
+            menu-style (selection-popover-styles state document toolbar bounds obstacles grips face-centre)]
         [selection-toolbar
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
           :class (str "inline-text-tools canvas-options selection-toolbar"

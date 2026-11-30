@@ -10779,6 +10779,68 @@ test("keep a tightly fitted ecdysteroid visible while rotating its tail", async 
   assert.equal((await save("smiles")).buffer.toString(), original);
 });
 
+test("switch and dismiss crowded selection menus from their own toolbar", async t => {
+  const { page, canvas, tools } = await drawing(t, {
+    viewport: { width: 360, height: 260 }, hasTouch: true,
+  });
+  const name = "spaced-reaction-mechanism.cdxml";
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/transfer", name));
+  await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+  const geometry = await lineGeometry(canvas);
+  const view = await canvasMatrix(canvas);
+  const point = await canvas.locator('[data-bond="10"] line').first().evaluate(line => {
+    const { x, y } = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [x, y];
+  });
+  await page.mouse.click(...point);
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const trigger = name => toolbar.locator(`summary[aria-label="${name}"]`);
+  const options = toolbar.getByRole("menu", { name: "Selection options", exact: true });
+  const reaction = toolbar.getByRole("menu", { name: "Reaction", exact: true });
+  const colour = toolbar.getByRole("group", { name: "Selection colour", exact: true });
+  const area = await canvas.boundingBox();
+  async function verifyMenu(panel) {
+    await panel.waitFor();
+    const box = await panel.boundingBox();
+    const bar = await toolbar.boundingBox();
+    assert.ok(box.x >= area.x && box.x + box.width <= area.x + area.width);
+    assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height);
+    assert.ok(box.x + box.width <= bar.x || box.x >= bar.x + bar.width ||
+      box.y + box.height <= bar.y || box.y >= bar.y + bar.height,
+      "The menu leaves its toolbar visible and reachable");
+    assert.ok(point[0] < box.x || point[0] > box.x + box.width || point[1] < box.y || point[1] > box.y + box.height,
+      "The menu leaves the selected bond visible");
+    return box;
+  }
+
+  await trigger("Selection options").click();
+  assert.ok((await verifyMenu(options)).height >= 72, "Several commands remain visible without scrolling");
+  await screenshot(page, "short-pane-selection-options-beside-toolbar.png");
+  await trigger("Reaction").click();
+  await options.waitFor({ state: "hidden" });
+  await verifyMenu(reaction);
+  await trigger("Reaction").click();
+  await reaction.waitFor({ state: "hidden" });
+
+  await trigger("Selection colour").tap();
+  await verifyMenu(colour);
+  await trigger("Selection colour").tap();
+  await colour.waitFor({ state: "hidden" });
+
+  await trigger("Selection options").press("ArrowDown");
+  await verifyMenu(options);
+  const last = options.getByRole("menuitem").last();
+  await page.keyboard.press("End");
+  assert.equal(await last.evaluate(button => button === document.activeElement), true);
+  assert.ok(await options.evaluate(panel => panel.scrollTop > 0));
+  await last.press("Escape");
+  await options.waitFor({ state: "hidden" });
+  assert.equal(await trigger("Selection options").evaluate(button => button === document.activeElement), true);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  assert.deepEqual(await canvasMatrix(canvas), view);
+});
+
 test("keep open selection menus clear of a tightly fitted ecdysteroid", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 480, height: 420 } });
   const source = resolve(import.meta.dirname, "../fixtures/transfer/standalone-ecdysteroid.cdxml");
