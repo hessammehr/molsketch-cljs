@@ -67788,6 +67788,100 @@ test("keep a carried reagent clear of a frame when dragging a reaction intermedi
   }
 });
 
+test("refit a reaction arrow through the old position of its carried reagent", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const source = [180, 280], intermediate = [520, 280], product = [860, 280];
+  for (const [ring, position] of [["Benzene", source], ["Ring", intermediate], ["5-ring", product]]) {
+    await tool(ring);
+    await click(...position);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag(source, intermediate);
+  await drag(intermediate, product);
+  await tool("Select");
+  await page.mouse.move(...await point([350, 325]));
+  await canvas.press("o");
+  const water = canvas.locator("text").filter({ hasText: /^(OH2|H2O)$/ });
+  await water.waitFor();
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const midpoint = await shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  await page.mouse.move(...midpoint);
+  await canvas.press("r");
+  await scheme.getByRole("button", { name: "Below arrow", exact: true }).click();
+  await page.mouse.click(...await svgGlyphPoint(water));
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await scheme.waitFor({ state: "detached" });
+  await click(1050, 590);
+  const save = format => saveChainFixture(page, tools, "move-past-carried-reagent", format);
+  const initial = (await save("cdx")).buffer;
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "c1ccccc1>O>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+  const pathData = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
+  const before = await pathData();
+  const originalBonds = await lineGeometry(canvas);
+  const originalBox = await svgScreenBox(water);
+  const originalWater = await water.evaluate(mark => [mark.getAttribute("x"), mark.getAttribute("y")]);
+  const move = async () => {
+    await page.keyboard.down("Control");
+    await page.mouse.move(...await point(intermediate));
+    await page.mouse.down();
+    await page.mouse.move(...await point([520, 370]), { steps: 7 });
+    await page.waitForFunction(old => [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')]
+      .slice(0, 2).every((shaft, index) => shaft.getAttribute("d") !== old[index]), before, { timeout: 2000 });
+  };
+  const release = async () => {
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+  };
+  const clearance = async (box = null) => {
+    box ??= await svgScreenBox(water);
+    return shafts.evaluateAll((paths, box) => Math.min(...paths.flatMap(path => Array.from({ length: 151 }, (_, i) => {
+      const p = path.getPointAtLength(path.getTotalLength() * i / 150).matrixTransform(path.getScreenCTM());
+      return Math.hypot(Math.max(box.x - p.x, 0, p.x - box.x - box.width),
+        Math.max(box.y - p.y, 0, p.y - box.y - box.height));
+    }))), box);
+  };
+
+  await move();
+  const updated = await pathData();
+  const moved = await lineGeometry(canvas);
+  assert.deepEqual(moved.slice(0, 9), originalBonds.slice(0, 9));
+  assert.notDeepEqual(moved.slice(9, 15), originalBonds.slice(9, 15));
+  assert.deepEqual(moved.slice(15), originalBonds.slice(15));
+  assert.equal(await clearance(originalBox), 0, "An arrow passes through the old reagent box");
+  assert.notDeepEqual(await water.evaluate(mark => [mark.getAttribute("x"), mark.getAttribute("y")]), originalWater);
+  assert.ok(await clearance() > 2, "The carried water clears both shafts");
+  await screenshot(page, "move-past-carried-reagent.png");
+  await canvas.press("Escape");
+  await release();
+  assert.deepEqual((await save("cdx")).buffer, initial);
+
+  await move();
+  await release();
+  assert.deepEqual(await pathData(), updated);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await pathData(), updated);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await water.waitFor();
+    assert.ok(await clearance() > 2);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("drag a drawn reagent onto a reaction step and transfer it to the next step", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Benzene", 180, 310], ["Ring", 510, 310], ["5-ring", 840, 310], ["Benzene", 540, 148]]) {

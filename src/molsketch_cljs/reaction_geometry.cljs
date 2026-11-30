@@ -116,8 +116,14 @@
 (defn- fit-arrow [arrow [from to :as ends]]
   (if (curved-path? arrow) (m/fit-arrow-ends arrow ends) (assoc arrow :from from :to to)))
 
-(defn- arrow-obstructed? [document boxes source product {:keys [from to] :as arrow}]
-  (let [margin (* 0.25 (get-in document [:style :bond-length]))]
+(defn- stationary-molecule-boxes [boxes carried-atoms]
+  (if (seq carried-atoms)
+    (remove (fn [[atoms _]] (every? carried-atoms atoms)) boxes)
+    boxes))
+
+(defn- arrow-obstructed? [document boxes source product {:keys [from to] :as arrow} & [carried-atoms]]
+  (let [margin (* 0.25 (get-in document [:style :bond-length]))
+        boxes (stationary-molecule-boxes boxes carried-atoms)]
     (if (curved-path? arrow)
       (let [style (drawing/style document arrow)
             segments (into [] (mapcat #(partition 2 1 (curves/samples %)))
@@ -129,12 +135,12 @@
       (obstructed? boxes source product from to margin))))
 
 (defn- check-arrow-fit [document boxes source product arrow
-                        {:keys [carried-objects stationary-arrows molecule-obstructed? obstacle-boxes]}]
+                        {:keys [carried-objects carried-atoms stationary-arrows molecule-obstructed? obstacle-boxes]}]
   (cond
     (nil? arrow) {:arrow nil :error (if (and source product) "Leave more space between the molecules"
                                        "Leave more space between the molecule and the free arrow tip")}
     (if molecule-obstructed? (molecule-obstructed? arrow)
-      (arrow-obstructed? document (or obstacle-boxes boxes) source product arrow))
+      (arrow-obstructed? document (or obstacle-boxes boxes) source product arrow carried-atoms))
     {:arrow nil :error (if (curved-path? arrow) "The curved arrow would cross a molecule"
                            "Another molecule is between the arrow ends")}
     :else
@@ -1978,8 +1984,10 @@
                     (or (nil? updated) (= arrow updated))))]
     (loop [plans plans, stationary stationary, settled {}]
       (let [captions (into #{} (mapcat :captions) plans)
+            reagents (into #{} (comp (mapcat :rows) cat (keep (fn [[kind id]] (when (= :nodes kind) id)))) plans)
             propose (fn [{:keys [id carried] :as plan} other-arrows]
                       (fit plan {:carried-objects (into captions carried)
+                                 :carried-atoms reagents
                                  :stationary-arrows (apply dissoc (into stationary other-arrows) (contacts id))}))
             candidates (into {} (map (fn [plan] [(:id plan) (propose plan nil)])) plans)
             fits (if (and (next plans) (not-any? (partial parked? candidates) plans))
@@ -1989,7 +1997,7 @@
             [parked pending] ((juxt filter remove) (partial parked? fits) plans)
             parked-ids (map :id parked)]
         ;; Treat future positions as provisional. A step that keeps its old
-        ;; shaft also keeps its old caption in the clearance check.
+        ;; shaft also keeps its old conditions in the clearance check.
         (if (and (seq parked) (seq pending))
           (recur pending (into stationary (select-keys original-ink parked-ids))
                  (into settled (select-keys fits parked-ids)))
@@ -2194,7 +2202,7 @@
 
 (defn- refit-stationary-arrow [before document previous-boxes boxes {:keys [arrow source product] :as plan} clearance]
   (let [existing ((arrow-molecule-contacts before previous-boxes arrow) arrow)
-        contacts (arrow-molecule-contacts document boxes arrow)
+        contacts (arrow-molecule-contacts document (stationary-molecule-boxes boxes (:carried-atoms clearance)) arrow)
         new-contacts #(set/difference (contacts %) existing)
         clearance (assoc clearance :molecule-obstructed? (comp seq new-contacts))
         fit #(check-arrow-fit document boxes source product % clearance)
@@ -2303,7 +2311,7 @@
                                  (and resizing? ink-only? (or stroke-only? (curved-path? arrow)))
                                  (refit-stationary-arrow before document @previous-boxes @boxes plan clearance)
                                  resizing? (resized-arrow before document (:boxes plan) plan clearance)
-                                 (or (not (arrow-obstructed? document @boxes source product arrow))
+                                 (or (not (arrow-obstructed? document @boxes source product arrow (:carried-atoms clearance)))
                                      (and separator-ink?
                                           (not (arrow-gained-contact? before document @previous-boxes @boxes arrow))))
                                  {:arrow arrow})]

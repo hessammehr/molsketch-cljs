@@ -1088,6 +1088,46 @@
     (is (= right (get-in blocked [:document :objects 11])))
     (is (= condition (get-in blocked [:document :objects 12])))))
 
+(deftest following-shafts-clear-moving-and-stationary-reagents
+  (let [incoming {:kind :arrow :from [71.2 100] :to [172.8 100]}
+        outgoing {:kind :arrow :from [201.2 100] :to [304.8 100]}
+        base (-> m/blank
+                 (assoc :nodes {1 {:pos [50 100]} 2 {:pos [64 100]}
+                                3 {:pos [180 100]} 4 {:pos [194 100]}
+                                5 {:pos [312 100]} 6 {:pos [326 100]}}
+                        :objects {10 incoming 11 outgoing})
+                 (connected 7 [[1 2] [3 4] [5 6]]))
+        first-step {:reactants [[1 2]] :products [[3 4]] :arrows [10] :follow-participants? true}
+        next-step {:reactants [[3 4]] :products [[5 6]] :arrows [11] :follow-participants? true}
+        start (fn [drawing first-step next-step] (first (reactions/save-scheme drawing nil [first-step next-step])))
+        move #(arrange/translation % #{[:nodes 3] [:nodes 4]} [0 52])
+        shafts #(get-in % [:document :objects])
+        nominal (shafts (move (start base first-step next-step)))
+        midpoint (fn [{:keys [from to]}] (v/scale (v/translate from to) 0.5))
+        reagent {:elem :O :pos (midpoint (nominal 10))}
+        drawing (assoc-in base [:nodes 12] reagent)
+        condition [{:atoms [12]}]
+        own (assoc first-step :below condition)
+        other (assoc next-step :below condition)
+        carried (move (start drawing own next-step))
+        shared (move (start drawing own other))
+        [x y] (midpoint (nominal 11))
+        frame (assoc (shapes/from-corners :rectangle [(- x 2) (- y 5)] [(+ x 2) (+ y 5)]) :filled? true)
+        parked (move (start (assoc-in drawing [:objects 13] frame) first-step other))]
+    (is (not= incoming (nominal 10)))
+    (is (not= outgoing (nominal 11)))
+    (is (= nominal (shafts carried)))
+    (is (nil? (:blocked? carried)))
+    (is (not= reagent (get-in carried [:document :nodes 12])))
+    (let [{:keys [from to]} (nominal 10)]
+      (is (not (v/segment-intersects-box? from to (drawing/bounds (:document carried) #{12} [])))))
+    (is (= #{10} (:blocked-arrows shared)))
+    (is (= incoming ((shafts shared) 10)))
+    (is (= reagent (get-in shared [:document :nodes 12])))
+    (is (= #{10 11} (:blocked-arrows parked)))
+    (is (= {10 incoming 11 outgoing 13 frame} (shafts parked)))
+    (is (= reagent (get-in parked [:document :nodes 12])))))
+
 (deftest refitting-after-a-bond-edit-checks-the-captions-of-parked-shafts
   (let [incoming {:kind :arrow :from [71.2 100] :to [157.8 100]}
         outgoing {:kind :arrow :from [217.2 100] :to [304.8 100]}
