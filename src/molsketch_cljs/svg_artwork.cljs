@@ -332,7 +332,9 @@
                                (or (attrs "transform-origin") (attrs "transform-box")
                                    (svg-geometry/css-transform? (attrs "transform"))))
                              (filter map? all-nodes))]
-    [:g {:transform (artwork/transform object size)}
+    ;; Give unstyled text the same defaults in the editor and standalone files.
+    [:g (cond-> {:transform (artwork/transform object size)}
+          (some #(= "text" (:name %)) all-nodes) (merge svg-geometry/default-text-style))
      (if css-transforms? (portable-transforms svg size) svg)]))
 
 (defn- painted-polygons [object]

@@ -22,6 +22,8 @@ Choose **PDF**, then **Print / PDF** for the drawing or **Print selection / PDF*
 
 In VectorCraft, use **Copy vector artwork** and paste for an editable group. In Inkscape for Mac, use **Save SVG**, then **File → Import** and choose **Include SVG image as editable object(s) in the current file**. You can also open the saved SVG as its own document.
 
+Embedded SVG text uses Arial or the system sans-serif fallback where the artwork leaves the font unspecified. The same defaults apply on the canvas and in SVG, draw.io, and EMF transfers.
+
 For draw.io Desktop, choose **File → Copy → draw.io** and then **Edit → Paste** in draw.io. Use **Copy selection** for selected artwork. You can also choose **File → Save → draw.io** and open or import the saved `.drawio` file. **Copy → Vector artwork** provides an SVG URL for **Arrange → Insert → Image…**.
 
 Back in Molsketch, open the `.drawio` file or paste its copied cells to recover visible editable chemistry and embedded SVG artwork. Show hidden layers or expand collapsed groups in draw.io to bring their contents over. Cell positions, proportional resizing, and rotation carry over. Atom labels stay upright. If a cell has been stretched or mirrored, Molsketch keeps the editable chemistry proportional and preserves its handedness. The import message reports these adjustments and any omitted diagram items.

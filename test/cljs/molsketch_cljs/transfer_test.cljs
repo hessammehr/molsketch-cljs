@@ -278,12 +278,15 @@
                     "<text style='font: italic oblique 12px Arial;'>C</text></svg>")
         document (svg/read source)
         texts (.getElementsByTagName (xml/parse (svg/write document)) "text")
+        parent (.-parentNode (.-parentNode (.item texts 2)))
         style (fn [index]
                 (mapv #(.getAttribute (.item texts index) %)
                       ["font-style" "font-variant" "font-weight" "font-size" "font-family"]))]
     (is (= ["italic" "small-caps" "400" "14px" "Arial"] (style 0)))
     (is (= ["normal" "normal" "normal" "8pt" "Helvetica"] (style 1)))
     (is (= [nil nil nil nil nil] (style 2)))
+    (is (= "Arial, sans-serif" (.getAttribute parent "font-family")))
+    (is (= "16" (.getAttribute parent "font-size")))
     (is (= :svg-import (get-in document [:warnings 0 :kind])))))
 
 (deftest raster-artwork-retains-its-bytes-and-native-formats-show-a-placeholder

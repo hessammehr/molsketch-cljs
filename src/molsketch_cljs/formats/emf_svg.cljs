@@ -232,8 +232,10 @@
    :marker-start :marker-mid :marker-end :color-interpolation-filters
    :font-family :font-size :font-weight :font-style :text-anchor :text-decoration :visibility :xml-space])
 
+(def default-text-style {:font-size 16 :font-family "Arial, sans-serif"})
+
 (def ^:private default-style
-  {:color "#000000" :fill "#000000" :stroke-width 1 :font-size 16 :font-family "Arial, sans-serif"})
+  (merge {:color "#000000" :fill "#000000" :stroke-width 1} default-text-style))
 
 (defn- inherit [style attrs]
   (merge style (into {} (remove (fn [[_ value]] (= value "inherit"))) (select-keys attrs inherited-style))))

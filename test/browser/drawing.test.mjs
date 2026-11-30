@@ -2654,12 +2654,12 @@ test("edit a carbonyl through an SVG mask and export the open window as vectors"
     const { x, y } = new DOMPoint(18, 13).matrixTransform(svg.getScreenCTM());
     return [x, y];
   });
+  await canvas.click({ position: { x: 570, y: 485 } });
   await page.mouse.click(...painted, { button: "right" });
   const objectOptions = page.getByRole("menu", { name: "Drawing object options", exact: true });
   await objectOptions.waitFor();
   await page.keyboard.press("Escape");
   await objectOptions.waitFor({ state: "detached" });
-  await canvas.click({ position: { x: 570, y: 485 } });
   await page.mouse.click(clientX, clientY, { button: "right" });
   await page.locator(".item-menu").press("2");
   await bond.locator("line").nth(1).waitFor({ state: "attached" });
@@ -79518,6 +79518,8 @@ test("arrange a two-step reaction around an embedded plot, image and formula", a
   const png = [...await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url))];
   await drop("yield.svg", "image/svg+xml", [...Buffer.from(plot)], await at(nominal[7]));
   await canvas.locator("[data-svg-artwork]").waitFor();
+  const plotLabel = canvas.locator("[data-svg-artwork]").getByText("Yield", { exact: true });
+  assert.equal(await plotLabel.evaluate(label => getComputedStyle(label).fontFamily), "Arial, sans-serif");
   await drop("sample.png", "image/png", png, await at(nominal[2]));
   await canvas.locator("[data-raster-artwork]").waitFor();
   await tools.getByLabel("More text tools").click();
@@ -79568,6 +79570,10 @@ test("arrange a two-step reaction around an embedded plot, image and formula", a
   assert.equal(xml.getElementsByTagName("step").length, 2);
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await save("cdx");
   const svg = await save("svg");
+  const rendered = new DOMParser().parseFromString(svg.buffer.toString(), "image/svg+xml");
+  const label = [...rendered.getElementsByTagName("text")].find(text => text.textContent === "Yield");
+  assert.equal(label.parentNode.parentNode.getAttribute("font-family"), "Arial, sans-serif");
+  assert.equal(label.getAttribute("font-size"), "6");
   await tools.getByLabel("File", { exact: true }).click();
   await tool("New drawing");
   await countBonds(0);
