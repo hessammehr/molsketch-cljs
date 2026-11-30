@@ -4075,6 +4075,63 @@ test("paste native ChemDraw text ahead of its graphics previews", async t => {
   await countBonds(33);
 });
 
+test("keep import controls beside the preview and place at the displayed position", async t => {
+  for (const [name, hasTouch, viewport, input] of [
+    ["pointer", false, { width: 960, height: 600 }, "click"],
+    ["touch", true, { width: 280, height: 200 }, "tap"],
+  ]) {
+    await t.test(name, async t => {
+      const { page, canvas, tools, point } = await drawing(t, { viewport, hasTouch, isMobile: hasTouch });
+      const file = tools.getByLabel("File", { exact: true });
+      const options = page.getByRole("toolbar", { name: "Placement options", exact: true });
+      const place = options.getByRole("button", { name: "Place import", exact: true });
+      const cancel = options.getByRole("button", { name: "Cancel import", exact: true });
+      const graphic = canvas.locator("[data-svg-artwork]");
+      async function preview() {
+        await file[input]();
+        const [chooser] = await Promise.all([
+          page.waitForEvent("filechooser"),
+          tools.getByRole("button", { name: "Import…", exact: true })[input](),
+        ]);
+        await chooser.setFiles({ name: "chart.svg", mimeType: "image/svg+xml",
+          buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="48" height="22"><rect x="2" y="2" width="44" height="18" fill="#367d80"/></svg>'),
+        });
+        await graphic.waitFor();
+        await cancel.waitFor();
+      }
+      await preview();
+      const box = await graphic.boundingBox();
+      const controls = await options.boundingBox();
+      const frame = await canvas.boundingBox();
+      assert.ok(controls.y + controls.height <= box.y || box.y + box.height <= controls.y ||
+        controls.x + controls.width <= box.x || box.x + box.width <= controls.x,
+        "the options leave the placement preview uncovered");
+      assert.ok(controls.x >= frame.x && controls.x + controls.width <= frame.x + frame.width);
+      assert.ok(controls.y >= frame.y && controls.y + controls.height <= frame.y + frame.height);
+      await screenshot(page, `import-placement-${name}.png`);
+      if (!hasTouch) {
+        await page.mouse.move(...await point([740, 300]));
+        await page.waitForFunction(() => document.querySelector("[data-template-free-preview] [data-svg-artwork]")
+          ?.getBoundingClientRect().left > 650);
+        assert.deepEqual(await options.boundingBox(), controls, "the controls stay fixed while aiming the artwork");
+      }
+      await cancel[input]();
+      await graphic.waitFor({ state: "detached" });
+      await options.waitFor({ state: "detached" });
+
+      await preview();
+      const intended = await graphic.boundingBox();
+      if (hasTouch) await place.tap();
+      else await canvas.press("Enter");
+      await options.waitFor({ state: "detached" });
+      const placed = await graphic.boundingBox();
+      for (const key of ["x", "y", "width", "height"]) near(placed[key], intended[key], 0.03);
+      await canvas.press("ControlOrMeta+z");
+      await graphic.waitFor({ state: "detached" });
+    });
+  }
+});
+
 test("embed images from Import, drop and paste and retain them in SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const images = canvas.locator("image[data-raster-artwork]");

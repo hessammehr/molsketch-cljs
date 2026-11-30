@@ -76,7 +76,9 @@ Plain MOL and SDF text data groups appear as captions. Edit them with **Text** o
 
 ## Embedded graphics and formulas
 
-Use **File → Import…** to preview placing files into the current drawing. PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. A drag carrying SVG markup or an SVG data URL also places vector artwork. Select the image to move it or use the handles to resize and rotate it. With **Lasso**, start in transparent SVG space and draw around the visible marks to select the diagram. Images save with the drawing.
+Use **File → Import…** to preview placing files into the current drawing. Click the canvas to place at the pointer, or press **Enter** to place the visible preview. On touch, **Place** accepts the preview at its current position. Use **Cancel** or **Esc** to discard it.
+
+PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. A drag carrying SVG markup or an SVG data URL also places vector artwork. Select the image to move it or use the handles to resize and rotate it. With **Lasso**, start in transparent SVG space and draw around the visible marks to select the diagram. Images save with the drawing.
 
 Press **Enter** over an embedded graphic or right-click and choose **Size artwork…** to set its width and height in points. The lock keeps the current proportions. The preview keeps the centre and rotation fixed. Press **Enter** to apply or **Esc** to cancel.
 

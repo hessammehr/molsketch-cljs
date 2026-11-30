@@ -5284,29 +5284,55 @@
         {:description "Circled formal charge"
          :title (if circled? "Use plain formal charges" "Use circled formal charges")}]])))
 
-(defn- placement-controls [{:keys [app-state] :as session} state]
-  (let [{:keys [snap? branch relocate matched? reverse-fusion? share-atom?] :as template} (:template state)
+(defn- placement-controls [{:keys [app-state svg-element] :as session} state]
+  (let [{:keys [snap? branch relocate matched? reverse-fusion? share-atom? placement-bounds] :as template} (:template state)
         importing? (editor/import-placement? state)
-        join? (and snap? (not (:condition-drop (or (:gesture state) (:template-preview state)))))]
+        preview (:template-preview state)
+        join? (and snap? (not (:condition-drop preview)))
+        [canvas-width canvas-height] (:size state)
+        compact? (and importing? (< canvas-width 400) (< canvas-height 132))
+        width (cond (and compact? snap?) 86 compact? 58 snap? 330 :else 192)
+        height (if (or compact? (> width (- canvas-width 12))) 66 36)
+        style (when placement-bounds
+                (assoc (floating-tools-style state placement-bounds width height compact?
+                                             (inline-control-boxes (editor/document state) nil))
+                       :max-width (min width (- canvas-width 12))))]
     (when (or importing? join?)
-      [:div.inline-text-tools.canvas-options {:role "toolbar" :aria-label "Placement options"
-                                               :on-key-down inline-toolbar-navigation!}
+      [:div.inline-text-tools.canvas-options
+       {:class (when importing? (str "import-placement-tools" (when compact? " compact-import-placement")))
+        :role "toolbar" :aria-label "Placement options" :style style
+        :on-key-down inline-toolbar-navigation!
+        :on-mouse-down (when importing? focus-pressed-button!)}
        [:div.tool-controls
         (when importing?
-          [toolbar-button session "Match style" "Shift-M" matched? editor/toggle-import-style
-           {:description "Match drawing style"
+          [:<>
+           ;; On touch the displayed position stays put while reaching for Place.
+           [:button.touch-place-import
+            {:type "button" :aria-label "Place import" :title "Place import (Enter)"
+             :aria-keyshortcuts "Enter"
+             :disabled (or (nil? (:template-point state)) (some? (:error preview)))
+             :on-click #(do (swap! app-state editor/place-template nil) (some-> @svg-element .focus))}
+            (adaptive-label "Place" [tool-icons/icon :apply])]
+           [:button {:type "button" :aria-label "Cancel import" :title "Cancel import (Esc)"
+                     :aria-keyshortcuts "Escape"
+                     :on-click #(do (swap! app-state editor/disarm-template) (some-> @svg-element .focus))}
+            [tool-icons/icon :cancel]]])
+        (when importing?
+          [toolbar-button session "Match style" nil matched? editor/toggle-import-style
+           {:description "Match drawing style" :icon :stroke-width
             :title (if matched? "Restore source style (Shift-M)" "Match drawing style (Shift-M)")}])
         (when join?
           (if branch
             [toolbar-button session (if relocate "Cancel move" "Done copying") "Esc" false editor/disarm-template]
             [:<>
-             [toolbar-button session "Choose join site…" nil false #(assoc-in % [:template :site-picker?] true)]
+             [toolbar-button session (if importing? "Join site…" "Choose join site…") nil false
+              #(assoc-in % [:template :site-picker?] true) {:description "Choose join site…" :icon :follow-molecules}]
              (when (editor/template-fusion-available? template)
                [toolbar-button session [tool-icons/icon :reverse-fusion] "X" reverse-fusion?
                 editor/reverse-template-fusion {:description "Reverse fusion"}])
              (when (editor/template-share-available? template)
                [toolbar-button session "Share atom" nil share-atom?
-                editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])]))]])))
+                editor/toggle-template-sharing {:title "Share matching terminal atoms at the join" :icon :overlap}])]))]])))
 
 (defn- selection-edit [{:keys [app-state]} label text icon action & [shortcut]]
   [:button {:type "button" :aria-label label :title (str label " · " (or shortcut text))

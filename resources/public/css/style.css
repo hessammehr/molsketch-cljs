@@ -420,6 +420,15 @@
 :where(.molsketch-editor[data-short-pane]) .editor-status { flex-basis: 24px; font-size: 12px; }
 :where(.molsketch-editor[data-short-pane]) .editor-fit-drawing { height: 22px; }
 :where(.molsketch-editor) .canvas-options { top: 6px; left: 6px; }
+:where(.molsketch-editor) .import-placement-tools .tool-controls { gap: 2px; }
+:where(.molsketch-editor) .import-placement-tools .tool-controls button { min-height: 27px; }
+:where(.molsketch-editor) .import-placement-tools .touch-place-import { display: none; }
+@media (hover: none) {
+  :where(.molsketch-editor) .import-placement-tools .touch-place-import { display: inline-flex; }
+}
+:where(.molsketch-editor) .compact-import-placement .tool-controls button { width: 24px; padding: 2px; justify-content: center; }
+:where(.molsketch-editor) .compact-import-placement :is(.tool-label, kbd) { display: none; }
+:where(.molsketch-editor) .compact-import-placement .tool-compact { display: inline-flex; }
 :where(.molsketch-editor) .selection-toolbar:has(details[open]) { overflow: visible; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }

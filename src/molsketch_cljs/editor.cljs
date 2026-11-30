@@ -2220,8 +2220,10 @@
   (let [molecular? (and (seq (:nodes fragment)) (empty? (:objects fragment)) (empty? (:schemes fragment)))
         snap? (and molecular? (= 1 (count (m/components fragment))) (templates/join-sites? fragment))
         reagent-drop? (and drop-modifiers molecular? (seq (:schemes (document state))))
+        bounds (when-let [box (drawing/bounds fragment)]
+                 (v/offset-box box (v/displacement (arrange/center box) position)))
         state (arm-template state {:name "imported drawing" :fragment fragment :import-source fragment
-                                   :snap? snap? :reagent-drop? reagent-drop?})
+                                   :placement-bounds bounds :snap? snap? :reagent-drop? reagent-drop?})
         snap-after-drop? (and drop-modifiers snap?
                               (template-target (:template state) (target state position) {:shift true}))
         state (cond-> state snap-after-drop? (assoc-in [:template :snap-after-drop?] true))]
