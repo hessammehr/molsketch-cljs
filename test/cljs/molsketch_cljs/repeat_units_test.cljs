@@ -178,6 +178,30 @@
     (is (thrown-with-msg? js/Error #"unsupported native annotations"
                           (repeat-units/save opaque unit {:label "k"})))))
 
+(deftest repeat-removal-command-preserves-chemistry-and-other-annotations
+  (let [input (fs/readFileSync "test/fixtures/native/annotated-repeat-unit.cdxml" "utf8")
+        document (cdxml/read input)
+        [id mark] (first (filter #(= "m" (:repeat-label (second %))) (:objects document)))
+        [other _] (first (filter #(= "n" (:repeat-label (second %))) (:objects document)))
+        interior (mapv #(vector "nodes" %) (sort (repeat-units/inside-atoms mark)))
+        selection #{[:objects id] [:objects other]}
+        context {:document document :selection selection}
+        command {:op "remove-repeat-unit" :items interior}
+        result (agent/execute context command)
+        removed (:document result)]
+    (is (= removed (:document (agent/execute context (assoc command :items [["objects" id]])))))
+    (is (= removed (-> (editor/create document)
+                       (editor/begin-repeat #{[:objects id]})
+                       editor/remove-repeat
+                       editor/document)))
+    (is (= (select-keys document [:nodes :bonds]) (select-keys removed [:nodes :bonds])))
+    (is (= (apply dissoc (:objects document) (:bracket-peers mark)) (:objects removed)))
+    (is (= #{[:objects other]} (:selection result)))
+    (is (thrown-with-msg? js/Error #"single repeat unit"
+                          (agent/execute context {:op "remove-repeat-unit"})))
+    (is (thrown-with-msg? js/Error #"existing repeat unit"
+                          (agent/execute {:document chain :selection unit} {:op "remove-repeat-unit"})))))
+
 (deftest a-label-only-edit-keeps-mixed-bracket-shapes
   (let [square (repeat-units/create chain unit :square "n")
         round (repeat-units/create chain unit :round "n")

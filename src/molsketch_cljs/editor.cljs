@@ -579,7 +579,7 @@
     (cond
       (not editing?) state
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Repeat unit again.")
-      :else (assoc (commit state (m/delete-selection base bracket-items)) :message "Repeat unit removed"))))
+      :else (assoc (commit state (repeat-units/remove-unit base bracket-items)) :message "Repeat unit removed"))))
 
 (defn cancel-nudge [state]
   (cond-> (cancel state)

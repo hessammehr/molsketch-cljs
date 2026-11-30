@@ -31891,6 +31891,55 @@ test("remove one repeat unit by touch without deleting its chemistry", async t =
   }
 });
 
+test("preview and remove a repeat unit through Commands while keeping the user's selection", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 640, height: 465 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const name = "annotated-repeat-unit.cdxml";
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native", name));
+  await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+  await countBonds(8);
+  await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await selectionAction(page, "Atom label").waitFor();
+  const geometry = await lineGeometry(canvas);
+  const erased = canvas.getByText("m", { exact: true });
+  const kept = canvas.getByText("n", { exact: true });
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const read = async label => JSON.parse(await panel.getByRole("textbox", { name: label, exact: true }).inputValue());
+  const before = await read("Drawing snapshot");
+  assert.equal(before.selection.length, 1);
+  assert.equal(before.selection[0][0], "nodes");
+  const mark = before.objects.find(object => object["repeat-label"] === "m");
+  const remaining = before.objects.filter(object => !mark["bracket-peers"].includes(object.id));
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision, commands: [{ op: "remove-repeat-unit", items: [["objects", mark.id]] }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  const afterImage = panel.getByRole("img", { name: "After commands" });
+  await afterImage.waitFor();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const preview = await read("Preview snapshot");
+  assert.deepEqual(preview.objects, remaining);
+  assert.deepEqual(preview.selection, before.selection);
+  assert.deepEqual(preview.nodes, before.nodes);
+  assert.deepEqual(preview.bonds, before.bonds);
+  await erased.waitFor();
+  await screenshot(page, "remove-repeat-unit-command-preview.png");
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await erased.waitFor({ state: "detached" });
+  assert.deepEqual((await read("Drawing snapshot")).selection, before.selection);
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  await kept.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await erased.waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await erased.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await saveChainFixture(page, tools, "command-repeat-after-removal", "cdxml");
+});
+
 test("define a named R-group from a drawn query and two detached alternatives", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const group = canvas.locator("[data-alternative-frame]");

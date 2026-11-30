@@ -34,6 +34,11 @@
       (throw (ex-info "Select a single repeat unit" {})))
     (some->> (first peers) seq (sort) (mapv (:objects document)))))
 
+(defn remove-unit [document selection]
+  (if-let [mark (first (selected-unit document selection))]
+    (m/delete-selection document (into #{} (map #(vector :objects %)) (:bracket-peers mark)))
+    (throw (ex-info "Select an existing repeat unit" {}))))
+
 (defn settings [marks]
   (if-let [{:keys [bracket-type repeat-label repeat-connectivity]} (first marks)]
     {:shape (if (every? #(= bracket-type (:bracket-type %)) marks) bracket-type :mixed)

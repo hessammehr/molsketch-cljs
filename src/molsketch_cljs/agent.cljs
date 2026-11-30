@@ -434,6 +434,7 @@
    "insert-intermediate" [:id :arrow :atom]
    "unlink-reaction-participant" [:arrow :atom]
    "repeat-unit" [:items :shape :label :connectivity]
+   "remove-repeat-unit" [:items]
    "aromatic" [:mode :items] "style-aromatic-circle" [:at :radius :line-width :color] "restore-aromatic-orders" [:items]
    "template" [:name :at :atom :bond :anchor :edge :side :reverse :angle :atoms :bonds :attachment :share-atom :allow-overlap]
    "hydrogens" [:mode :items]
@@ -1279,8 +1280,10 @@
                               (assoc :shape (choice (:shape command) repeat-units/shapes "bracket shape"))
                               (contains? command :connectivity)
                               (assoc :connectivity (choice (:connectivity command) repeat-units/connectivities "repeat connectivity"))))
-      "delete" (let [document (construction/delete-items document (targets context command))]
-                 (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
+      ("remove-repeat-unit" "delete")
+      (let [remove-items (if (= op "remove-repeat-unit") repeat-units/remove-unit construction/delete-items)
+            document (remove-items document (targets context command))]
+        (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
       "insert" (let [text (:text command)]
                  (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")
                  (when (contains? command :match-style)
