@@ -2376,7 +2376,7 @@ test("round-trip a reaction through draw.io vector image cells", async t => {
   await status.getByText(`Opened ${download.name}`, { exact: false }).waitFor({ timeout: 5000 });
   await countBonds(12);
   await canvas.locator("[data-ring-fill]").waitFor();
-  await canvas.getByText("H₂O", { exact: true }).waitFor();
+  await canvas.locator("text").filter({ hasText: /^H2O$/ }).waitFor();
   const original = await lineGeometry(canvas);
   assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
 
@@ -56666,7 +56666,12 @@ test("link a two-step reaction by clicking its molecules", async t => {
     await tools.locator("input[type=file]").setInputFiles(saved);
     await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
     await countBonds(18);
-    await canvas.locator("text").filter({ hasText: /^H[2₂], 2 equiv$/ }).waitFor();
+    const caption = canvas.locator("text").filter({ hasText: /^H2, 2 equiv$/ });
+    const [body, subscript] = await caption.locator("tspan").evaluateAll(spans => spans.map(span =>
+      [span.textContent, Number(span.getAttribute("y")), Number(span.getAttribute("font-size"))]));
+    assert.equal(subscript[0], "2");
+    near(subscript[1] - body[1], 2.3, 0.01);
+    near(subscript[2] / body[2], 0.75, 1e-5);
     assert.equal(await shafts.count(), 2);
     assert.equal((await save("click-route-reopened", "smiles")).buffer.toString().trim(), original);
   }
@@ -65687,7 +65692,7 @@ test("place a condition directly on each step of a drawn route", async t => {
   await entry.fill("K₂CO₃");
   await textSettings(dialog);
   await dialog.getByRole("combobox", { name: "Condition position" }).selectOption("below");
-  const carbonateDraft = canvas.locator("text").filter({ hasText: /^K₂CO₃$/ });
+  const carbonateDraft = canvas.locator("text").filter({ hasText: /^K2CO3$/ });
   await singleDraft(carbonateDraft, "K₂CO₃");
   const [, secondArrowY] = await onShaft(1);
   await page.waitForFunction(y =>
@@ -70625,8 +70630,24 @@ test("resize a drawn reaction route without bringing its conditions onto the sha
   const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });
   const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
   const initial = await lineGeometry(canvas);
-  const boxes = async () => Promise.all([/^H[₂2], Pd\/C$/, "EtOH, 25 °C", "Heat"].map(caption =>
-    canvas.getByText(caption, { exact: true }).boundingBox()));
+  const boxes = () => Promise.all([/^H2, Pd\/C$/, "EtOH, 25 °C", "Heat"].map(caption =>
+    canvas.locator("text").filter({ hasText: caption }).evaluate(text => {
+      // WebKit's SVG bounding box includes the full font extents of each tspan.
+      const context = document.createElement("canvas").getContext("2d");
+      const ink = Array.from(text.querySelectorAll("tspan")).flatMap(span => {
+        const style = getComputedStyle(span);
+        context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const { actualBoundingBoxAscent, actualBoundingBoxDescent, actualBoundingBoxLeft, actualBoundingBoxRight } =
+          context.measureText(span.textContent);
+        const x = Number(span.getAttribute("x")), y = Number(span.getAttribute("y"));
+        const transform = span.getScreenCTM();
+        return [x - actualBoundingBoxLeft, x + actualBoundingBoxRight].flatMap(
+          xx => [y - actualBoundingBoxAscent, y + actualBoundingBoxDescent]
+            .map(yy => new DOMPoint(xx, yy).matrixTransform(transform).y));
+      });
+      const y = Math.min(...ink);
+      return { y, height: Math.max(...ink) - y };
+    })));
   const bottom = box => box.y + box.height;
   const turnedClearances = async () => {
     const [closer, farther, above] = await boxes();
@@ -73959,19 +73980,14 @@ test("draw and export a reductive amination with a co-reactant", async t => {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles({ name: `reductive-amination.${format}`, mimeType: "application/octet-stream", buffer });
     await countBonds(27);
-    if (format !== "svg") {
-      const caption = canvas.locator("text").filter({ hasText: `${sign}H2O` });
-      await caption.waitFor();
-      const runs = await caption.locator("tspan").evaluateAll(spans => spans.map(span =>
-        [span.textContent, Number(span.getAttribute("y")), Number(span.getAttribute("font-size"))]));
-      assert.deepEqual(runs.map(([text]) => text), [`${sign}H`, "2", "O"]);
-      assert.equal(runs[0][1], runs[2][1]);
-      assert.ok(runs[1][1] > runs[0][1] && runs[1][2] < runs[0][2]);
-      await canvas.locator("text").filter({ hasText: "H2 / Pd" }).waitFor();
-    } else {
-      await canvas.getByText("−H₂O", { exact: true }).waitFor();
-      await canvas.getByText("H₂ / Pd", { exact: true }).waitFor();
-    }
+    const caption = canvas.locator("text").filter({ hasText: `${sign}H2O` });
+    await caption.waitFor();
+    const runs = await caption.locator("tspan").evaluateAll(spans => spans.map(span =>
+      [span.textContent, Number(span.getAttribute("y")), Number(span.getAttribute("font-size"))]));
+    assert.deepEqual(runs.map(([text]) => text), [`${sign}H`, "2", "O"]);
+    assert.equal(runs[0][1], runs[2][1]);
+    assert.ok(runs[1][1] > runs[0][1] && runs[1][2] < runs[0][2]);
+    await canvas.locator("text").filter({ hasText: "H2 / Pd" }).waitFor();
     assert.deepEqual((await exportDrawing("smiles")).toString().trim().split(/\r?\n/), expected);
   }
 });
@@ -73999,7 +74015,7 @@ test("edit restored plus-sign roles after ChemDraw re-saves either format", asyn
       mimeType: "application/octet-stream", buffer });
     await countBonds(27);
     await plus.waitFor();
-    const captions = filename === "styled-reaction-captions.cdx" ? ["–H2O", "H2 / Pd"] : ["−H₂O", "H₂ / Pd"];
+    const captions = [filename === "styled-reaction-captions.cdx" ? "–H2O" : "−H2O", "H2 / Pd"];
     for (const caption of captions) await canvas.locator("text").filter({ hasText: caption }).waitFor();
     await openFirstStep();
     const step = scheme.getByLabel("Reaction step", { exact: true });
@@ -74040,8 +74056,8 @@ test("recover native Unicode conditions, keep exact minus signs and reopen the r
   }
   await open({ name: "reaction-route.cdx", mimeType: "chemical/x-cdx", buffer });
   const captions = text => canvas.locator("text").filter({ hasText: text });
-  const water = captions(/^−H₂O$/);
-  const catalyst = captions(/^H₂ \/ Pd$/);
+  const water = captions(/^−H2O$/);
+  const catalyst = captions(/^H2 \/ Pd$/);
   await water.waitFor();
   await catalyst.waitFor();
   await screenshot(page, "recovered-native-conditions.png");
@@ -74064,7 +74080,7 @@ test("recover native Unicode conditions, keep exact minus signs and reopen the r
   });
   await input.press("Enter");
   await condition.waitFor({state: "detached"});
-  const revised = captions(/^−H₂O, −78 °C$/);
+  const revised = captions(/^−H2O, −78 °C$/);
   await revised.waitFor();
   await canvas.press("ControlOrMeta+z");
   await water.waitFor();
@@ -74075,12 +74091,13 @@ test("recover native Unicode conditions, keep exact minus signs and reopen the r
   await click(700, 480);
   const draft = page.getByRole("dialog", { name: "Place caption" });
   const captionText = "BF₄⁻ · λ = 450 nm · 室温";
+  const expression = captions(/^BF4− · λ = 450 nm · 室温$/);
   await draft.getByRole("textbox", { name: "Caption" }).fill(captionText);
   await draft.getByRole("button", { name: "Place", exact: true }).click();
-  await captions(captionText).waitFor();
+  await expression.waitFor();
   await tool("Select");
   await click(1100, 620);
-  const lastGlyph = await captions(captionText).evaluate(text => {
+  const lastGlyph = await expression.evaluate(text => {
     const glyph = text.getExtentOfChar(text.getNumberOfChars() - 1);
     const p = new DOMPoint(glyph.x + 0.8 * glyph.width, glyph.y + 0.5 * glyph.height).matrixTransform(text.getScreenCTM());
     return [p.x, p.y];
@@ -74105,22 +74122,16 @@ test("recover native Unicode conditions, keep exact minus signs and reopen the r
   for (const [format, drawing] of exports) {
     await open(drawing);
     await catalyst.waitFor();
-    if (format === "svg") {
-      await revised.waitFor();
-      await captions(captionText).waitFor();
-    } else {
-      const script = captions(/^−H2O, −78 °C$/).locator("tspan").filter({ hasText: /^2$/ });
-      await script.waitFor();
-      assert.ok(Number(await script.getAttribute("font-size")) < 9);
-      const expression = captions(/^BF4− · λ = 450 nm · 室温$/);
-      await expression.waitFor();
-      const glyphs = await expression.locator("tspan").evaluateAll(spans => spans.map(span =>
-        [span.textContent, Number(span.getAttribute("y")), Number(span.getAttribute("font-size"))]));
-      const [baseline, subscript, superscript] = glyphs;
-      assert.deepEqual(glyphs.map(([text]) => text), ["BF", "4", "−", " · λ = 450 nm · 室温"]);
-      assert.ok(subscript[1] > baseline[1] && superscript[1] < baseline[1]);
-      assert.ok(subscript[2] < baseline[2] && superscript[2] < baseline[2]);
-    }
+    const script = revised.locator("tspan").filter({ hasText: /^2$/ });
+    await script.waitFor();
+    assert.ok(Number(await script.getAttribute("font-size")) < 9);
+    await expression.waitFor();
+    const glyphs = await expression.locator("tspan").evaluateAll(spans => spans.map(span =>
+      [span.textContent, Number(span.getAttribute("y")), Number(span.getAttribute("font-size"))]));
+    const [baseline, subscript, superscript] = glyphs;
+    assert.deepEqual(glyphs.map(([text]) => text), ["BF", "4", "−", " · λ = 450 nm · 室温"]);
+    assert.ok(subscript[1] > baseline[1] && superscript[1] < baseline[1]);
+    assert.ok(subscript[2] < baseline[2] && superscript[2] < baseline[2]);
     assert.deepEqual((await save("smiles")).buffer.toString().trim().split(/\r?\n/), expected);
   }
 });

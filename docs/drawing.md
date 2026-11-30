@@ -200,6 +200,7 @@ Open **Number atoms** from the chemical symbols drawer and click atoms in order.
 
 - With **Text**, click an atom to edit its label, click a caption to edit it at the pointer, or click blank space to add one. With Select, double-click a caption or point at it and press **Enter**. Formulas such as BF₄⁻ format as you type. Use the inline buttons or **⌘/Ctrl-B**, **⌘/Ctrl-I**, **⌘/Ctrl-=**, and **⌘/Ctrl-Shift-=** to format a selection or the next characters. With **ƒₓ** on, **Enter** applies and **Shift-Enter** adds a line. Click away or press **⌘/Ctrl-Enter** to apply a caption. Right-click another item to apply the edit and open its menu in the same click. **Escape** discards the draft. **Text settings → Interpret chemically** turns a supported formula or group into editable chemistry. Set `"formula": true` on a caption command to use the same formatting from a command plan.
 - In an open caption, select and drag text to rearrange it or drop it into another caption at the teal insertion marker. Hold **Option** on macOS or **Ctrl** elsewhere to copy. The drop keeps styling and takes one Undo. Press **Escape** during the drag to return to the draft.
+- Typed or pasted Unicode scripts such as **H₂O** and **BF₄⁻** use the same sizes and baselines as the script controls in the canvas and exported SVG. The editable drawing retains the original characters.
 - Switching windows keeps an open inline draft available when you return. An interrupted canvas drag ends at the starting drawing.
 
 ## Reaction scheme editing

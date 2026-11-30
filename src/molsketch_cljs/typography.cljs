@@ -112,7 +112,7 @@
 
 (defn- line-parts [style runs {:keys [wrap-width wrap-breaks]}]
   (let [runs (if (or wrap-width wrap-breaks) (captions/editing-runs {:runs runs}) runs)
-        runs (map captions/chemical-charge-glyph runs)
+        runs (map captions/chemical-charge-glyph (captions/expand-script-characters runs))
         breaks (or wrap-breaks (when (captions/wrap-width? wrap-width) (computed-wrap-breaks style runs wrap-width)))]
     (if (empty? breaks)
       (split-lines runs)

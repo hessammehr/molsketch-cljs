@@ -728,10 +728,13 @@
                                          2 {:kind :text :pos [65 90] :text "Omit this caption"}})
         selected (m/selected-document document #{[:objects 1]})
         {:keys [width height] :as frame} (drawing/export-frame selected)
-        page (printing/page selected)]
-    (is (str/includes? page (xml/hiccup (svg/artwork selected frame))))
+        page (printing/page selected)
+        artwork (xml/hiccup (svg/artwork selected frame))
+        spans (array-seq (.getElementsByTagName (xml/parse artwork) "tspan"))]
+    (is (str/includes? page artwork))
     (is (str/includes? page (str "@page{size:" (max 36 (js/Math.ceil width)) "pt "
                                  (max 36 (js/Math.ceil height)) "pt;margin:0}")))
-    (is (str/includes? page "H⁺ &amp; ΔG°"))
+    (is (= ["H" "+" " & ΔG°"] (mapv #(.-textContent %) spans)))
+    (is (= ["10" "7.5" "10"] (mapv #(.getAttribute % "font-size") spans)))
     (is (not (str/includes? page "Omit this caption")))
     (is (not (str/includes? page "<metadata")))))

@@ -352,7 +352,7 @@
   (let [source (get-in document [:cdx-source :baseline :objects])]
     (into {} (filter (fn [[id object]]
                        (and (= :text (:kind object))
-                            (text/literal-caption-scripts? (captions/runs object))
+                            (captions/literal-scripts? (captions/runs object))
                             (not= (captions/runs (get source id)) (captions/runs object))
                             (not (m/alternative-definition document [:objects id])))))
           (:objects document))))

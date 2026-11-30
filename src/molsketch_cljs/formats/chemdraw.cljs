@@ -1675,7 +1675,7 @@
 (defn binary-caption [object]
   (if (= :text (:kind object))
     (let [runs (or (:runs object) [{:text (:text object)}])
-          formatted (text/binary-caption-runs runs)]
+          formatted (captions/expand-script-characters runs)]
       (if (= runs formatted) object
         (captions/with-runs object formatted)))
     object))

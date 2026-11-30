@@ -13,6 +13,27 @@
 (defn text [runs]
   (apply str (map :text runs)))
 
+(def ^:private script-characters
+  (into {} (concat (map #(vector %1 [32 %2]) "₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎" "0123456789+−=()")
+                   (map #(vector %1 [64 %2]) "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾" "0123456789+−=()"))))
+
+(defn- literal-script-run? [run]
+  (and (zero? (bit-and (:face run 0) 96)) (some script-characters (:text run))))
+
+(defn literal-scripts? [runs]
+  (some literal-script-run? runs))
+
+(defn expand-script-characters [runs]
+  (into []
+        (mapcat (fn [{:keys [text] :as run}]
+                  (if (literal-script-run? run)
+                    (for [part (partition-by first (map #(script-characters % [0 %]) text))
+                          :let [face (ffirst part)]]
+                      (cond-> (assoc run :text (apply str (map second part)))
+                        (pos? face) (assoc :face (bit-or (:face run 0) face))))
+                    [run])))
+        runs))
+
 (defn temperature-ranges [value]
   (let [number "[+−–-]?\\d+(?:[.,]\\d+)?"
         pattern (js/RegExp. (str number "(?:[ \\t]*[–-][ \\t]*" number ")?"

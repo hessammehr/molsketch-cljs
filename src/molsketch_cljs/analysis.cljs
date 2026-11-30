@@ -57,7 +57,7 @@
                  (update :face #(bit-and (or % 0) 31)))
         formula? (= :formula field)
         value (if formula? (:formula properties) (display-mass (get properties field) places decimal))
-        replacement (cond-> [(assoc base :text value)] formula? text/binary-caption-runs)
+        replacement (cond-> [(assoc base :text value)] formula? captions/expand-script-characters)
         shape #(captions/compact (map (fn [run] {:text (:text run) :face (bit-and (:face run 0) 96)}) %))]
     (if (= (shape old) (shape replacement)) old replacement)))
 
@@ -102,7 +102,7 @@
         row-runs (fn [[field prefix]]
                    (let [value (get properties field)]
                      (into [{:text prefix}]
-                           (if (= field :formula) (text/binary-caption-runs [{:text value}])
+                           (if (= field :formula) (captions/expand-script-characters [{:text value}])
                              [{:text (display-mass value 2 ".")}]))))
         runs (captions/compact (mapcat identity (interpose [{:text "\n"}] (map row-runs rows))))
         caption {:kind :text :pos [0 0] :text-anchor "middle" :text (captions/text runs) :runs runs

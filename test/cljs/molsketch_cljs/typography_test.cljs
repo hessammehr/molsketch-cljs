@@ -10,6 +10,7 @@
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
+            [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
@@ -299,6 +300,23 @@
     (is (= ["middle" [180 90]] ((juxt :text-anchor :pos) reopened)))
     (is (= text (get-in (cdxml/read (cdxml/write document)) [:objects 1 :text])))
     (is (empty? (chemdraw/export-warnings document)))))
+
+(deftest typed-subscript-matches-native-caption-metrics
+  (let [document (native/read (fs/readFileSync "test/fixtures/transfer/click-linked-route.molsketch" "utf8"))
+        id (-> document :schemes vals first first :above first :object)
+        caption (get-in document [:objects id])
+        native (xml/parse (fs/readFileSync "test/fixtures/native/click-linked-route.svg" "utf8"))
+        children (:children (xml/element-tree (.-documentElement native)))
+        [offset-x offset-y] (svg-path-translation children)
+        reference (map native-svg-text (filter #(= "text" (:name %)) children))
+        rendered (xml/parse (svg/write document))
+        spans (array-seq (.getElementsByTagName rendered "tspan"))
+        actual (map (fn [element]
+                      (mapv #(js/parseFloat (.getAttribute element %)) ["x" "y" "font-size"])) spans)
+        expected (map (fn [{:keys [x y size]}] [(- x offset-x) (- y offset-y) size]) (take 3 reference))]
+    (is (= ["H" "2" ", 2 equiv"] (mapv #(.-textContent %) spans)))
+    (is (every? #(< (abs %) 0.001) (map - (mapcat identity actual) (mapcat identity expected))))
+    (is (= "H₂, 2 equiv" (:text caption) (get-in (svg/read (svg/write document)) [:objects id :text])))))
 
 (deftest unmeasured-east-asian-glyphs-use-a-full-em-for-layout-and-picking
   (let [style {:font "Helvetica" :font-size 12}
