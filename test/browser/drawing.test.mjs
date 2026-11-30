@@ -1565,6 +1565,8 @@ test("set the dimensions of rotated vector and raster artwork beside a two-step 
   await canvas.dispatchEvent("drop", { dataTransfer: rasterData, clientX: rx, clientY: ry });
   const image = canvas.locator("[data-raster-artwork]");
   await image.waitFor();
+  await selectionAction(page, "Size artwork").waitFor();
+  assert.equal(await page.locator('summary[aria-label="Selection colour"]').count(), 0);
   await selectionAction(page, "Size artwork").click();
   await height.waitFor();
   assert.equal(await width.inputValue(), "72");
@@ -18191,14 +18193,33 @@ test("import, drag, and recolour ChemDraw frames without changing the molecule",
   await highlight.waitFor({ state: "detached" });
   await page.mouse.move(...await toScreen([238.5, 28]));
   await highlight.waitFor();
+  const dragSamples = await canvas.evaluateHandle(svg => {
+    const points = [];
+    const record = event => {
+      const layer = svg.querySelector("[data-canvas-layer]");
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(layer.getScreenCTM().inverse());
+      points.push([point.x, point.y]);
+    };
+    svg.addEventListener("pointerdown", record, { once: true });
+    svg.addEventListener("pointerup", record, { once: true });
+    return points;
+  });
   await page.mouse.down();
   await page.mouse.move(...await toScreen([268.5, 68]), { steps: 4 });
   await page.mouse.up();
   await waitForOutline(originalInk, true);
+  await selectionAction(page, "Shape style").waitFor();
+  const [start, end] = await dragSamples.jsonValue();
+  await dragSamples.dispose();
+  const [zoom] = await canvasMatrix(canvas);
+  const [dx, dy] = end.map((position, i) => position - start[i]);
+  near(dx, 30, 1 / zoom);
+  near(dy, 40, 1 / zoom);
   const draggedInk = await outline();
   const [x, y] = pathPoints(draggedInk)[0];
-  near(x, 302, 0.01);
-  near(y, 140, 0.01);
+  const [x0, y0] = pathPoints(originalInk)[0];
+  near(x, x0 + dx, 0.01);
+  near(y, y0 + dy, 0.01);
   await canvas.press("]");
   await waitForOutline(draggedInk, true);
   const rotatedInk = await outline();
@@ -22145,6 +22166,7 @@ test("select, edit and transfer one member of a grouped chemical figure", async 
   await selectThis(await graphicPoint(), "graphic");
   await selectionAction(page, "Size artwork").waitFor();
   assert.equal(await selectionAction(page, "Bond formatting").count(), 0);
+  assert.equal(await page.locator('summary[aria-label="Selection colour"]').count(), 0);
   svg = await exported();
   assert.equal(svg.match(/data-svg-artwork=/g)?.length, 1);
   assert.ok(!svg.includes("data-bond="));
@@ -22174,20 +22196,49 @@ test("select, edit and transfer one member of a grouped chemical figure", async 
   await canvas.press("ControlOrMeta+Shift+z");
   await waitForPosition(moved);
   assert.deepEqual(await lineGeometry(canvas), chemistry);
+  const isolatedGraphic = await exported();
 
   await click(1050, 550);
   await page.mouse.click(...await graphicPoint());
   assert.equal(await selectionAction(page, "Bond formatting").innerText(), "6 bonds");
+  const palette = await openSelectionColours(page);
+  await palette.getByText("Drawing ink", { exact: true }).waitFor();
+  const vermilion = palette.getByRole("button", { name: "#E54438", exact: true });
+  const colouredBond = canvas.locator('[data-bond] line[stroke="#E54438"]').first();
+  await vermilion.hover();
+  await colouredBond.waitFor();
+  await graphic.locator('rect[fill="#367d80"]').waitFor();
+  await screenshot(page, "mixed-selection-ink-preview.png");
+  await vermilion.click();
+  await palette.waitFor({ state: "hidden" });
+  await selectThis(await graphicPoint(), "graphic");
+  await selectionAction(page, "Size artwork").waitFor();
+  assert.equal(await exported(), isolatedGraphic);
+  await canvas.press("ControlOrMeta+z");
+  await colouredBond.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await colouredBond.waitFor();
   const whole = await save("svg");
   await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(whole);
   await status.getByText("Opened " + whole.name, { exact: false }).waitFor();
   await countBonds(6);
+  await colouredBond.waitFor();
   await graphic.waitFor();
   await waitForPosition(moved);
   assert.deepEqual(await lineGeometry(canvas), chemistry);
   await selectThis(await graphicPoint(), "graphic");
   await selectionAction(page, "Size artwork").waitFor();
+
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+  await canvas.press("ControlOrMeta+a");
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
+  const compactPalette = await openSelectionColours(page);
+  const scope = compactPalette.getByText("Drawing ink", { exact: true });
+  await scope.waitFor();
+  const [label, panel] = await Promise.all([scope.boundingBox(), compactPalette.boundingBox()]);
+  assert.ok(label.y >= panel.y && label.y + label.height <= panel.y + panel.height);
 });
 
 test("reach reaction drawing tools and selection exports inside a short embedded pane", async t => {
@@ -23975,6 +24026,8 @@ test("set drawing ink and recolour existing strokes independently", async t => {
   await selectionPalette.getByRole("button", { name: selectionColour, exact: true }).waitFor();
   const previewHex = selectionPalette.getByRole("textbox", { name: "Hex colour", exact: true });
   await previewHex.fill("#912186");
+  await inColour("#912186").waitFor({ state: "attached" });
+  await swatch(selectionPalette, preset).hover();
   await inColour("#912186").waitFor({ state: "attached" });
   const drawingPalette = await openDrawingColour();
   await drawingPalette.getByText("New artwork", { exact: true }).waitFor();

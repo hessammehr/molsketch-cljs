@@ -3726,19 +3726,19 @@
         nil)]]))
 
 (defn- selection-colour-items [document selection]
-  (let [items (m/expand-selection document selection)
+  (let [items (into #{} (remove #(artwork/graphic? (get-in document %))) selection)
         atoms (into #{} (keep (fn [[kind id]] (when (= kind :nodes) id))) items)]
     (if (seq atoms) (into items (m/molecular-items document atoms)) items)))
 
 (defn- preview-selection-colour! [{:keys [app-state]} colour]
   (swap! app-state
          (fn [{:keys [history selection] :as state}]
-           (if (and colour (seq selection))
-             (let [base (:present history)
-                   items (selection-colour-items base selection)]
+           (let [base (:present history)
+                 items (when colour (seq (selection-colour-items base (m/expand-selection base selection))))]
+             (if items
                (assoc state :selection-colour-preview
-                      {:history history :selection selection :document (m/style-items base items {:color colour})}))
-             (dissoc state :selection-colour-preview)))))
+                      {:history history :selection selection :document (m/style-items base items {:color colour})})
+               (dissoc state :selection-colour-preview))))))
 
 (defn- previewed-colour-document [{:keys [history selection selection-colour-preview]} document]
   (when (and (identical? history (:history selection-colour-preview))
@@ -3747,12 +3747,13 @@
     (:document selection-colour-preview)))
 
 (defn- apply-selection-colour [state selected colour]
-  (if (= selected (:selection state))
-    (let [document (editor/document state)
-          items (selection-colour-items document selected)]
+  (let [document (editor/document state)
+        items (when (= selected (:selection state))
+                (seq (selection-colour-items document (m/expand-selection document selected))))]
+    (if items
       (-> state (editor/commit (m/style-items document items {:color colour}))
-          (assoc :message "Colour applied to selection")))
-    state))
+          (assoc :message "Colour applied to selection"))
+      state)))
 
 (defn- remember-colour [state colour custom?]
   (cond-> state custom? (assoc :custom-drawing-colour colour)))
@@ -3893,6 +3894,11 @@
                                recent (conj recent)
                                clear? (conj nil)))
           show! #(when preview! (preview! %))
+          hover! (fn [event colour]
+                   (let [panel (.closest (.-currentTarget event) ".colour-popover")]
+                     ;; Opening or repositioning the palette can move a swatch under a stationary pointer.
+                     (when-not (.querySelector panel ".custom-colour input:focus")
+                       (show! colour))))
           restore! (fn [_] (show! (some-> @draft ring-fills/hex-colour)))
           clear! (fn []
                    (reset! draft nil)
@@ -3918,7 +3924,7 @@
            ^{:key (or colour "clear")}
            [:button.colour-swatch {:type "button" :aria-label (or colour "Clear fill")
                                    :aria-pressed (= colour current) :title (or colour "Clear fill")
-                                   :on-pointer-enter (when preview! #(show! colour))
+                                   :on-pointer-enter (when preview! #(hover! % colour))
                                    :on-pointer-leave (when preview! restore!)
                                    :on-focus (when preview! #(show! colour))
                                    :on-blur (when preview! restore!)
@@ -4006,15 +4012,16 @@
         (.set selection-popover-cache document [layout styles])
         styles))))
 
-(defn- selection-colour-menu [{:keys [app-state] :as session} state document panel-style]
+(defn- selection-colour-menu [{:keys [app-state] :as session} state document items partial? panel-style]
   (let [selected (:selection state)
-        items (selection-colour-items document selected)
         palette (artwork-colours document)
         foreground (first palette)
         colours (into #{} (map #(str/upper-case (or (get-in document (into % [:style :color])) foreground))) items)
         current (when (= 1 (count colours)) (first colours))
         chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))]
-    [colour-menu session {:label "Selection colour" :class "selection-colour-menu" :scope "Selected artwork"
+    [colour-menu session {:label "Selection colour"
+                          :class (cond-> "selection-colour-menu" partial? (str " ink-colour-menu"))
+                          :scope (if partial? "Drawing ink" "Selected artwork")
                           :trigger [:<> chip [:span.selection-action-label "Colour"]]
                           :colours palette :current current :panel-style panel-style
                           :preview! #(preview-selection-colour! session %)
@@ -5673,6 +5680,8 @@
                                           (seq (:bracket-peers (get-in document %))))
                                     selected))
         arrange? (and selecting? (seq selected))
+        colour-items (when arrange? (not-empty (selection-colour-items document selection)))
+        partial-colour? (and colour-items (not (every? colour-items selection)))
         edits (cond-> []
                 (seq atoms)
                 (conj ["Atom label" (if (next atoms) (str (count atoms) " atoms") "Atom label") :edit
@@ -5711,13 +5720,13 @@
             labelled-limit 326
             edit-count (+ (count edits) (if remove-repeat? 1 0))
             estimated-width (+ 26 (* 82 edit-count) (if condition? 36 0)
-                               (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
+                               (if arrange? 74 0) (if colour-items 74 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
                                (if (seq inspection-atoms) 54 0)
                                (if typography? (if text-control 20 86) 0)
                                (if reaction-commands 86 0) (* 29 arrow-controls)
                                (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
-            compact-controls (+ edit-count (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
+            compact-controls (+ edit-count (if arrange? 1 0) (if colour-items 1 0) (if stereo 1 0) (if symbol 1 0)
                                 (if (seq inspection-atoms) 1 0)
                                 (if (= :lone-pair symbol) 1 0)
                                 (if ring-commands 1 0)
@@ -5864,7 +5873,9 @@
                [shape-style-menu session document selected-shapes (menu-style (if (next selected-shapes) 240 178) 146 short?)])
              (when bracket-ids
                [bracket-mark-menu session document bracket-ids (menu-style 106 44 short?)])
-             [selection-colour-menu session state document (menu-style (if compact? 100 224) 173 compact?)]
+             (when colour-items
+               [selection-colour-menu session state document colour-items partial-colour?
+                (menu-style (if compact? 100 224) (if (and compact? partial-colour?) 189 173) compact?)])
              [selection-options-menu session document selected
               (menu-style (if compact? 104 258) 310 compact?)
               {:inspection-atoms shared-inspection :text-counts (when (and compact? typography?) text-counts)}]
