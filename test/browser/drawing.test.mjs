@@ -331,6 +331,52 @@ test("fit the filled-ring toolbar to its controls at desktop and narrow widths",
   assert.equal(await canvas.locator("[data-ring-fill]").getAttribute("fill"), "#F5E7DE");
 });
 
+test("keep every action on a mixed selection reachable without scrolling the toolbar", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 900, height: 650 } });
+  const name = "specimen-resaved.cdxml";
+  const source = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+  const file = tools.getByLabel("File", { exact: true });
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer: source });
+  await page.getByRole("status").getByText("Opened " + name, { exact: false }).waitFor();
+  await countBonds(121);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Select all");
+  const geometry = await lineGeometry(canvas);
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  for (const [width, height] of [[900, 650], [390, 290], [320, 240], [280, 184]]) {
+    await page.setViewportSize({ width, height });
+    await page.locator(`.molsketch-editor[data-pane-size="[${width} ${height}]"]`).waitFor();
+    const arrangement = toolbar.getByRole("button", { name: /^(Arrange selection|Selection options)$/ });
+    await arrangement.waitFor();
+    await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
+    const layout = await toolbar.evaluate(async bar => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const selectors = [".caption-controls > button", ".caption-controls > details > summary",
+        ".selection-split-controls > button", ".selection-split-controls > details > summary"];
+      const controls = Array.from(bar.querySelectorAll(selectors.join(", ")));
+      const hidden = controls.filter(control => {
+        const bounds = control.getBoundingClientRect();
+        const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+        return !control.contains(hit);
+      }).map(control => control.getAttribute("aria-label") ?? control.title);
+      return { hidden, overflow: bar.scrollHeight - bar.clientHeight, count: controls.length };
+    });
+    assert.ok(layout.count >= 10);
+    assert.equal(layout.overflow, 0, `All controls fit at ${width} × ${height}`);
+    assert.deepEqual(layout.hidden, []);
+    if (height === 184) assert.ok((await toolbar.boundingBox()).height < 40, "Leave room to see the fitted drawing");
+    await screenshot(page, `mixed-selection-${width}x${height}.png`);
+  }
+  await chooseArrangement(page, "Fit selection");
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  const saved = await saveChainFixture(page, tools, "mixed-selection-toolbar", "svg", true);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await countBonds(121);
+  await page.getByRole("status").getByText("Opened " + saved.name, { exact: false }).waitFor();
+});
+
 test("keep neighbouring ring interiors selectable in compact panes", async t => {
   for (const [width, height] of [[320, 280], [280, 184]]) {
     const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width, height } });

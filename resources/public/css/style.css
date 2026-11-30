@@ -450,10 +450,11 @@
 :where(.molsketch-editor) .bracket-mark-commands { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 :where(.molsketch-editor) .bracket-mark-commands button { display: grid; place-items: center; padding-inline: 3px; }
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > button,
-:where(.molsketch-editor) .compact-selection-toolbar .selection-split-controls > button,
+:where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > :is(.caption-controls, .selection-split-controls) > button,
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > details > summary { min-width: 24px; width: 24px; justify-content: center; padding-inline: 2px; }
 :where(.molsketch-editor) .stacked-selection-toolbar { padding: 1px; }
 :where(.molsketch-editor) .stacked-selection-toolbar > .caption-controls > button,
+:where(.molsketch-editor) .stacked-selection-toolbar > .caption-controls > .caption-controls > button,
 :where(.molsketch-editor) .stacked-selection-toolbar > .caption-controls > details > summary { min-width: 22px; width: 22px; min-height: 24px; }
 :where(.molsketch-editor) .selection-toolbar > .caption-controls > button { display: inline-flex; align-items: center; gap: 4px; }
 :where(.molsketch-editor) .selection-action-label { font-size: 12px; font-weight: 550; }

@@ -5660,16 +5660,21 @@
             compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
                                 (if (seq inspection-atoms) 1 0)
                                 (if (= :lone-pair symbol) 1 0)
+                                (if ring-commands 1 0)
                                 arrow-controls (if reaction-commands 1 0)
                                 (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             short? (and (< canvas-width 400) (< canvas-height 132))
             compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> compact-controls 6)))
-            compact-width (cond (and (seq reaction-arrows) (> compact-controls 6)) 114
-                                ring-commands 106
-                                :else 88)
+            ;; Compact buttons use 24 px plus a 2 px gap. Include the ring
+            ;; chevron as a slot because it shares its row with the Fill button.
+            row-chrome 6
+            slot-width 26
+            compact-width (min (- canvas-width 12)
+                               (max (if ring-commands 106 88)
+                                    (+ row-chrome (* slot-width (js/Math.ceil (/ compact-controls 2))))))
+            slots-per-row (max 1 (js/Math.floor (/ (- compact-width row-chrome) slot-width)))
+            compact-height (+ 10 (* 29 (max 1 (js/Math.ceil (/ compact-controls slots-per-row)))))
             width (min (if compact-pane? compact-width labelled-limit) estimated-width (- canvas-width 12))
-            compact-count (- compact-controls (if (and compact-pane? (seq inspection-atoms)) 1 0))
-            compact-height (if (<= compact-count 3) 38 68)
             estimated-height (if compact-pane? compact-height (if (> estimated-width width) 68 38))
             layout [document selected symbol canvas-width width]
             measured-height (when (= layout (first @measured-toolbar)) (second @measured-toolbar))
@@ -5706,14 +5711,17 @@
             narrow-position (when (and arrange? (not compact-pane?) (nil? (:max-width position)))
                               (floating-tools-style state bounds compact-width compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
-            icon-width (min (- canvas-width 12)
-                            (+ 10 (* 28 (- compact-controls (if (seq inspection-atoms) 1 0)))
-                               (if ring-commands 20 0)))
+            icon-width (+ row-chrome (* slot-width (- compact-controls (if (seq inspection-atoms) 1 0))))
             ;; A single row can fit above a crowded drawing when two rows can only overlap it.
             icon-height (if face-centre 36 38)
-            icon-candidate (when (and (not narrow?) (nil? (:max-width position)))
+            icon-candidate (when (and (not narrow?) (nil? (:max-width position))
+                                      (<= icon-width (- canvas-width 12)))
                              (floating-tools-style state bounds icon-width icon-height true obstacles (if face-centre 2 6)))
-            icon-position (when (or (:max-width icon-candidate) (and measured-height (not compact-pane?)))
+            ;; If both layouts touch the drawing, a single row leaves more of
+            ;; a shallow pane visible. Keep the dedicated ring and arrow layouts.
+            short-row? (and short? (next selected) (not face-centre)
+                            (empty? equilibrium-boxes) (> icon-width compact-width))
+            icon-position (when (or (:max-width icon-candidate) short-row? (and measured-height (not compact-pane?)))
                             icon-candidate)
             ;; When the ink cannot all be cleared, keep the adjacent ring faces
             ;; and the visible parts of the frame handles available to the pointer.
