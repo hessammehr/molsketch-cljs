@@ -301,6 +301,7 @@
     (if-let [{:keys [record]} (sdf-data/record-source base atom)]
       (assoc (cancel state) :sdf-edit {:base base :atom atom :title (or (:name record) "")
                                       :fields (mapv vec (sort-by key (:properties record)))
+                                      :items (m/molecular-items base (:nodes record))
                                       :components (count (filter #(some % (:nodes record)) (m/components base)))}
              :hover nil :message nil)
       state)))

@@ -24,6 +24,7 @@
    :benzene "M5 2.8h6l3 5.2-3 5.2H5L2 8ZM6 4.8h4m1.7 3.6-2 3.5m-4.2-.5-2-3.5"
    :bridge "M2 11L5.5 5h5l3.5 6H2m0 0 6-2 6 2"
    :file "M3.5 1.8h5.8L13 5.5v8.7H3.5ZM9.3 1.8v3.7H13M6 8.4h4.5M6 11h4.5"
+   :information "M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM8 7v4m0-6h.01"
    :templates "M3 2h7l3 3v9H3ZM9 2v4h4M5 9l2-2 3 1v3l-3 1-2-2Z"
    :rectangle "M2.5 4.5h11v7h-11Z"
    :lock "M4 7h8v6H4ZM5.5 7V5a2.5 2.5 0 0 1 5 0v2M8 9.5v1.2"

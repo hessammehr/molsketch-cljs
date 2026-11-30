@@ -480,12 +480,18 @@
         original (chemistry/combine-records (molfile/sdf-records input))
         amine (first (keep (fn [[id node]] (when (= :N (:elem node)) id)) (:nodes original)))
         chloride (first (keep (fn [[id node]] (when (= :Cl (:elem node)) id)) (:nodes original)))
+        sodium (first (keep (fn [[id node]] (when (= :Na (:elem node)) id)) (:nodes original)))
+        [extended added] (m/add-atom original [0 0])
+        extended (m/connect extended amine added)
         updated (sdf-data/set-record original chloride "Amine reference" [["lot" "α\r\nline 2"]])
         legacy (assoc-in original [:records 0 :properties "legacy field"] " ")
         renamed (sdf-data/set-record legacy chloride "Amine reference" [["sample" "amine-salt"] ["legacy field" " "]])
         [salt acetate] (molfile/sdf-records (chemistry/write-sdf updated))]
     (is (identical? original (sdf-data/set-record original amine "1-Phenylethylammonium chloride" [["sample" "amine-salt"]])))
     (is (= (sdf-data/record-source updated amine) (sdf-data/record-source updated chloride)))
+    (is (contains? #{amine chloride} (sdf-data/selected-record-atom original #{amine chloride})))
+    (is (contains? #{chloride added} (sdf-data/selected-record-atom extended #{chloride added})))
+    (is (nil? (sdf-data/selected-record-atom original #{chloride sodium})))
     (is (= ["Amine reference" {"lot" "α\nline 2"} 1 2]
            [(:name salt) (:properties salt) (:mol-chiral salt) (count (m/components salt))]))
     (is (= ["Sodium acetate" {"sample" "acetate-salt"} 0]

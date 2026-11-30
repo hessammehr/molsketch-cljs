@@ -3,14 +3,26 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.model :as m]))
 
+(defn- record-index [records nodes]
+  (first (keep-indexed #(when (some nodes (:nodes %2)) %1) records)))
+
 (defn record-source [document atom]
   (when (get-in document [:nodes atom])
     (let [records (vec (m/drawing-records document))
           component (m/component document atom)
-          index (or (first (keep-indexed #(when (some #{atom} (:nodes %2)) %1) records))
-                    (first (keep-indexed #(when (some component (:nodes %2)) %1) records)))
+          index (or (record-index records #{atom}) (record-index records component))
           record (get records index {:nodes component :name (:name document)})]
       {:index index :record record})))
+
+(defn selected-record-atom [document atoms]
+  (when-let [atom (first atoms)]
+    (let [records (vec (m/drawing-records document))
+          scopes (into #{} (mapcat (fn [component]
+                                     (when-let [picked (seq (filter atoms component))]
+                                       (let [fallback (or (record-index records component) component)]
+                                         (map #(or (record-index records #{%}) fallback) picked)))))
+                       (m/components document))]
+      (when (= 1 (count scopes)) atom))))
 
 (defn- data-error [message field]
   (throw (ex-info message {:field field})))

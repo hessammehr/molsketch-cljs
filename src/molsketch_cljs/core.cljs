@@ -38,6 +38,7 @@
             [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.search-panel :as search-panel]
+            [molsketch-cljs.sdf-data :as sdf-data]
             [molsketch-cljs.sdf-editor :as sdf-editor]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.shortcuts :as shortcuts]
@@ -77,7 +78,10 @@
                           (fn [state]
                             (if (identical? token (get-in state [:molecular-properties :token]))
                               (update state :molecular-properties merge result) state))))]
-      (swap! app-state assoc :molecular-properties {:token token :base document :selection selection})
+      (swap! app-state assoc :molecular-properties
+             {:token token :base document :selection selection
+              :items (when (seq selection)
+                       (m/molecular-items document (into #{} cat (chemistry/property-components document selection))))})
       (-> (js/Promise.resolve nil)
           (.then #(chemistry/molecular-properties document selection))
           (.then #(finish {:data %}))
@@ -1831,7 +1835,9 @@
         painting-bond? (or existing-bond (get-in state [:gesture :painted-bonds]))
         menu (:item-menu state)
         similar (:similar-selection state)
-        selection-preview (or (:selection-preview menu) (:matches similar))
+        inspection (or (:sdf-edit state) (:molecular-properties state))
+        selection-preview (or (:selection-preview menu) (:matches similar)
+                              (when (identical? (:base inspection) document) (:items inspection)))
         branch-preview? (:add-branches? menu)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
@@ -4093,7 +4099,24 @@
    [["Bring to front" :layer :front] ["Send to back" :layer :back]]
    [["Delete selection" :delete nil "Delete"]]])
 
-(defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection style]
+(defn- molecule-commands [{:keys [app-state] :as session} document selection atoms]
+  (let [record-atom (sdf-data/selected-record-atom document atoms)]
+    (cond-> [["Molecular properties…" #(show-molecular-properties! session selection)
+              "Complete molecules touched by the selection"]]
+      record-atom (conj ["SDF data…" #(swap! app-state editor/begin-sdf-edit [:nodes record-atom])]))))
+
+(defn- selection-menu-actions [{:keys [svg-element]} options]
+  (for [[name apply! shortcut glyph] options]
+    ^{:key name}
+    [:button {:type "button" :role "menuitem" :aria-label name :tab-index -1
+              :title (if shortcut (str name " · " shortcut) name)
+              :on-click (fn [event]
+                          (command-menu/close! (.closest (.-currentTarget event) "details"))
+                          (apply!)
+                          (some-> @svg-element .focus))}
+     (if glyph (tool-icons/icon glyph) name)]))
+
+(defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection style & [inspection-atoms]]
   (let [layout? (arrange/spacing-available? document selection)
         eligible? (fn [[_ operation]]
                     (case operation
@@ -4104,32 +4127,35 @@
                       true))]
     [command-menu/menu
      {:class "toolbox-menu selection-arrange-menu"
-      :label "Arrange selection"
-      :trigger [:<> (tool-icons/icon :space-x) [:span.selection-action-label "Arrange"]]
+      :label (if inspection-atoms "Selection options" "Arrange selection")
+      :trigger (if inspection-atoms (tool-icons/icon :more)
+                   [:<> (tool-icons/icon :space-x) [:span.selection-action-label "Arrange"]])
       :nested? true
       :panel {:class "toolbox-popover arrange-commands" :style style :on-mouse-down focus-pressed-button!}}
-     (for [options arrangement-options]
+     (for [[index options] (map-indexed vector arrangement-options)]
        (when-let [available (seq (filter eligible? options))]
          ^{:key (ffirst options)}
-         [:div.arrange-command-group {:role "group"}
-          (for [[label operation argument shortcut] available]
-            ^{:key label}
-            [:button {:type "button" :role "menuitem" :tab-index -1
-                      :title (when shortcut (str (if (= :group operation) "Group complete molecules and selected artwork" label)
-                                                 " · " shortcut))
-                      :on-click (fn [event]
-                                  (command-menu/close! (.closest (.-currentTarget event) "details"))
-                                  (case operation
-                                    :fit (fit! session true)
-                                    :delete (swap! app-state editor/delete-items selection)
-                                    (arrange! session operation argument))
-                                  (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))}
-             label])]))]))
+         [:<>
+          [:div.arrange-command-group {:role "group"}
+           (for [[label operation argument shortcut] available]
+             ^{:key label}
+             [:button {:type "button" :role "menuitem" :tab-index -1
+                       :title (when shortcut (str (if (= :group operation) "Group complete molecules and selected artwork" label)
+                                                  " · " shortcut))
+                       :on-click (fn [event]
+                                   (command-menu/close! (.closest (.-currentTarget event) "details"))
+                                   (case operation
+                                     :fit (fit! session true)
+                                     :delete (swap! app-state editor/delete-items selection)
+                                     (arrange! session operation argument))
+                                   (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))}
+              label])]
+          (when (and (zero? index) inspection-atoms)
+            [:div.arrange-command-group {:role "group" :aria-label "Molecule"}
+             (selection-menu-actions session (molecule-commands session document (m/expand-selection document selection) inspection-atoms))])]))]))
 
 (defn- edit-actions [{:keys [app-state] :as session} state document]
-  (let [selected? (seq (:selection state))
-        selected-atoms (editor/selected-label-atoms state)
-        atoms? (seq selected-atoms)]
+  (let [selected? (seq (:selection state))]
     [:<>
       [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
@@ -4138,9 +4164,7 @@
       [menu-action session "Find structure…" #(search-panel/open! app-state)
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
-      [menu-action session "Paste and place…" #(paste-and-place! session) {:title "⌘/Ctrl-Shift-V"}]
-      [menu-action session "Molecular properties…" #(show-molecular-properties! session (:selection state))
-       {:dialog? true :disabled (or (editor/editing? state) (if selected? (not atoms?) (empty? (:nodes document))))}]]))
+      [menu-action session "Paste and place…" #(paste-and-place! session) {:title "⌘/Ctrl-Shift-V"}]]))
 
 (defn- open-edit-menu! [event]
   (when (= "ArrowDown" (.-key event))
@@ -4580,6 +4604,9 @@
        [menu-action session "Preview geometry cleanup…" #(clean! session true) {:disabled (not (clean-available? state document))}]
        [menu-action session "Check structure" #(check-structure! session)
         {:disabled (or (:chemistry-check state) (not (molecules-available? state document)))}]
+       (when (and (empty? selection) (seq (:nodes document)))
+         [menu-action session "Drawing properties…" #(show-molecular-properties! session #{})
+          {:title "Combine the molecules in the drawing" :dialog? true :disabled (editor/editing? state)}])
        (when (get-in state [:chemistry-issue :closed?])
          [menu-action session "Show chemical findings" #(swap! app-state update :chemistry-issue dissoc :closed?)])
        [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
@@ -5297,23 +5324,19 @@
                              (when-not (:stereo-edit @app-state) (some-> @svg-element .focus)))}
         label])]))
 
-(defn- selection-appearance-menu [{:keys [svg-element]} label icon style row? options]
+(defn- selection-appearance-menu [session label icon style row? options & [text]]
   [command-menu/menu
    {:class "toolbox-menu"
     :label label
-    :trigger (when icon [:<> (tool-icons/icon icon) [:span.selection-action-label label]])
+    :trigger (when icon [:<> (tool-icons/icon icon) [:span.selection-action-label (or text label)]])
     :nested? true
     :panel {:class (if row? "toolbox-popover bracket-mark-commands" "toolbox-popover")
             :style style :on-mouse-down focus-pressed-button!}}
-   (for [[name apply! shortcut glyph] options]
-     ^{:key name}
-     [:button {:type "button" :role "menuitem" :aria-label name :tab-index -1
-               :title (if shortcut (str name " · " shortcut) name)
-               :on-click (fn [event]
-                           (command-menu/close! (.closest (.-currentTarget event) "details"))
-                           (apply!)
-                           (some-> @svg-element .focus))}
-      (if glyph (tool-icons/icon glyph) name)])])
+   (selection-menu-actions session options)])
+
+(defn- molecule-menu [session document selection atoms style]
+  [selection-appearance-menu session "Molecule" :information style false
+   (molecule-commands session document selection atoms) "Info"])
 
 (defn- shape-style-menu [{:keys [app-state] :as session} document items style]
   [selection-appearance-menu session "Shape style" :rectangle style false
@@ -5387,6 +5410,7 @@
         selecting? (#{:select :lasso} (:tool state))
         {:keys [symbol box]} (editor/selected-symbol state)
         selection (m/expand-selection document selected)
+        inspection-atoms (when selecting? (m/selection-nodes document selection))
         atoms (when selecting? (into #{} (keep (fn [[kind id]] (when (= :nodes kind) id))) selection))
         bonds (when selecting? (m/bonds-in-selection document selection))
         stereo (when (or (seq atoms) (seq bonds))
@@ -5452,11 +5476,14 @@
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
             short? (and (< canvas-width 400) (< canvas-height 132))
+            shared-inspection (when (and short? (seq inspection-atoms)) inspection-atoms)
             estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
+                               (if (seq inspection-atoms) 54 0)
                                (cond (= :lone-pair symbol) 136 symbol 62 (seq reaction-arrows) 200 :else 0))
             width (min (if short? 88 326) estimated-width (- canvas-width 12))
             compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
+                                (if (and (seq inspection-atoms) (nil? shared-inspection)) 1 0)
                                 (if (= :lone-pair symbol) 1 0)
                                 (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             compact-height (if (and (<= compact-controls 3) (not (or (seq reaction-arrows) extend?))) 38 68)
@@ -5509,7 +5536,9 @@
                [bracket-mark-menu session document bracket-ids (menu-style 106 44 short?)])
              [selection-colour-menu session state document (menu-style (if compact? 100 224) 173 compact?)]
              [arrange-menu session document selected
-              (menu-style (if compact? 104 258) 310 compact?)]])
+              (menu-style (if compact? 104 258) 310 compact?) shared-inspection]
+             (when (and (seq inspection-atoms) (nil? shared-inspection))
+               [molecule-menu session document selection inspection-atoms (menu-style 174 80 compact?)])])
           [charge-notation-control session document charge-ids]
           (when (= :lone-pair symbol)
             [toolbar-button session [:<> (tool-icons/icon :reset) [:span.selection-action-label "Auto position"]]
@@ -6847,9 +6876,7 @@
           (cond
             (:reaction-caption menu) [item-menu/reaction-caption-panel menu-session menu]
             (:atom-mark menu) [item-menu/atom-mark-panel menu-session menu]
-            :else [item-menu/panel menu-session menu
-                   #(clean! session true) #(begin-branch-preview! session %1 %2)
-                   #(show-molecular-properties! session %)])))]
+            :else [item-menu/panel menu-session menu #(clean! session true) #(begin-branch-preview! session %1 %2)])))]
      (when (:template-panel state) [template-panel/panel session])
      (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
        [template-panel/join-site-picker session (:template state)])

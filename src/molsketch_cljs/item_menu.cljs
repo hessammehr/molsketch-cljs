@@ -408,19 +408,13 @@
                                            (fn [] (swap! app-state editor/select-ring-items items message)) false))
         label])]))
 
-(defn- molecule-actions [{:keys [app-state] :as session} document target clean! properties! & [autofocus?]]
+(defn- molecule-actions [{:keys [app-state] :as session} document target clean!]
   (let [choose #(choose! session #{target} %1 %2)]
     [:<>
-     [:button {:type "button" :role "menuitem" :class "item-inspector" :auto-focus autofocus?
+     [:button {:type "button" :role "menuitem" :class "item-inspector"
                :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
       "Select molecule"]
      [reaction-selection-actions session document target]
-     [:button {:type "button" :role "menuitem"
-               :on-click #(choose! session nil (fn [] (properties! #{target})) true)}
-      "Molecular properties…"]
-     [:button {:type "button" :role "menuitem"
-               :on-click #(choose (fn [] (swap! app-state editor/begin-sdf-edit target)) true)}
-      "SDF data…"]
      (when (reaction-geometry/linked-reagent document target)
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose (fn [] (swap! app-state editor/unlink-condition target)) false)}
@@ -478,7 +472,7 @@
      (when-not (:ports abbreviation) [branch-sprout-action app-state id choose])]))
 
 (defn- atom-bond-actions [{:keys [app-state] :as session} {:keys [target section]} menu-label order-actions
-                         clean! branch-preview! properties!]
+                         clean! branch-preview!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -520,7 +514,7 @@
          (let [[{:keys [face]} other] (vals (ring-fills/edge-faces document (m/ends entity)))]
            (when (and face (not other))
              [ring-selection-actions session document (editor/ring-selection-scopes document face) selection])))
-       [molecule-actions session document target clean! properties!]])))
+       [molecule-actions session document target clean!]])))
 
 (defn- item-kind [document [kind :as item]]
   (case kind
@@ -599,7 +593,7 @@
     "Edit condition…"]])
 
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes crossings section] :as menu}
-             clean! branch-preview! properties!]
+             clean! branch-preview!]
   (let [{:keys [selection tool] :as state} @app-state
         document (editor/document state)
         kind (if ring :ring (item-kind document target))
@@ -622,11 +616,11 @@
                                    :math-formula "formula" :bracket "bracket" "item"))])
      (case kind
        (:atom :bond) [atom-bond-actions session menu label (when (= :bond kind) (crossing-actions session document target crossings))
-                      clean! branch-preview! properties!]
+                      clean! branch-preview!]
        :arrow [arrow-actions session target]
        :ring [:<>
               [ring-selection-actions session document ring-scopes selection]
-              [molecule-actions session document [:nodes (first ring)] clean! properties!]]
+              [molecule-actions session document [:nodes (first ring)] clean!]]
        :text [:<>
               [reaction-selection-actions session document target]
               (when (reaction-geometry/linked-caption document (second target))
