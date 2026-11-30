@@ -113,6 +113,57 @@
           (assoc attrs :stop-color rgb :stop-opacity (* alpha opacity))))
       attrs))
 
+(defn- svg-element? [node]
+  (and (vector? node) (keyword? (first node)) (map? (second node))))
+
+(def ^:private painted-elements
+  #{:path :rect :circle :ellipse :line :polygon :polyline :text :tspan})
+
+(def ^:private paint-properties [:fill :stroke])
+
+(defn- paint-style [inherited attrs]
+  (reduce (fn [style property]
+            (let [value (get attrs property)
+                  keyword-value (some-> value str str/lower-case)]
+              (if (or (nil? value)
+                      (#{"inherit" "unset"} keyword-value)
+                      (and (= :color property) (= "currentcolor" keyword-value)))
+                style
+                (assoc style property value))))
+          inherited [:color :fill :stroke]))
+
+(defn- resolve-current-colour [attrs style properties]
+  (reduce (fn [attrs property]
+            (if (= "currentcolor" (some-> (get style property) str str/lower-case))
+              (let [colour (:color style)]
+                (assoc attrs property (or (when (translucent-colour colour) colour)
+                                          "currentColor")))
+              attrs))
+          attrs properties))
+
+(defn- inherited-paints [tree]
+  (let [reused (into #{} (keep (fn [node]
+                                (when (and (svg-element? node) (= :use (first node)))
+                                  (let [attrs (second node)]
+                                    (some-> (or (:href attrs) (:xlink-href attrs)) (subs 1))))))
+                     (tree-seq sequential? seq tree))]
+    (letfn [(visit [node inherited]
+              (if (svg-element? node)
+                (let [[tag attrs & children] node
+                      ;; A <use> target inherits from its caller. Only resolve
+                      ;; the colours declared within the reused subtree.
+                      style (paint-style (if (reused (:id attrs)) {} inherited) attrs)
+                      attrs (cond
+                              (painted-elements tag) (resolve-current-colour attrs style paint-properties)
+                              (= tag :stop) (resolve-current-colour attrs (assoc style :stop-color (:stop-color attrs))
+                                                                    [:stop-color])
+                              :else attrs)]
+                  ;; Pass authored styles to children, including tspans whose
+                  ;; own colour can override a transparent parent text run.
+                  (into [tag attrs] (map #(visit % style)) children))
+                (if (sequential? node) (mapv #(visit % inherited) node) node)))]
+      (visit tree {}))))
+
 (defn- portable-paints [tree]
   (let [paints (volatile! {})
         paint-url (fn [colour]
@@ -136,9 +187,9 @@
                                          ;; child can override the inherited fill.
                                          (assoc attrs key (if (zero? alpha) "none" (paint-url colour)))
                                          attrs))
-                                     attrs [:fill :stroke]))))
+                                     attrs paint-properties))))
                   node))
-              tree)]
+              (inherited-paints tree))]
     [(when (seq @paints) (into [:defs] (map solid-gradient) (sort-by val @paints))) tree]))
 
 (defn artwork [document {:keys [left top width height]}]

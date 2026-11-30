@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="100" viewBox="0 0 240 100">
+  <defs>
+    <linearGradient id="fade" color="#0066cc80">
+      <stop id="fade-start" offset="0" stop-color="currentColor" stop-opacity=".5"/>
+      <stop offset="1" stop-color="#0066cc" stop-opacity="0"/>
+    </linearGradient>
+    <rect id="swatch" width="30" height="18" fill="currentColor"/>
+  </defs>
+  <rect width="240" height="100" fill="#ffffff"/>
+  <g color="transparent" fill="currentColor">
+    <rect id="hidden" x="5" y="5" width="40" height="45"/>
+    <rect id="red" x="50" y="5" width="40" height="45" fill="#dd4433"/>
+    <g color="#0066cc80">
+      <rect id="blue" x="95" y="5" width="40" height="45" fill="inherit"/>
+      <rect id="green" x="140" y="5" width="40" height="45" style="color:#117733"/>
+      <path id="outline" d="M 188 12 H 230 V 45 H 188 Z" fill="none"
+            stroke="currentColor" stroke-width="7" stroke-opacity=".5"/>
+    </g>
+    <text id="caption" x="7" y="77" font-family="Arial" font-size="18">Hidden<tspan id="visible-text" color="#117733"> Visible</tspan></text>
+  </g>
+  <rect id="faded" x="122" y="64" width="42" height="18" fill="url(#fade)"/>
+  <use href="#swatch" x="169" y="64" color="#dd4433"/>
+  <use href="#swatch" x="203" y="64" color="#117733"/>
+</svg>

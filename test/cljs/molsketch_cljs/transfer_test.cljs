@@ -356,6 +356,35 @@
     (is (not (str/includes? rendered "example.invalid")))
     (is (= :svg-import (get-in document [:warnings 0 :kind])))))
 
+(deftest portable-svg-resolves-inherited-alpha-at-the-painted-element
+  (let [document (svg/read (fs/readFileSync "test/fixtures/transfer/inherited-svg-paint.svg" "utf8"))
+        output (svg/write document)
+        root (xml/element-tree (.-documentElement (xml/parse output)))
+        nodes (filter map? (tree-seq map? :children root))
+        attrs (fn [tag property value]
+                (some #(when (and (= tag (:name %)) (= value (get-in % [:attrs property]))) (:attrs %)) nodes))
+        blue (get (attrs "rect" "x" "95") "fill")
+        solid (some #(when (= blue (str "url(#" (get-in % [:attrs "id"]) ")")) %) nodes)
+        fade (some #(when (and (= "linearGradient" (:name %))
+                                (= "#0066cc80" (get-in % [:attrs "color"]))) %) nodes)
+        fade-start (:attrs (first (filter map? (:children fade))))
+        swatch (some-> (attrs "use" "x" "169") (get "href") (subs 1))
+        alpha 0.5]
+    (is (= document (svg/read output)))
+    (is (= "none" (get (attrs "rect" "x" "5") "fill")))
+    (is (= "#dd4433" (get (attrs "rect" "x" "50") "fill")))
+    (is (= ["#0066cc" "#0066cc"] (mapv #(get-in % [:attrs "stop-color"]) (:children solid))))
+    (is (= [alpha alpha] (mapv #(js/Number (get-in % [:attrs "stop-opacity"])) (:children solid))))
+    (is (= blue (get (attrs "path" "stroke-width" "7") "stroke")))
+    (is (= ".5" (get (attrs "path" "stroke-width" "7") "stroke-opacity")))
+    (is (= "currentColor" (get (attrs "rect" "x" "140") "fill")))
+    (is (= "none" (get (attrs "text" "x" "7") "fill")))
+    (is (= "currentColor" (get (attrs "tspan" "color" "#117733") "fill")))
+    (is (= "#0066cc" (get fade-start "stop-color")))
+    (is (= (* 0.5 alpha) (js/Number (get fade-start "stop-opacity"))))
+    (is (= "currentColor" (get (attrs "rect" "id" swatch) "fill")))
+    (is (not-any? #(= "image" (:name %)) nodes))))
+
 (deftest portable-svg-keeps-image-clips-in-their-own-coordinate-system
   (let [fixture (fs/readFileSync "test/fixtures/transfer/clipped-raster-artwork.svg" "utf8")
         source (-> fixture
