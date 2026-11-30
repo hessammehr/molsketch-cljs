@@ -1207,8 +1207,8 @@
             (and (= :reaction-map (get-in state [:gesture :mode])) (#{"ArrowLeft" "ArrowRight"} key))
             (reaction-key session event state key lower command)
             (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
-            (and (editor/pending-curve state) (= "Enter" key) (canvas-key? session event))
-            (do (when-not (.-repeat event) (swap! app-state editor/place-pending-curve)) true)
+            (and (editor/pending-arrow state) (= "Enter" key) (canvas-key? session event))
+            (do (when-not (.-repeat event) (swap! app-state editor/place-pending-arrow)) true)
             (fit-drawing-shortcut? event) (fit-from-key! session event)
             (:structure-preview state) (structure-preview-key! session event key lower command)
             (:reaction-edit state) (reaction-key session event state key lower command)
@@ -1249,7 +1249,7 @@
             (do (swap! app-state (cond
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel-nudge
-                                   (editor/pending-curve state) editor/cancel-pending-curve
+                                   (editor/pending-arrow state) editor/cancel-pending-arrow
                                    (:molecular-properties state) #(dissoc % :molecular-properties)
                                    (:pending-open state)
                                    #(-> % (dissoc :pending-open) (editor/report-open "Open cancelled"))
@@ -1850,7 +1850,10 @@
                 (not frame) (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
-        pending-source (:contact (editor/pending-curve state))
+        pending (editor/pending-arrow state)
+        pending-source (:contact pending)
+        reaction-source (get-in state [:arrow-placement :reaction-source])
+        reaction-link (or (get-in state [:gesture :reaction-link]) (get-in state [:arrow-placement :reaction-link]))
         curve-contacts (distinct (or (get-in state [:gesture :curve-contacts])
                                      (get-in state [:arrow-placement :contacts])))
         source-point (some-> pending-source editor/curve-contact-point)
@@ -1858,7 +1861,7 @@
                         "blocked" true)
         bond-preview (:bond-hover-preview state)
         hover (when-not (or selecting-area? menu-selection-preview bridge? editing? editing-bonds editing-arrows formatting-captions
-                            painting-bond? curve-start pending-source menu-target (:existing? bond-preview))
+                            painting-bond? curve-start pending-source reaction-source menu-target (:existing? bond-preview))
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
@@ -2032,7 +2035,11 @@
      ^{:key point}
      [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)
                :stroke (when (= "blocked" contact-state) "#A86B00") :data-curve-contact contact-state}])
-   (when-let [{:keys [highlights error]} (get-in state [:gesture :reaction-link])]
+   (when reaction-source
+     [:g {:data-reaction-arrow-source (if pending "pending" "hover") :aria-hidden true}
+      (when-not (seq (:highlights reaction-link))
+        (participant-outlines [reaction-source] nil zoom))])
+   (when-let [{:keys [highlights error]} reaction-link]
      (participant-outlines highlights error zoom))
    (arrow-obstruction-overlay document (or (get-in state [:gesture :curve-obstacles])
                                            (get-in state [:template-preview :curve-obstacles])
@@ -2108,7 +2115,7 @@
 (defn select-tool [state tool]
   (if (= tool :bridge)
     (editor/arm-bridge state)
-    (assoc (dissoc state :pending-curve) :tool tool :message nil)))
+    (assoc (dissoc state :pending-arrow) :tool tool :message nil)))
 
 (defn adaptive-label [label compact]
   (if compact [:<> [:span.tool-label label] [:span.tool-compact {:aria-hidden true} compact]] label))
@@ -5128,7 +5135,7 @@
           link? (and arrow (empty? others) (not linked?) (reaction-edit/linkable-arrow? document arrow))]
       [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
        [toolbar-button session "Plus sign" nil (= :plus (:tool state))
-        #(assoc (dissoc % :pending-curve) :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
+        #(assoc (dissoc % :pending-arrow) :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
         {:icon :formal-plus}]
        (when (or (not curved?) linked? link?)
          [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects document))) link?])
@@ -5301,13 +5308,19 @@
                    stroke "Drag through ring interiors · Esc cancels"
                    :else (str (if colour "Click or drag to fill rings" "Click or drag to clear ring fills")
                               " · Alt-click to pick a fill")))
-    :arrow (let [{:keys [dragged? preview reaction-source reaction-context reaction-link curve-error curve-rerouted-around]} (:gesture state)]
+    :arrow (let [{:keys [dragged? preview reaction-source reaction-context reaction-link curve-error curve-rerouted-around]} (:gesture state)
+                 pending (editor/pending-arrow state)
+                 retro? (= :retrosynthetic (:arrow-style state))]
              (cond
+               (:reaction-source pending)
+               (if-let [link (or reaction-link (get-in state [:arrow-placement :reaction-link]))]
+                 (or (:error link) "Click or Enter to link the step · Esc cancels")
+                 (str (if retro? "Choose a precursor" "Choose a product") " · Esc cancels"))
                (and dragged? (nil? preview)) "Release to cancel · Drag away to draw"
                curve-error (str curve-error " · ⌘/Ctrl draws freely")
                curve-rerouted-around (str "Bent away from " curve-rerouted-around " · Release to place the arrow")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
-               (editor/pending-curve state)
+               pending
                (if-let [around (get-in state [:arrow-placement :rerouted-around])]
                  (str "Bent away from " around " · Click or Enter to place the head")
                  "Click or Enter to place the head · Esc cancels")
@@ -5331,11 +5344,14 @@
                     (editor/curved-arrow-tool? state)
                     (get-in state [:pointer-modifiers :align])) "Drawing freely · Release ⌘/Ctrl to link molecules"
                (and reaction-context (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"
-               (and (not (editor/curved-arrow-tool? state)) (= :retrosynthetic (:arrow-style state)))
-               "Drag from target to precursor · Alt draws freely"
                reaction-source (if (editor/curved-arrow-tool? state)
                                  "Drag from this ring to link its end · Alt draws freely"
                                  "Drag from this molecule to link its end · Alt draws freely")
+               (get-in state [:arrow-placement :reaction-source])
+               (str (if retro? "Click this target, then a precursor" "Click to choose this reactant")
+                    " · Drag to link in one gesture")
+               (and (not (editor/curved-arrow-tool? state)) retro?)
+               "Click or drag from target to precursor · Alt draws freely"
                (and (:arrow-placement state) (editor/curved-arrow-tool? state))
                (if (reactions/participant-arrow-types (:arrow-style state))
                  "Click to place the curve · Drag between molecules to link"
@@ -5344,7 +5360,7 @@
                "Drag between molecules or from inside a ring to link · Alt draws freely"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (reactions/participant-arrow-types (:arrow-style state :normal))
-               "Click for a horizontal arrow · Drag from or to a molecule to link · Alt draws freely"
+               "Click blank space for a horizontal arrow · Click or drag between molecules to link"
                (#{:none :wavy} (:arrow-style state)) "Drag to draw a line"
                :else "Click for a horizontal arrow · Drag to aim · Alt frees the angle"))
     :plus (let [{:keys [error link]} (:plus-preview state)

@@ -56576,6 +56576,102 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   }
 });
 
+test("link a two-step reaction by clicking its molecules", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const [reactant, intermediate, product] = [[190, 270], [505, 270], [820, 270]];
+  await tool("Benzene");
+  await click(...reactant);
+  await tool("Ring");
+  await click(...intermediate);
+  await click(...product);
+  await countBonds(18);
+  await page.mouse.move(...await point([505, 239]));
+  await canvas.press("2");
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  const baseline = (await save("click-reaction-before", "cdx")).buffer;
+  await tool("Arrow");
+  const source = canvas.locator('[data-reaction-arrow-source="pending"]');
+  const hover = canvas.locator('[data-reaction-arrow-source="hover"]');
+  const endpoints = canvas.locator("[data-arrow-participant]");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const pointed = async (at) => page.mouse.move(...await point(at));
+  await pointed(reactant);
+  await hover.waitFor();
+  await click(...reactant);
+  await source.waitFor();
+  const sameRing = [reactant[0] + 12, reactant[1]];
+  await pointed(sameRing);
+  await status.getByText("Choose a different participant at each arrow end", { exact: true }).waitFor();
+  await click(...sameRing);
+  await source.waitFor({ state: "attached" });
+  assert.equal(await shafts.count(), 0);
+  await click(330, 375);
+  await source.waitFor();
+  assert.equal(await shafts.count(), 0);
+  await pointed(intermediate);
+  await endpoints.nth(1).waitFor();
+  assert.deepEqual((await endpoints.evaluateAll(items => items.map(item => item.dataset.arrowParticipant))).sort(),
+    ["product", "reactant"]);
+  await screenshot(page, "reaction-click-preview.png");
+  await canvas.press("Escape");
+  await source.waitFor({ state: "detached" });
+  assert.deepEqual((await save("click-reaction-cancelled", "cdx")).buffer, baseline);
+
+  await click(...reactant);
+  await click(...reactant);
+  await source.waitFor({ state: "detached" });
+  assert.equal(await shafts.count(), 0);
+  await click(...reactant);
+  await source.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await source.waitFor({ state: "detached" });
+  assert.deepEqual((await save("click-reaction-draft-undone", "cdx")).buffer, baseline);
+
+  await click(...reactant);
+  await click(...intermediate);
+  await source.waitFor({ state: "detached" });
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const clickPlaced = (await save("first-step-by-click", "cdx")).buffer;
+  await canvas.press("ControlOrMeta+z");
+  await shafts.first().waitFor({ state: "detached" });
+  await drag(reactant, intermediate);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  assert.deepEqual((await save("first-step-by-drag", "cdx")).buffer, clickPlaced);
+
+  await click(...intermediate);
+  await source.waitFor();
+  await pointed(product);
+  await endpoints.nth(1).waitFor();
+  await canvas.press("Enter");
+  await source.waitFor({ state: "detached" });
+  await shafts.nth(1).waitFor({ state: "attached" });
+  assert.equal(await shafts.count(), 2);
+  await tool("Text");
+  await click(350, 270);
+  const condition = page.getByRole("dialog", { name: "Add reaction condition" });
+  await condition.getByRole("textbox", { name: "Reaction condition" }).fill("H₂, 2 equiv");
+  await condition.getByRole("button", { name: "Place", exact: true }).click();
+  await condition.waitFor({ state: "detached" });
+  await tool("Select");
+  await click(350, 410);
+  await screenshot(page, "reaction-click-route.png");
+
+  const original = (await save("click-route", "smiles")).buffer.toString().trim();
+  assert.equal(original, "c1ccccc1>>C1=CCCCC1\nC1=CCCCC1>>C1CCCCC1");
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const saved = await save("click-route", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(18);
+    await canvas.locator("text").filter({ hasText: /^H[2₂], 2 equiv$/ }).waitFor();
+    assert.equal(await shafts.count(), 2);
+    assert.equal((await save("click-route-reopened", "smiles")).buffer.toString().trim(), original);
+  }
+});
+
 test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -56788,7 +56884,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
 });
 
 test("draw, move, arrange and reopen a linked retrosynthetic route", async t => {
-  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const shafts = canvas.locator('g[shape-rendering] path[fill="none"][stroke-width]');
   const status = page.getByRole("status");
   const save = format => saveChainFixture(page, tools, "linked-retrosynthetic-route", format);
@@ -56799,19 +56895,26 @@ test("draw, move, arrange and reopen a linked retrosynthetic route", async t => 
   }
   await countBonds(17);
   await arrowStyle(tools, "Retrosynthesis arrow");
-  await page.getByText("Drag from target to precursor", { exact: false }).waitFor();
-  for (const [from, to] of [[255, 508], [636, 884]]) {
-    await page.mouse.move(...await point([from, 350]));
-    await page.mouse.down();
-    await page.mouse.move(...await point([to, 350]), { steps: 5 });
+  await page.getByText("Click or drag from target to precursor", { exact: false }).waitFor();
+  const previewRoles = async () => {
     const product = canvas.locator('[data-arrow-participant="product"]');
     const reactant = canvas.locator('[data-arrow-participant="reactant"]');
     await product.waitFor();
     await reactant.waitFor();
     assert.ok((await product.boundingBox()).x < (await reactant.boundingBox()).x);
-    await page.mouse.up();
-    await status.getByText("Reaction step linked", { exact: true }).waitFor();
-  }
+  };
+  await page.mouse.move(...await point([255, 350]));
+  await page.mouse.down();
+  await page.mouse.move(...await point([508, 350]), { steps: 5 });
+  await previewRoles();
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await click(572, 350);
+  await status.getByText("Choose a precursor", { exact: false }).waitFor();
+  await page.mouse.move(...await point([950, 350]));
+  await previewRoles();
+  await click(950, 350);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
   await shafts.nth(5).waitFor({ state: "attached" });
   const initial = await paths();
   const identity = "C1CCCC1>>C1CCCCC1\nC1CCCCC1>>c1ccccc1";

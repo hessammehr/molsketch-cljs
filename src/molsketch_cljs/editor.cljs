@@ -181,7 +181,7 @@
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
                 :structure-search :chemistry-issue :chemistry-check :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?
-                :pending-curve)
+                :pending-arrow)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-bookmarks (seq (:future history)) (not (identical? history updated)))
@@ -249,7 +249,7 @@
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :condense-edit :molecular-properties :sdf-edit :structure-search
                   :paste-placement? :chemistry-issue :chemistry-check :bond-preview-paused :import-drop :blocked-arrow-message :arrow-preview-paused?
-                  :pending-curve)
+                  :pending-arrow)
     (get-in state [:message :open-result]) dismiss-open-result
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
@@ -1209,7 +1209,7 @@
 (defn arm-arrow
   ([state type shape] (arm-arrow state type shape nil))
   ([state type shape head]
-   (assoc (dissoc state :blocked-arrow-message :arrow-preview-paused? :pending-curve) :tool :arrow :arrow-style type :curve-shape shape
+   (assoc (dissoc state :blocked-arrow-message :arrow-preview-paused? :pending-arrow) :tool :arrow :arrow-style type :curve-shape shape
           :arrow-head head :message nil)))
 
 (defn selected-fishhook [state]
@@ -1233,12 +1233,12 @@
 (defn- mechanism-arrow-tool? [state]
   (and (curved-arrow-tool? state) (#{:normal :fishhook :both} (:arrow-style state :normal))))
 
-(defn pending-curve [state]
-  (when (mechanism-arrow-tool? state) (:pending-curve state)))
+(defn pending-arrow [state]
+  (when (= :arrow (:tool state)) (:pending-arrow state)))
 
-(defn cancel-pending-curve [state]
-  (if-let [{:keys [before-selection]} (pending-curve state)]
-    (assoc (dissoc state :pending-curve :gesture) :selection before-selection :message "Arrow placement cancelled")
+(defn cancel-pending-arrow [state]
+  (if-let [{:keys [before-selection]} (pending-arrow state)]
+    (assoc (dissoc state :pending-arrow :gesture) :selection before-selection :message "Arrow placement cancelled")
     state))
 
 (defn- curve-mark-item [state document point zoom]
@@ -2577,18 +2577,18 @@
 (defn begin-gesture [state point modifiers]
   (let [state (cond-> state (not (:pan modifiers)) (dissoc :symbol-selection))
         doc (document state)
-        placing-curve? (pending-curve state)
-        frame (when-not (or placing-curve? (:pan modifiers)) (selection-frame state))
+        pending (pending-arrow state)
+        frame (when-not (or pending (:pan modifiers)) (selection-frame state))
         grip (transform-handle state frame point)
-        handle (when-not (or frame placing-curve?) (handle-at state point))
-        pressed (cond (or grip placing-curve? (= :shape (:tool state))) nil
+        handle (when-not (or frame pending) (handle-at state point))
+        pressed (cond (or grip pending (= :shape (:tool state))) nil
                       handle [:objects (first handle)]
                       (= :ring (:tool state)) (ring-target state point)
                       :else (target state point))
         ring (when (and (= :select (:tool state)) (not (or grip handle (:pan modifiers))))
                (ring-interior-at state point pressed))
         ring-selected? (and ring (ring-face-selected? doc (:selection state) (:face ring)))
-        covered (when-not (or placing-curve? handle ring) (selected-overlap state doc pressed point modifiers))
+        covered (when-not (or pending handle ring) (selected-overlap state doc pressed point modifiers))
         pointed (when-not ring (or covered pressed))
         near-selection-start? (and (not (or grip handle covered (:pan modifiers)))
                                    (selection-padding? state point pointed))
@@ -2649,7 +2649,7 @@
                  (arrange/selected-branch doc moving))
         arrow-type (:arrow-style state :normal)
         curved? (curved-arrow-tool? state)
-        participant-arrow? (and (= :arrow mode) (not placing-curve?) (reactions/participant-arrow-types arrow-type))
+        participant-arrow? (and (= :arrow mode) (not pending) (reactions/participant-arrow-types arrow-type))
         reaction-source (when participant-arrow?
                           (let [zoom (get-in state [:view :zoom])]
                             (if curved?
@@ -2711,7 +2711,7 @@
                                   grip (assoc :frame frame :grip grip)))
                   (#{:arrow :shape} (:tool state)) (assoc :hover nil :message nil)
                   (and (= mode :pan) (:space state)) (assoc :space-panned? true))]
-      (if (or subtracting? (and placing-curve? (= mode :arrow))
+      (if (or subtracting? (and pending (= mode :arrow))
               (#{:ring :template :bridge} mode) (get-in state [:gesture :painted-bonds]))
         (pointer-move (dissoc state :template-preview) point modifiers)
         state))))
@@ -3207,7 +3207,7 @@
         bridge-index (when-not (:pan modifiers) (bridge-preview-index state point))]
     (cond
       (:pan modifiers) (begin-gesture state point modifiers)
-      (pending-curve state) (begin-gesture state point modifiers)
+      (pending-arrow state) (begin-gesture state point modifiers)
       (:structure-preview state)
       (let [comparison? (get-in state [:structure-preview :apply-after-on-dismiss?])
             dismissed (dismiss-structure-preview state)]
@@ -3919,7 +3919,7 @@
   (and (mechanism-arrow-tool? state) (not (or shift align))))
 
 (defn curve-start-contact [state]
-  (when (and (not (or (:gesture state) (pending-curve state))) (snap-curve-ends? state (:pointer-modifiers state)))
+  (when (and (not (or (:gesture state) (pending-arrow state))) (snap-curve-ends? state (:pointer-modifiers state)))
     (let [doc (document state)]
       (when-let [point (pointer-position state)]
         (when-not (or (arrow-item? doc (:hover state)) (handle-at state point))
@@ -4054,25 +4054,34 @@
                              :error (str "The arrow would cross " (mechanism-arrows/obstruction-description obstacles)
                                          " · Alt or ⌘/Ctrl allows overlap")))))
 
-(declare pending-curve-preview)
+(declare pending-arrow-preview)
+
+(defn- reaction-pick-outline [document picked]
+  (let [atoms (reactions/participant-for-pick document picked)]
+    {:item atoms :box (or (get (reaction-geometry/participant-boxes document) atoms)
+                         (drawing/bounds document atoms []))}))
 
 (defn arrow-placement-preview [state]
   (or (get-in state [:gesture :blocked-arrow])
       (when (and (= :arrow (:tool state)) (not (editing? state))
                  (not-any? state [:touch :space :item-menu :agent-edit :arrow-preview-paused?]))
-        (if (pending-curve state)
-          (pending-curve-preview state)
+        (if (pending-arrow state)
+          (pending-arrow-preview state)
           (when-let [start (pointer-position state)]
             (let [document (document state)
                   hovered (:hover state)]
-              (when (and (not (handle-at state start))
-                         (or (nil? hovered)
-                             (and (straight-reaction-arrow? state) (not (arrow-item? document hovered)))))
+              (when (and (not (handle-at state start)) (not (arrow-item? document hovered)))
                 (let [modifiers (:pointer-modifiers state)
-                      arrow (shape-arrow-brush state (brush-arrow state start (click-arrow-end document start))
-                                               (bezier-brush? state modifiers))
-                      placement (free-arrow-placement state document arrow modifiers)]
-                  (when (or (nil? hovered) (:error placement)) placement)))))))))
+                      straight? (straight-reaction-arrow? state)
+                      source (when (and straight? (not (:alt modifiers)))
+                               (reaction-geometry/participant document (reaction-target document start (get-in state [:view :zoom]))))]
+                  (if source
+                    {:reaction-source (reaction-pick-outline document source)}
+                    (when (or (nil? hovered) straight?)
+                      (let [arrow (shape-arrow-brush state (brush-arrow state start (click-arrow-end document start))
+                                                     (bezier-brush? state modifiers))
+                            placement (free-arrow-placement state document arrow modifiers)]
+                        (when (or (nil? hovered) (:error placement)) placement))))))))))))
 
 (defn- aim-arrow [origin point {:keys [alt align]}]
   (if (or alt align) point
@@ -4092,9 +4101,12 @@
         bezier? (bezier-brush? state modifiers)
         bend (curve-bend state)
         zoom (:zoom view)
-        {:keys [dragged? reaction-source reaction-context]} (:gesture state)
+        {:keys [dragged?] :as gesture} (:gesture state)
+        pending (pending-arrow state)
+        click-link? (:reaction-source pending)
+        {:keys [reaction-source reaction-context]} (or pending gesture)
         free? (or (:alt modifiers) (and curved? (:align modifiers)))
-        linking? (and dragging? reaction-context (not free?))
+        linking? (and dragging? reaction-context (or click-link? (not free?)))
         picked-product (when linking?
                          (if curved?
                            (curve-reaction-participant base end zoom arrow-type)
@@ -4102,32 +4114,34 @@
         mechanism-end? (and linking? curved? (= :normal arrow-type) (nil? picked-product)
                              (curve-contact base end zoom arrow-type))
         link (when (and linking? (not mechanism-end?))
-               (let [[source product] (if (or reaction-source picked-product)
+               (let [[source product] (cond
+                                        click-link? [reaction-source picked-product]
+                                        (or reaction-source picked-product)
                                         [(or reaction-source (inferred-participant base @reaction-context start end))
                                          (or picked-product (inferred-participant base @reaction-context end start))]
-                                        (inferred-gap-pair base @reaction-context start end))
+                                        :else (inferred-gap-pair base @reaction-context start end))
                      complete? (and source product)]
                  ;; A single assignment requires an explicit pick. Preserve the existing inference for a complete step.
-                 (when (and (not= source product) (or complete? reaction-source picked-product))
+                 (when (if click-link? complete?
+                         (and (not= source product) (or complete? reaction-source picked-product)))
                    (let [span (cond-> arrow (and source (not product)) (assoc :to drawn-end))
                          shaped (shape-arrow-brush state span bezier?)]
                      (reaction-edit/preview-direct-link base @reaction-context id shaped
                                                       (reactions/participant-for-pick base source)
                                                       (reactions/participant-for-pick base product)
                                                       {:snap-angle? (not (:align modifiers))})))))
-        pending (pending-curve state)
         snapped (when (and dragging? (nil? link) (snap-curve-ends? state modifiers))
                   (snap-curve base arrow zoom bend bezier? (:contact pending)))
         error (:error snapped)
         cancelled? (and (or dragged? pending) (not dragging?))
         arrow (when-not (or cancelled? error (:error link))
                 (or (:arrow link) (:arrow snapped)
-                    (shape-arrow-brush state (assoc arrow :to drawn-end) bezier?)))
+                    (when-not click-link? (shape-arrow-brush state (assoc arrow :to drawn-end) bezier?))))
         placement (when (and arrow (nil? link) (nil? snapped)) (free-arrow-placement state base arrow modifiers))
         blocked (when (:error placement) placement)
         preview (cond
                   cancelled? nil
-                  (or error (:error link) blocked) base
+                  (or (nil? arrow) blocked) base
                   :else (assoc-in (or (:document snapped) base) [:objects id] arrow))]
     (update state :gesture assoc :preview preview :dragged? (or dragged? dragging?) :curve-contacts (:contacts snapped)
             :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
@@ -4135,19 +4149,23 @@
             :reaction-link link :blocked-arrow blocked)))
 
 (defn- preview-arrow-at [state base start point modifiers view]
-  (let [start (or (:point (pending-curve state)) start)
-        end (if (:shift modifiers) (v/translate start (movement start point modifiers)) point)]
+  (let [pending (pending-arrow state)
+        start (or (:point pending) start)
+        end (if (and (:shift modifiers) (not (:reaction-source pending)))
+              (v/translate start (movement start point modifiers)) point)]
     (preview-arrow-drag state base start end modifiers view)))
 
-(defn- pending-curve-preview [state]
-  (when-not (:gesture state)
-    (when-let [end (pointer-position state)]
-      (let [base (document state)
-            {:keys [preview curve-contacts curve-error curve-obstacles curve-rerouted-around]}
+(defn- pending-arrow-preview [state]
+  (let [base (document state)
+        source (:reaction-source (pending-arrow state))
+        outline (when source (reaction-pick-outline base source))]
+    (if-let [end (when-not (:gesture state) (pointer-position state))]
+      (let [{:keys [preview curve-contacts curve-error curve-obstacles curve-rerouted-around reaction-link]}
             (:gesture (preview-arrow-at state base nil end (:pointer-modifiers state) (:view state)))]
         {:arrow (get-in preview [:objects (m/next-id base)])
          :contacts curve-contacts :error curve-error :obstacles curve-obstacles
-         :rerouted-around curve-rerouted-around}))))
+         :rerouted-around curve-rerouted-around :reaction-link reaction-link :reaction-source outline})
+      (when outline {:reaction-source outline}))))
 
 (defn- snap-rise [rise zoom]
   (let [threshold (/ 3 zoom)
@@ -4819,8 +4837,8 @@
 
 (defn cancel-gesture [state]
   (if-let [{:keys [mode before-selection before-symbol]} (:gesture state)]
-    (if (and (= :arrow mode) (pending-curve state))
-      (cancel-pending-curve state)
+    (if (and (= :arrow mode) (pending-arrow state))
+      (cancel-pending-arrow state)
       (let [state (case mode
                     :pan (dissoc state :gesture)
                     :template (disarm-template state)
@@ -4966,7 +4984,7 @@
         doc (document state)
         moved? (> (v/distance start point) click-radius)]
     (case mode
-      :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit :pending-curve])
+      :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit :pending-arrow])
                       (dissoc state :gesture) (cancel state)))
       :reaction-map (let [{:keys [map-dragged? map-preview map-atom] :as gesture} (:gesture state)
                           state (dissoc state :gesture)]
@@ -5007,15 +5025,23 @@
                  (assoc (commit state doc) :selection (if (or (= :nodes (first target)) connect-to) #{} selection))
                  (cancel state)))
       :arrow (let [{:keys [reaction-link curve-error preview blocked-arrow dragged?]} (:gesture state)
-                   pending (pending-curve state)
+                   pending (pending-arrow state)
                    contact (when (and (not pending) (not dragged?) (snap-curve-ends? state modifiers))
                              (curve-contact base start (get-in state [:view :zoom]) (:arrow-style state)))
+                   reaction-start (when (and (not pending) (not dragged?) (not (:alt modifiers))
+                                             (straight-reaction-arrow? state))
+                                    (select-keys gesture [:reaction-source :reaction-context]))
                    error (or curve-error (:error blocked-arrow))
                    id (m/next-id base)]
                (cond
-                 contact (repoint (assoc (cancel state) :pending-curve
+                 contact (repoint (assoc (cancel state) :pending-arrow
                                          {:point start :contact contact :before-selection (:before-selection gesture)}))
+                 (:reaction-source reaction-start)
+                 (repoint (assoc (cancel state) :pending-arrow
+                                 (assoc reaction-start :point start :before-selection (:before-selection gesture))))
                  (nil? preview) (cancel-gesture state)
+                 (and (:reaction-source pending) (or (nil? reaction-link) (:error reaction-link)))
+                 (dissoc state :gesture)
                  (and pending error) (dissoc state :gesture)
                  error (cond-> (assoc (cancel state) :selection (:before-selection gesture) :message curve-error)
                          blocked-arrow (assoc :blocked-arrow-message error))
@@ -5085,8 +5111,8 @@
       (:box :lasso) (finish-area-selection state)
       (cancel state))))
 
-(defn place-pending-curve [state]
-  (if-let [point (and (pending-curve state) (pointer-position state))]
+(defn place-pending-arrow [state]
+  (if-let [point (and (pending-arrow state) (pointer-position state))]
     (let [modifiers (:pointer-modifiers state)]
       (pointer-up (begin-gesture state point modifiers) point modifiers))
     state))
@@ -5397,12 +5423,12 @@
 (defn undo-available? [state]
   (if-let [draft (:reaction-edit state)]
     (or (:destination-choice draft) (reaction-edit/undo-available? draft))
-    (or (pending-curve state) (pending-import-undo? state) (import-placement? state)
+    (or (pending-arrow state) (pending-import-undo? state) (import-placement? state)
         (seq (get-in state [:history :past])))))
 
 (defn undo [state]
   (cond
-    (pending-curve state) (cancel-pending-curve state)
+    (pending-arrow state) (cancel-pending-arrow state)
     (get-in state [:reaction-edit :destination-choice]) (finish-reaction-destination state nil)
     (:reaction-edit state) (reaction-history state reaction-edit/undo)
     (pending-import-undo? state)
