@@ -1746,16 +1746,20 @@
        (not (reactions/plus-sign? caption))
        (not (str/blank? (captions/text (captions/runs caption))))))
 
-(defn caption-size-targets [document items]
+(defn- caption-ids [document items]
   (into (sorted-set)
         (keep (fn [[kind id :as item]]
                 (when (and (= :objects kind) (size-match-caption? (get-in document item))) id)))
-        (m/expand-selection document items)))
+        items))
+
+(defn caption-size-targets [document items]
+  (caption-ids document (m/expand-selection document items)))
 
 (defn text-size-targets [document items]
-  (into (into #{} (map #(vector :objects %)) (caption-size-targets document items))
-        (comp (filter #(seq (drawing/atom-runs document %))) (map #(vector :nodes %)))
-        (m/selection-nodes document items)))
+  (let [items (m/expand-selection document items)]
+    (into (into #{} (map #(vector :objects %)) (caption-ids document items))
+          (comp (filter #(seq (drawing/atom-runs document %))) (map #(vector :nodes %)))
+          (m/selection-nodes document items))))
 
 (defn text-sample-size [document [kind id :as item]]
   (case kind
@@ -3295,10 +3299,14 @@
       (:alternative-edit state) (pick-alternative-port (track-pointer state point modifiers) point)
       (:transform-edit state) (cancel (track-pointer state point modifiers))
       (:alignment state)
-      (let [state (preview-alignment (track-pointer state point modifiers) point)]
-        (if-let [target (get-in state [:alignment :target])]
-          (if (#{:axis :selection} target) (cancel state) (place-alignment state))
-          (cancel state)))
+      (let [state (preview-alignment (track-pointer state point modifiers) point)
+            target (get-in state [:alignment :target])]
+        (cond
+          (and (:touch? modifiers) (= :text-size (get-in state [:alignment :mode])))
+          (assoc-in state [:alignment :touch-sample?] true)
+          (and target (not (#{:axis :selection} target)))
+          (place-alignment state)
+          :else (cancel state)))
       (:branch-edit state) (place-branch (preview-branch (track-pointer state point modifiers) point modifiers))
       (:reaction-extension state) (place-extension (preview-extension state point modifiers))
       (:reaction-edit state) (pick-reaction state point modifiers)
@@ -4802,7 +4810,9 @@
       (:alternative-edit state) (update :alternative-edit dissoc :hover)
       (get-in state [:reaction-edit :destination-choice :hovered])
       (update-in [:reaction-edit :destination-choice] dissoc :hovered)
-      (and (:alignment state) (not (#{:axis :selection} (get-in state [:alignment :target]))))
+      (and (:alignment state)
+           (not (get-in state [:alignment :touch-sample?]))
+           (not (#{:axis :selection} (get-in state [:alignment :target]))))
       (update :alignment dissoc :target :preview :error)
       (and (= :bridge (:tool state)) (not (get-in state [:bridge :end])))
       (update :bridge dissoc :point :result)

@@ -1538,6 +1538,7 @@
      (when-let [[left top right bottom] reference-box]
        [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
                :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true
+               :stroke (when text-size "#A86B00")
                :data-caption-size-reference (when text-size true)
                :data-bond-style-reference (when stroke-style? true)
                :data-arrow-style-reference (when arrow-stroke? true)}])
@@ -4105,6 +4106,13 @@
               "Complete molecules touched by the selection"]]
       record-atom (conj ["SDF data…" #(swap! app-state editor/begin-sdf-edit [:nodes record-atom])]))))
 
+(defn- typography-options [{:keys [app-state]} types]
+  (let [scope (keep (fn [[kind singular plural]]
+                     (when-let [n (types kind)] (str n " " (if (= 1 n) singular plural))))
+                   [[:nodes "atom label" "atom labels"] [:objects "caption" "captions"]])]
+    [["Sample size from drawing…" #(swap! app-state editor/begin-text-size-match)
+      (str "Copy the point size of a reference to " (str/join " and " scope))]]))
+
 (defn- selection-menu-actions [{:keys [svg-element]} options]
   (for [[name apply! shortcut glyph] options]
     ^{:key name}
@@ -4116,7 +4124,8 @@
                           (some-> @svg-element .focus))}
      (if glyph (tool-icons/icon glyph) name)]))
 
-(defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection style & [inspection-atoms]]
+(defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection style
+                    {:keys [inspection-atoms text-counts]}]
   (let [layout? (arrange/spacing-available? document selection)
         eligible? (fn [[_ operation]]
                     (case operation
@@ -4127,8 +4136,8 @@
                       true))]
     [command-menu/menu
      {:class "toolbox-menu selection-arrange-menu"
-      :label (if inspection-atoms "Selection options" "Arrange selection")
-      :trigger (if inspection-atoms (tool-icons/icon :more)
+      :label (if (or inspection-atoms text-counts) "Selection options" "Arrange selection")
+      :trigger (if (or inspection-atoms text-counts) (tool-icons/icon :more)
                    [:<> (tool-icons/icon :space-x) [:span.selection-action-label "Arrange"]])
       :nested? true
       :panel {:class "toolbox-popover arrange-commands" :style style :on-mouse-down focus-pressed-button!}}
@@ -4150,9 +4159,14 @@
                                      (arrange! session operation argument))
                                    (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))}
               label])]
-          (when (and (zero? index) inspection-atoms)
-            [:div.arrange-command-group {:role "group" :aria-label "Molecule"}
-             (selection-menu-actions session (molecule-commands session document (m/expand-selection document selection) inspection-atoms))])]))]))
+          (when (zero? index)
+            [:<>
+             (when text-counts
+               [:div.arrange-command-group {:role "group" :aria-label "Typography"}
+                (selection-menu-actions session (typography-options session text-counts))])
+             (when inspection-atoms
+               [:div.arrange-command-group {:role "group" :aria-label "Molecule"}
+                (selection-menu-actions session (molecule-commands session document (m/expand-selection document selection) inspection-atoms))])])]))]))
 
 (defn- edit-actions [{:keys [app-state] :as session} state document]
   (let [selected? (seq (:selection state))]
@@ -4612,9 +4626,6 @@
        [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
        [menu-action session "Collapse explicit hydrogens…" #(change-hydrogens! session :collapse) {}]
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
-       (when (seq (editor/text-size-targets document selection))
-         [menu-action session "Sample text size…" #(swap! app-state editor/begin-text-size-match)
-          {:title "Copy the point size of a reference label or caption to the selected text"}])
        (when (some :tetrahedral-order (vals (:nodes document)))
          [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes when saving CDX or CDXML"}
           [:input {:type "checkbox" :checked (boolean (:chemdraw-stereobonds? state))
@@ -5334,6 +5345,19 @@
             :style style :on-mouse-down focus-pressed-button!}}
    (selection-menu-actions session options)])
 
+(defonce ^:private text-sample-counts (js/WeakMap.))
+
+(defn- selected-text-counts [document selected]
+  (let [[previous counts] (.get text-sample-counts document)]
+    (if (= previous selected)
+      counts
+      (let [counts (frequencies (map first (editor/text-size-targets document selected)))]
+        (.set text-sample-counts document [selected counts])
+        counts))))
+
+(defn- typography-menu [session icon style counts]
+  [selection-appearance-menu session "Typography" icon style false (typography-options session counts)])
+
 (defn- molecule-menu [session document selection atoms style]
   [selection-appearance-menu session "Molecule" :information style false
    (molecule-commands session document selection atoms) "Info"])
@@ -5435,6 +5459,9 @@
         abbreviation-target (when (= 1 (count selected)) (first selected))
         condense? (and selecting? (not abbreviation-ids) (editor/condensation-available? document selected))
         caption (or (first captions) (editor/caption-id document target))
+        text-counts (when (and selecting? (seq selected)) (selected-text-counts document selected))
+        typography? (seq text-counts)
+        text-control (cond caption :text (seq atoms) :edit)
         formula (editor/math-id document target)
         graphic? (artwork/graphic? (get-in document target))
         chosen-objects (when selecting? (filter #(= :objects (first %)) (mapcat #(groups/leaves (:groups document) %) selected)))
@@ -5480,6 +5507,7 @@
             estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
                                (if (seq inspection-atoms) 54 0)
+                               (if typography? (if text-control 20 86) 0)
                                (cond (= :lone-pair symbol) 136 symbol 62 (seq reaction-arrows) 200 :else 0))
             width (min (if short? 88 326) estimated-width (- canvas-width 12))
             compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
@@ -5512,14 +5540,21 @@
          [:div.caption-controls
           (for [[label text icon action shortcut] edits]
             ^{:key label}
-            (if (and (= :ring icon) ring-commands)
+            (cond
+              (and (= :ring icon) ring-commands)
               (let [options (if compact?
                               (cons ["Fill…" #(swap! app-state action) "Enter over the ring"] ring-commands)
                               ring-commands)
                     menu [selection-appearance-menu session "Selected ring options" (when compact? :ring)
                           (menu-style (if compact? 160 184) (+ 16 (* 31 (count options))) compact?) false options]]
-                (if compact? menu [:div.selected-ring-controls [selection-edit session label text icon action shortcut] menu]))
-              [selection-edit session label text icon action shortcut]))
+                (if compact? menu [:div.selection-split-controls [selection-edit session label text icon action shortcut] menu]))
+              (and typography? (not compact?) (= text-control icon))
+              [:div.selection-split-controls
+               [selection-edit session label text icon action shortcut]
+               [typography-menu session nil (menu-style 198 46 false) text-counts]]
+              :else [selection-edit session label text icon action shortcut]))
+          (when (and typography? (not compact?) (nil? text-control))
+            [typography-menu session :text (menu-style 198 46 false) text-counts])
           (when arrange?
             ^{:key (pr-str (sort selected))}
             [:<>
@@ -5536,7 +5571,8 @@
                [bracket-mark-menu session document bracket-ids (menu-style 106 44 short?)])
              [selection-colour-menu session state document (menu-style (if compact? 100 224) 173 compact?)]
              [arrange-menu session document selected
-              (menu-style (if compact? 104 258) 310 compact?) shared-inspection]
+              (menu-style (if compact? 104 258) 310 compact?)
+              {:inspection-atoms shared-inspection :text-counts (when (and compact? typography?) text-counts)}]
              (when (and (seq inspection-atoms) (nil? shared-inspection))
                [molecule-menu session document selection inspection-atoms (menu-style 174 80 compact?)])])
           [charge-notation-control session document charge-ids]
@@ -6695,6 +6731,9 @@
                         (arrow-obstruction-overlay document (:obstacles spacing) zoom)])]
             alignment
             [:<>
+             (when-let [items (:text-items alignment)]
+               [:g {:data-text-size-targets true :pointer-events "none" :aria-hidden true}
+                [selected-item-outlines (or aligned-drawing document) items nil zoom false nil nil]])
              (for [id (:arrow-ids alignment)
                    :let [arrow (get-in (or aligned-drawing document) [:objects id])]]
                ^{:key id} [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-opacity 0.65
@@ -6922,8 +6961,10 @@
                  (if aligned "Click or press Enter to match strokes · Esc cancels"
                      "Point at an arrow to preview its stroke settings")
                  (= :text-size (:mode alignment))
-                 (if aligned "Click or press Enter to match the size · Esc cancels"
-                     "Point at a caption or an atom label to preview its size")
+                 (cond
+                   (and aligned (:touch-sample? alignment)) "Apply or tap another reference · Cancel restores sizes"
+                   aligned "Click or press Enter to match the size · Esc cancels"
+                   :else "Point at or tap a caption or atom label to preview its size")
                  (= :length (:mode alignment))
                  (if aligned "Click or press Enter to match bond length · Esc cancels"
                      "Point at a stationary bond to preview matching its length")

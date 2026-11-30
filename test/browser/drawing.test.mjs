@@ -471,6 +471,13 @@ async function chooseSelectionCommand(page, drawer, action, input = "click") {
     .getByRole("menuitem", { name: action, exact: true })[input]();
 }
 
+async function sampleTextSize(page, input = "click") {
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const trigger = toolbar.getByRole("button", { name: /^(Typography|Selection options)$/ });
+  await trigger[input]();
+  await toolbar.getByRole("menuitem", { name: "Sample size from drawing…", exact: true })[input]();
+}
+
 async function selectPointedRing(page) {
   const menu = page.locator(".item-menu");
   await menu.waitFor();
@@ -76778,9 +76785,11 @@ test("match atom labels and a condition to sampled type in one edit", async t =>
   const expected = before.map((runs, i) => runs.map(([text, size]) => [text, +(size * 14 / (i < 2 ? 10 : 8)).toFixed(5)]));
   await tool("Select");
   await clickSvgGlyph(page, oxygen);
-  await tools.getByLabel("Tools", { exact: true }).click();
-  await tools.getByRole("button", { name: "Sample text size…", exact: true }).click();
+  await sampleTextSize(page);
   const reference = canvas.locator("[data-caption-size-reference]");
+  const targets = canvas.locator("[data-text-size-targets] [data-text-highlight]");
+  await targets.first().waitFor();
+  assert.equal(await targets.count(), 1);
   await page.mouse.move(...await svgGlyphPoint(sample));
   await reference.waitFor();
   assert.deepEqual(await styles(), [expected[0], before[1], before[2]]);
@@ -76791,11 +76800,12 @@ test("match atom labels and a condition to sampled type in one edit", async t =>
   await clickSvgGlyph(page, oxygen);
   await clickSvgGlyph(page, nitrogen, { shift: true });
   await clickSvgGlyph(page, condition, { shift: true });
-  await tools.getByLabel("Tools", { exact: true }).click();
-  await tools.getByRole("button", { name: "Sample text size…", exact: true }).click();
+  await sampleTextSize(page);
+  await targets.nth(2).waitFor();
   await page.mouse.move(...await svgGlyphPoint(sample));
   await reference.waitFor();
   assert.deepEqual(await styles(), expected);
+  await screenshot(page, "text-size-sampling-preview.png");
   const after = await lineGeometry(canvas);
   await sample.click();
   const status = page.getByRole("status");
@@ -76820,6 +76830,48 @@ test("match atom labels and a condition to sampled type in one edit", async t =>
   }
   const identity = (await saveChainFixture(page, tools, "matched-text-size", "smiles")).buffer.toString().trim();
   assert.equal(identity, "Oc1ccccc1>>c1ccccc1\nc1ccccc1>>Nc1ccccc1");
+});
+
+test("preview a sampled text size before applying it by touch", async t => {
+  const { page, canvas, tools } = await drawing(t, {
+    viewport: { width: 360, height: 220 }, hasTouch: true, isMobile: true,
+  });
+  const source = `<CDXML><page id="1">
+    <t id="2" p="20 40"><s size="8">Reagent</s></t>
+    <t id="3" p="130 40"><s size="14">Reference</s></t>
+  </page></CDXML>`;
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "sample-text.cdxml", mimeType: "application/xml", buffer: Buffer.from(source),
+  });
+  const target = canvas.getByText("Reagent", { exact: true });
+  const reference = canvas.getByText("Reference", { exact: true });
+  const mark = canvas.locator("[data-caption-size-reference]");
+  const toolbar = page.getByRole("toolbar", { name: "Match caption size", exact: true });
+  const apply = toolbar.getByRole("button", { name: "Apply", exact: true });
+  const tap = async text => page.touchscreen.tap(...await svgGlyphPoint(text));
+  await tap(target);
+  await sampleTextSize(page, "tap");
+  await toolbar.waitFor();
+  assert.ok(await apply.isDisabled());
+  await tap(reference);
+  await mark.waitFor();
+  assert.equal(await target.getAttribute("font-size"), "14");
+  assert.ok(await apply.isEnabled());
+  await screenshot(page, "text-size-touch-preview.png");
+  await toolbar.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await toolbar.waitFor({ state: "detached" });
+  assert.equal(await target.getAttribute("font-size"), "8");
+
+  await sampleTextSize(page, "tap");
+  await tap(reference);
+  await mark.waitFor();
+  await apply.tap();
+  await toolbar.waitFor({ state: "detached" });
+  assert.equal(await target.getAttribute("font-size"), "14");
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await target.getAttribute("font-size"), "8");
 });
 
 test("format multiple reaction captions without editing their text", async t => {
@@ -77006,10 +77058,7 @@ test("match two reaction captions to sampled type without editing their text", a
   await page.keyboard.down("Shift");
   await page.mouse.click(...await svgGlyphPoint(ethanol));
   await page.keyboard.up("Shift");
-  const match = async () => {
-    await tools.getByLabel("Tools", { exact: true }).click();
-    await tools.getByRole("button", { name: "Sample text size…", exact: true }).click();
-  };
+  const match = () => sampleTextSize(page);
   const reference = canvas.locator("[data-caption-size-reference]");
   await match();
   await page.mouse.move(...await svgGlyphPoint(sample));

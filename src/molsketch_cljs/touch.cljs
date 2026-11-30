@@ -50,7 +50,7 @@
   (when (current-contact? state touch)
     (if (and moved? (get-in state [:structure-preview :apply-after-on-dismiss?]) (not (:pan modifiers)))
       (editor/dismiss-structure-preview state)
-      (editor/pointer-down state (editor/view-point view start) modifiers))))
+      (editor/pointer-down state (editor/view-point view start) (assoc modifiers :touch? true)))))
 
 (defn- move-finger [state point modifiers samples]
   (let [to-drawing (partial editor/view-point (:view state))]

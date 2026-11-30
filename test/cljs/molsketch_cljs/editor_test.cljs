@@ -37,6 +37,15 @@
     (is (empty? (:selection (e/redo ungrouped))))
     (is (empty? (:selection (e/undo opened))))))
 
+(deftest sampling-text-size-follows-a-group-selection
+  (let [caption (m/next-id ethanol)
+        document (assoc-in ethanol [:objects caption] {:kind :text :pos [0 30] :text "Ethanol"})
+        [grouped _ group] (m/group-items document #{[:nodes 3] [:objects caption]})
+        selected #{[:groups group]}
+        draft (e/begin-text-size-match (assoc (e/create grouped) :selection selected))]
+    (is (= selected (get-in draft [:alignment :selection])))
+    (is (= #{[:nodes 3] [:objects caption]} (get-in draft [:alignment :text-items])))))
+
 (deftest the-finger-left-after-a-pinch-continues-panning
   (let [initial (assoc (e/create ethanol) :tool :element :element-tool :N :selection #{[:nodes 1]})
         two-fingers (-> initial (touch/press 4 [100 120] {}) (touch/press 6 [240 120] {}))
