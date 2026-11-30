@@ -220,16 +220,6 @@
 :where(.molsketch-editor) .item-targets svg { flex: none; }
 :where(.molsketch-editor) .item-targets span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :where(.molsketch-editor) .item-menu .item-inspector { border-top: 1px solid #e1e7e2; }
-:where(.molsketch-editor) .item-elements { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
-:where(.molsketch-editor) .item-elements button { min-height: 33px; padding: 4px; text-align: center; font-weight: 600; }
-:where(.molsketch-editor) .item-bond-types, :where(.molsketch-editor) .item-stroke-positions { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; }
-:where(.molsketch-editor) .item-bond-types.item-common-bonds { grid-template-columns: none; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; }
-:where(.molsketch-editor) .item-common-bonds .brush-preview { max-width: 100%; }
-:where(.molsketch-editor) .item-stroke-positions { grid-template-columns: repeat(4, minmax(0, 1fr)); padding-top: 3px; border-top: 1px solid #e1e7e2; }
-:where(.molsketch-editor) :is(.item-bond-types, .item-stroke-positions) button { display: grid; place-items: center; min-height: 32px; padding: 3px; }
-:where(.molsketch-editor) .item-stroke-positions button[aria-checked=true] { color: #23544e; background: #e1ece6; }
-:where(.molsketch-editor) .item-charges { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
-:where(.molsketch-editor) .item-charges button { text-align: center; }
 :where(.molsketch-editor) .item-arrow-ends { display: grid; grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); gap: 2px; }
 :where(.molsketch-editor) .item-arrow-ends button { padding-inline: 4px; white-space: normal; text-align: center; }
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
@@ -428,6 +418,8 @@
 :where(.molsketch-editor[data-short-pane]) .editor-status { flex-basis: 24px; font-size: 12px; }
 :where(.molsketch-editor[data-short-pane]) .editor-fit-drawing { height: 22px; }
 :where(.molsketch-editor) .canvas-options { top: 6px; left: 6px; }
+:where(.molsketch-editor) .selection-toolbar > .caption-controls > button { display: inline-flex; align-items: center; gap: 4px; }
+:where(.molsketch-editor) .selection-action-label { font-size: 12px; font-weight: 550; }
 :where(.molsketch-editor) .canvas-options .reaction-controls :is(.tool-label, button > kbd) { display: none; }
 :where(.molsketch-editor) .canvas-options .reaction-controls .tool-compact { display: block; }
 :where(.molsketch-editor) .chemistry-findings { top: 6px; right: 6px; }

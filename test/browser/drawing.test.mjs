@@ -149,6 +149,62 @@ async function drawing(t, contextOptions = {}) {
   };
 }
 
+test("edit the atom and bond scopes from the automatic selection toolbar", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const selection = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const atom = selection.getByRole("button", { name: "Atom label", exact: true });
+  const bond = selection.getByRole("button", { name: "Bond formatting", exact: true });
+  await tool("Bond");
+  await drag([230, 264], [266, 264]);
+  await drag([460, 264], [496, 264]);
+  await countBonds(2);
+  await tool("Select");
+  await click(230, 264);
+  await atom.waitFor();
+  assert.equal(await bond.count(), 0);
+
+  await canvas.click({ position: { x: 478, y: 264 }, modifiers: ["Shift"] });
+  await bond.waitFor();
+  assert.equal(await atom.textContent(), "Atom label");
+  assert.equal(await bond.textContent(), "Bond");
+  await atom.click();
+  const editAtom = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await editAtom.getByRole("button", { name: "Atom properties", exact: true }).click();
+  await editAtom.getByLabel("Element", { exact: true }).selectOption("F");
+  await editAtom.getByRole("button", { name: "Apply", exact: true }).click();
+  await canvas.getByText("F", { exact: true }).waitFor();
+  await editAtom.waitFor({ state: "detached" });
+  await bond.waitFor();
+
+  await bond.click();
+  const editBond = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await editBond.getByRole("button", { name: "Double bond", exact: true }).click();
+  await editBond.getByRole("button", { name: "Apply", exact: true }).click();
+  await atom.waitFor();
+  const strokes = canvas.locator("[data-bond]");
+  assert.equal(await strokes.nth(0).locator("line").count(), 1);
+  assert.equal(await strokes.nth(1).locator("line").count(), 2);
+
+  await tool("Ring");
+  await click(650, 340);
+  await countBonds(8);
+  await tool("Select");
+  await click(650, 340);
+  await selection.getByRole("button", { name: "Ring fill", exact: true }).click();
+  const fill = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+  await fill.getByRole("button", { name: "#E1ECF3", exact: true }).click();
+  await fill.getByRole("button", { name: "Apply", exact: true }).click();
+  assert.equal(await canvas.locator("[data-ring-fill]").getAttribute("fill"), "#E1ECF3");
+
+  await canvas.click({ position: { x: 230, y: 264 }, button: "right" });
+  const context = page.getByRole("menu", { name: "Atom options", exact: true });
+  await context.waitFor();
+  assert.equal(await context.getByRole("menuitem", { name: /Edit (atom|selected atoms)|Fluorine/ }).count(), 0);
+  await context.getByRole("menuitem", { name: "Select this atom", exact: true }).click();
+  await atom.waitFor();
+  await bond.waitFor({ state: "detached" });
+});
+
 test("start a blank drawing with Bond and save the first reaction", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const footer = page.locator("footer");
@@ -336,6 +392,20 @@ async function openDrawingDrawer(scope, name) {
   const trigger = scope.getByLabel(name, { exact: true });
   if (!await trigger.evaluate(summary => summary.parentElement.open)) await trigger.click();
   return trigger;
+}
+
+function selectionAction(page, name) {
+  return page.getByRole("toolbar", { name: "Selection actions", exact: true })
+    .getByRole("button", { name, exact: true });
+}
+
+async function editPointedItem(page, noun, action) {
+  const menu = page.locator(".item-menu");
+  await menu.waitFor();
+  const select = menu.getByRole("menuitem", { name: `Select this ${noun}`, exact: true });
+  if (await select.count()) await select.click();
+  else await page.keyboard.press("Escape");
+  await selectionAction(page, action).click();
 }
 
 async function arrowStyle(scope, name) {
@@ -689,7 +759,12 @@ test("hold a touch on an atom or bond to edit a fused ring in place", async t =>
   await atomMenu.waitFor();
   await touch("touchEnd");
   assert.deepEqual(await lineGeometry(canvas), original);
-  await atomMenu.getByRole("menuitem", { name: "Oxygen", exact: true }).tap();
+  await atomMenu.getByRole("menuitem", { name: "Select this atom", exact: true }).tap();
+  await selectionAction(page, "Atom label").tap();
+  const labelEditor = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await labelEditor.getByRole("button", { name: "Atom properties", exact: true }).tap();
+  await labelEditor.getByLabel("Element", { exact: true }).selectOption("O");
+  await labelEditor.getByRole("button", { name: "Apply", exact: true }).tap();
   await canvas.getByText("O", { exact: true }).waitFor();
   await canvas.press("ControlOrMeta+z");
   await canvas.getByText("O", { exact: true }).waitFor({ state: "detached" });
@@ -1082,7 +1157,7 @@ test("set the dimensions of rotated vector and raster artwork beside a two-step 
   const image = canvas.locator("[data-raster-artwork]");
   await image.waitFor();
   await page.mouse.click(rx, ry, { button: "right" });
-  await page.getByRole("menuitem", { name: "Size artwork…", exact: true }).click();
+  await editPointedItem(page, "item", "Size artwork");
   await height.waitFor();
   assert.equal(await width.inputValue(), "72");
   assert.equal(await height.inputValue(), "30");
@@ -1840,7 +1915,7 @@ test("pick the painted SVG arrow mark and reach chemistry through the surroundin
   await page.keyboard.press("Escape");
   await page.mouse.click(...await at(0.4), { button: "right" });
   await page.getByRole("menu", { name: "Bond options", exact: true })
-    .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
+    .getByRole("menuitem").first().waitFor();
 });
 
 async function checkSvgPaintGap(t, source, selector) {
@@ -1868,7 +1943,7 @@ async function checkSvgPaintGap(t, source, selector) {
   await page.keyboard.press("Escape");
   await page.mouse.click(...await at(0.42), { button: "right" });
   await page.getByRole("menu", { name: "Bond options", exact: true })
-    .getByRole("menuitem", { name: "Edit bond…", exact: true }).waitFor();
+    .getByRole("menuitem").first().waitFor();
 }
 
 test("pick chemistry through a transparent gap in embedded SVG hatching", t => {
@@ -1938,7 +2013,7 @@ async function checkGlyphBoundary(t, boundary) {
   }
   await openArtworkMenu();
   await page.mouse.click(clientX, clientY, { button: "right" });
-  await bondMenu.getByRole("menuitem", { name: "Double", exact: true }).click();
+  await page.locator(".item-menu").press("2");
   await bond.locator("line").nth(1).waitFor({ state: "attached" });
   await canvas.press("ControlOrMeta+z");
   await bond.locator("line").nth(1).waitFor({ state: "detached" });
@@ -2017,8 +2092,7 @@ async function checkSoftMaskBand(t, type) {
   await page.keyboard.press("Escape");
   await artworkMenu.waitFor({ state: "detached" });
   await page.mouse.click(...junction, { button: "right" });
-  await page.getByRole("menu", { name: "Bond options", exact: true })
-    .getByRole("menuitem", { name: "Double", exact: true }).click();
+  await page.locator(".item-menu").press("2");
   await bond.locator("line").nth(1).waitFor({ state: "attached" });
   await canvas.press("ControlOrMeta+z");
   await bond.locator("line").nth(1).waitFor({ state: "detached" });
@@ -2080,8 +2154,7 @@ test("edit a carbonyl through an SVG mask and export the open window as vectors"
   await objectOptions.waitFor({ state: "detached" });
   await canvas.click({ position: { x: 570, y: 485 } });
   await page.mouse.click(clientX, clientY, { button: "right" });
-  await page.getByRole("menu", { name: "Bond options", exact: true })
-    .getByRole("menuitem", { name: "Double", exact: true }).click();
+  await page.locator(".item-menu").press("2");
   await bond.locator("line").nth(1).waitFor({ state: "attached" });
   await canvas.press("Control+z");
   await bond.locator("line").nth(1).waitFor({ state: "detached" });
@@ -2177,8 +2250,7 @@ test("edit a bond through the space cleared by a pivoted SVG callout", async t =
   await page.getByRole("menu", { name: "Drawing object options", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await page.mouse.click(...await at(0.36), { button: "right" });
-  await page.getByRole("menu", { name: "Bond options", exact: true })
-    .getByRole("menuitem", { name: "Double", exact: true }).click();
+  await page.locator(".item-menu").press("2");
   await bond.locator("line").nth(1).waitFor({ state: "attached" });
   await canvas.press("ControlOrMeta+z");
   await bond.locator("line").nth(1).waitFor({ state: "detached" });
@@ -2799,7 +2871,7 @@ test("edit an exposed bond where an earlier atom is covered by a panel", async t
   await page.mouse.click(...midpoint, { button: "right" });
   const menu = page.getByRole("menu", { name: "Bond options" });
   await menu.getByRole("menuitemradio", { name: "O atom", exact: true }).waitFor();
-  await menu.getByRole("menuitem", { name: "Edit bond…", exact: true }).press("Escape");
+  await menu.getByRole("menuitem").first().press("Escape");
   await menu.waitFor({ state: "detached" });
   await canvas.press("2");
   await stroke.nth(1).waitFor({ state: "attached" });
@@ -5074,7 +5146,7 @@ test("fit a wedged substituent onto a manually drawn branch", async t => {
     await canvas.press(key);
   }
   await page.mouse.click(...await point([265, 290]), { button: "right" });
-  await page.getByRole("menuitem", { name: "Wedge", exact: true }).click();
+  await page.locator(".item-menu").press("w");
 
   await tool("Ring");
   await click(590, 280);
@@ -9083,7 +9155,7 @@ test("keep a mechanism arrow attached when contracting a painted fused ring", as
   const remove = page.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true });
   async function preview() {
     await oxygen.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Edit atom…", exact: true }).waitFor();
+    await page.getByRole("menuitem").first().waitFor();
     assert.equal(await remove.count(), 1, "An arrow on an adjacent bond should not hide the contraction");
     await remove.click();
     await controls.waitFor();
@@ -10881,7 +10953,8 @@ test("change the wedge outlines of a selected ecdysteroid in one edit", async t 
   async function begin() {
     await canvas.press("ControlOrMeta+a");
     await edit.click();
-    await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+    await page.keyboard.press("Escape");
+    await selectionAction(page, "Bond formatting").click();
     await hollow.waitFor({ timeout: 1700 });
     const box = await toolbar.boundingBox();
     assert.ok(box.x >= 0 && box.x + box.width <= 360);
@@ -10951,8 +11024,7 @@ test("replay floating bond formatting from a live command plan", async t => {
   const original = await ink();
   const smiles = (await save("smiles", "original")).buffer;
   await canvas.press("ControlOrMeta+a");
-  await tools.getByLabel("Edit", { exact: true }).click();
-  await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+  await selectionAction(page, "Bond formatting").click();
   await floating.getByRole("button", { name: "Bold", exact: true }).click();
   await floating.getByRole("button", { name: "Hollow wedges", exact: true }).click();
   await page.keyboard.press("c");
@@ -11669,15 +11741,13 @@ test("format the arrows in a selected two-step route together", async t => {
   const identity = (await save("smiles")).buffer.toString();
   const status = page.getByRole("status");
   const selected = page.getByRole("dialog", { name: "Edit selected arrows", exact: true });
-  const edit = async (pointerMenu = false) => {
+  const edit = async (useToolbar = false) => {
     await page.mouse.move(...await point([470, 255]));
     await canvas.press("Shift+Space");
     await status.getByText("Reaction route selected", { exact: true }).waitFor();
     const shaft = await onShaft(1);
-    if (pointerMenu) {
-      await page.mouse.click(...shaft, { button: "right" });
-      await page.getByRole("menu", { name: "Arrow options" })
-        .getByRole("menuitem", { name: "Edit selected arrows…", exact: true }).click();
+    if (useToolbar) {
+      await selectionAction(page, "Arrow formatting").click();
     } else {
       await page.mouse.move(...shaft);
       await canvas.press("Enter");
@@ -13747,13 +13817,13 @@ test("finish a caption or bond edit by opening another item's context menu", asy
   await page.mouse.click(...await atEdge(), { button: "right" });
   await field.waitFor({ state: "detached" });
   await caption("H2O").waitFor();
-  await menu("Edit bond…").click();
+  await editPointedItem(page, "bond", "Bond formatting");
   const bond = page.getByRole("dialog", { name: "Edit bond", exact: true });
   await bond.getByRole("button", { name: "Double bond", exact: true }).click();
   await edge.locator("line").nth(1).waitFor();
   await right(caption("Heat"));
   await bond.waitFor({ state: "detached" });
-  await menu("Edit caption…").click();
+  await editPointedItem(page, "caption", "Caption text");
   await field.waitFor();
   assert.equal(await field.innerText(), "Heat");
   await field.press("Escape");
@@ -13815,39 +13885,28 @@ test("finish a caption or bond edit by opening another item's context menu", asy
   await page.mouse.click(...await atEdge(), { button: "right" });
   await field.waitFor({ state: "detached" });
   await caption("Warm").waitFor();
-  const edit = menu("Edit bond…");
-  await edit.waitFor();
-  const checkFirstRow = async () => {
-    const actions = page.getByRole("group", { name: "Common bond actions", exact: true });
-    const buttons = await actions.evaluate(async row => {
-      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      const popup = row.closest("[role=menu]");
-      const clip = popup.getBoundingClientRect().bottom;
-      return [...row.querySelectorAll("button")].map(button => {
-        const { x, y, width, height, bottom } = button.getBoundingClientRect();
-        return { name: button.getAttribute("aria-label"), top: y, width, height,
-          reachable: popup.scrollTop === 0 && bottom <= clip &&
-            button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) };
-      });
+  const selectBond = menu("Select this bond");
+  await selectBond.waitFor();
+  const checkFirstAction = async () => {
+    const reachable = await selectBond.evaluate(button => {
+      const box = button.getBoundingClientRect();
+      return box.bottom <= button.closest("[role=menu]").getBoundingClientRect().bottom
+        && button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
     });
-    assert.deepEqual(buttons.map(button => button.name), ["Edit bond…", "Single", "Double", "Triple", "Bold", "Wedge"]);
-    assert.ok(buttons.every(button => button.top === buttons[0].top),
-      "Edit and the five common bond styles should share one row");
-    assert.ok(buttons.every(button => button.reachable && button.width >= 28 && button.height >= 32),
-      `All six buttons should be reachable without scrolling. ${JSON.stringify(buttons)}`);
+    assert.ok(reachable, "The pointed bond should be selectable without scrolling");
+    assert.equal(await page.getByRole("group", { name: "Common bond actions" }).count(), 0);
   };
-  await checkFirstRow();
+  await checkFirstAction();
   await screenshot(page, "context-click-compact-menu.png");
   await page.setViewportSize({ width: 280, height: 184 });
   await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
-  await checkFirstRow();
-  await page.keyboard.press("ArrowRight");
-  assert.ok(await menu("Single").evaluate(button => button === document.activeElement));
-  await page.keyboard.press("ArrowLeft");
-  assert.ok(await edit.evaluate(button => button === document.activeElement));
-  await screenshot(page, "bond-menu-280-by-184.png");
-  await menu("Single").click();
-  await edit.waitFor({ state: "detached" });
+  await checkFirstAction();
+  await selectBond.click();
+  await selectBond.waitFor({ state: "detached" });
+  await selectionAction(page, "Bond formatting").click();
+  const singleEdit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await singleEdit.getByRole("button", { name: "Single bond", exact: true }).click();
+  await singleEdit.getByRole("button", { name: "Apply", exact: true }).click();
   await edge.locator("line").nth(1).waitFor({ state: "detached" });
   assert.equal(await chemistry(), original);
   const single = await saveChainFixture(page, tools, "compact-bond-action", "cdx");
@@ -15015,12 +15074,20 @@ test("charge a typed OH label and reopen the editable benzoate", async t => {
   await ion.waitFor({ state: "detached" });
   assert.deepEqual((await lineGeometry(canvas)).slice(0, 6), baseline);
 
+  const setCharge = async value => {
+    await properties.click();
+    await charge.fill(value);
+    await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+    await inspector.waitFor({ state: "detached" });
+  };
   await page.mouse.click(...site, { button: "right" });
   const menu = page.getByRole("menu", { name: "Atom options" });
-  await menu.getByRole("menuitem", { name: "Increase charge" }).click();
+  await editPointedItem(page, "atom", "Atom label");
+  await setCharge("0");
   await acid.waitFor();
   await page.mouse.click(...site, { button: "right" });
-  await menu.getByRole("menuitem", { name: "Decrease charge" }).click();
+  await editPointedItem(page, "atom", "Atom label");
+  await setCharge("-1");
   await ion.waitFor();
   await canvas.press("Control+z");
   await acid.waitFor();
@@ -20765,7 +20832,7 @@ test("use atom and bond shortcuts on the item chosen in a context menu", async t
   const search = guide.getByRole("searchbox", { name: "Find a shortcut" });
   await page.mouse.click(...atomCentre, { button: "right" });
   await atom.waitFor();
-  const editAtom = atom.getByRole("menuitem", { name: "Edit atom…", exact: true });
+  const editAtom = atom.getByRole("menuitem").first();
   await editAtom.focus();
   await page.mouse.move(...middleCentre);
   await page.keyboard.press("?");
@@ -20796,7 +20863,7 @@ test("use atom and bond shortcuts on the item chosen in a context menu", async t
 
   await page.mouse.click(...middleCentre, { button: "right" });
   await bond.waitFor();
-  const editBond = bond.getByRole("menuitem", { name: "Edit bond…", exact: true });
+  const editBond = bond.getByRole("menuitem").first();
   await page.mouse.move(...atomCentre);
   await page.keyboard.press("?");
   await search.waitFor();
@@ -21370,9 +21437,11 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   assert.equal(await view(), previousView);
   await tool("Arrow");
   const arrowOptions = page.getByRole("toolbar", { name: "Selection actions" });
+  await tools.getByRole("button", { name: "Arrow", exact: true, pressed: true }).waitFor();
   await arrowOptions.getByRole("button", { name: "Follow molecules", exact: true }).waitFor();
   const arrowButtons = arrowOptions.getByRole("button");
-  assert.equal(await arrowButtons.count(), 6);
+  assert.equal(await arrowButtons.count(), 6, JSON.stringify(await arrowButtons.evaluateAll(
+    buttons => buttons.map(button => button.getAttribute("aria-label")))));
   const arrowRows = await arrowButtons.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().y));
   assert.equal(new Set(arrowRows).size, 1);
   for (const button of await arrowButtons.all()) {
@@ -24954,24 +25023,31 @@ test("making butane's middle bond double preserves the backbone by default", asy
   }
   const manual = await lineGeometry(canvas);
   const menu = page.getByRole("menu", { name: "Bond options", exact: true });
-  const positions = menu.getByRole("group", { name: "Second stroke position", exact: true });
-  await page.mouse.click(...at, { button: "right" });
-  assert.equal(await positions.getByRole("menuitemradio", { name: "Right of bond", exact: true })
-    .getAttribute("aria-checked"), "true");
-  await positions.getByRole("menuitemradio", { name: "Centred on bond", exact: true }).focus();
-  await preview.waitFor();
+  const edit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  const openPositions = async position => {
+    await page.mouse.click(...position);
+    await selectionAction(page, "Bond formatting").click();
+    await edit.getByRole("button", { name: "Second stroke position", exact: true }).click();
+  };
+  const positions = edit.getByRole("group", { name: "Second stroke position", exact: true });
+  await openPositions(at);
+  assert.equal(await positions.getByRole("button", { name: "Right of bond", exact: true })
+    .getAttribute("aria-pressed"), "true");
+  const centred = positions.getByRole("button", { name: "Centred on bond", exact: true });
+  await centred.click();
+  await centred.and(positions.locator("button[aria-pressed=true]")).waitFor();
   near(shifted(await lineGeometry(canvas)).reduce((a, b) => a + b), 0);
   await screenshot(page, "butane-double-placement-menu.png");
-  await page.keyboard.press("Escape");
-  await preview.waitFor({ state: "detached" });
+  await edit.getByRole("button", { name: "Cancel", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), manual);
-  await page.mouse.click(...at, { button: "right" });
-  const automatic = positions.getByRole("menuitemradio", { name: "Automatic placement", exact: true });
-  await automatic.hover();
-  await preview.waitFor();
-  assert.deepEqual(await lineGeometry(canvas), offset);
+  await openPositions(at);
+  const automatic = positions.getByRole("button", { name: "Automatic placement", exact: true });
   await automatic.click();
-  await menu.waitFor({ state: "detached" });
+  await automatic.and(positions.locator("button[aria-pressed=true]")).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), offset);
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), offset);
   const waitForStroke = async geometry => {
     const id = await bond.getAttribute("data-bond");
@@ -24992,7 +25068,7 @@ test("making butane's middle bond double preserves the backbone by default", asy
     automaticFiles.push(await saveChainFixture(page, tools, "butane-automatic", format));
   }
   await page.mouse.click(...at, { button: "right" });
-  await menu.getByRole("menuitem", { name: "Single", exact: true }).waitFor();
+  await menu.waitFor();
   await page.keyboard.press("r");
   await menu.waitFor({ state: "detached" });
   await waitForStroke(manual);
@@ -25011,10 +25087,10 @@ test("making butane's middle bond double preserves the backbone by default", asy
     const strokes = await lineGeometry(canvas);
     assert.equal(strokes.length, offset.length);
     strokes.forEach((stroke, index) => stroke.forEach((value, axis) => near(value, offset[index][axis], tolerance)));
-    await page.mouse.click(...await midpoint(), { button: "right" });
-    assert.equal(await automatic.getAttribute("aria-checked"), "true");
-    await page.keyboard.press("Escape");
-    await menu.waitFor({ state: "detached" });
+    await openPositions(await midpoint());
+    assert.equal(await automatic.getAttribute("aria-pressed"), "true");
+    await edit.getByRole("button", { name: "Cancel", exact: true }).click();
+    await edit.waitFor({ state: "detached" });
   }
 });
 
@@ -28866,9 +28942,7 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   await batch.waitFor({ state: "detached" });
   assert.deepEqual(await measure(), before);
 
-  const editMenu = tools.getByLabel("Edit", { exact: true });
-  await editMenu.click();
-  await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+  await selectionAction(page, "Bond formatting").click();
   await openBondSettings(batch);
   await width.fill("1.45");
   await spacing.fill("2.4 pt");
@@ -28937,7 +29011,8 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
   await page.setViewportSize({ width: 360, height: 620 });
   await canvas.press("ControlOrMeta+a");
   await tools.locator('summary[aria-label="Tools"]').click();
-  await tools.getByRole("button", { name: "Edit selected bonds…", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await selectionAction(page, "Bond formatting").click();
   await openBondSettings(batch);
   await width.waitFor();
   const compact = await batch.locator(".bond-tools").boundingBox();
@@ -28978,9 +29053,9 @@ test("place the second strokes of several selected bonds in one edit", async t =
     return [p.x, p.y];
   });
   const bondMenu = page.getByRole("menu", { name: "Bond options", exact: true });
-  for (const [id, name] of [[targets[0], "Centred on bond"], [targets[1], "Left of bond"]]) {
+  for (const [id, key] of [[targets[0], "c"], [targets[1], "l"]]) {
     await page.mouse.click(...await midpoint(id), { button: "right" });
-    await bondMenu.getByRole("menuitemradio", { name, exact: true }).click();
+    await bondMenu.press(key);
     await bondMenu.waitFor({ state: "detached" });
   }
   const before = await read();
@@ -29016,8 +29091,7 @@ test("place the second strokes of several selected bonds in one edit", async t =
   const restore = placement.getByRole("button", { name: "Restore original positions", exact: true });
   const rightButton = placement.getByRole("button", { name: "Right of bond", exact: true });
   await selectTargets();
-  await page.mouse.click(...await midpoint(targets[1]), { button: "right" });
-  await bondMenu.getByRole("menuitem", { name: "Edit selected bonds…", exact: true }).click();
+  await selectionAction(page, "Bond formatting").click();
   await batch.getByRole("button", { name: "Second stroke position", exact: true }).focus();
   await page.keyboard.press("ArrowDown");
   await placement.waitFor();
@@ -33636,7 +33710,10 @@ test("paint bold bonds on a chair from the Bond drawer and context menu", async 
   await tool("Select");
   await page.mouse.click(...await midpoint(2), { button: "right" });
   const menu = page.getByRole("menu", { name: "Bond options", exact: true });
-  await menu.getByRole("menuitem", { name: "Bold", exact: true }).click();
+  await editPointedItem(page, "bond", "Bond formatting");
+  const bondEdit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await bondEdit.getByRole("button", { name: "Bold", exact: true }).click();
+  await bondEdit.getByRole("button", { name: "Apply", exact: true }).click();
   const expected = regular.map((width, index) => index === 1 || index === 2 ? 2 : width);
   await page.waitForFunction(expected => [...document.querySelectorAll("svg.canvas [data-bond] line")]
     .every((line, index) => Number(line.getAttribute("stroke-width")) === expected[index]), expected);
@@ -34752,6 +34829,7 @@ test("pick both bridgeheads and adjust an oxygen bridge in a 280 by 184 pane", a
   assert.deepEqual(await lineGeometry(canvas), originalGeometry);
 
   await openBridge();
+  await options.waitFor();
   await page.mouse.click(...first);
   await page.mouse.move(...second);
   await page.mouse.click(...second);
@@ -37592,7 +37670,7 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await edit.waitFor({ state: "detached" });
   await page.mouse.click(innerX, innerY, { button: "right" });
   const menu = page.getByRole("menu", { name: "Bond options", exact: true });
-  await menu.getByRole("menuitem", { name: "Single", exact: true }).click();
+  await page.locator(".item-menu").press("1");
   await seam.nth(1).waitFor({ state: "detached" });
   await countBonds(10);
 
@@ -37603,9 +37681,9 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await page.mouse.move(x, y);
   await canvas.locator('[data-bond-highlight="11"]').waitFor();
   await page.mouse.click(x, y, { button: "right" });
-  const centred = menu.getByRole("menuitemradio", { name: "Centred on bond", exact: true });
-  await centred.hover();
-  await canvas.locator('[data-bond="11"][data-bond-hover-preview]').waitFor();
+  await editPointedItem(page, "bond", "Bond formatting");
+  await edit.getByRole("button", { name: "Second stroke position", exact: true }).click();
+  await edit.getByRole("button", { name: "Centred on bond", exact: true }).click();
   const centre = () => seam.evaluateAll(lines => lines.map(line => line.y1.baseVal.value));
   const waitForCentred = () => page.waitForFunction(axis => {
     const [above, below] = document.querySelectorAll('[data-bond="11"] line');
@@ -37614,8 +37692,8 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   await waitForCentred();
   const authored = await centre();
   assert.notEqual(authored[0], authored[1]);
-  await centred.click();
-  await menu.waitFor({ state: "detached" });
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
   await waitForCentred();
   await countBonds(10);
   await canvas.press("Escape");
@@ -37701,7 +37779,7 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   await canvas.locator(`[data-menu-item="${behindId}"]`).waitFor({ state: "attached" });
   await behind.click();
   await behind.and(popup.locator('[aria-checked="true"]')).waitFor();
-  const inspectorVisible = await bondOptions.getByRole("menuitem", { name: "Edit bond…", exact: true }).evaluate(button =>
+  const inspectorVisible = await bondOptions.getByRole("menuitem").first().evaluate(button =>
     button.getBoundingClientRect().bottom <= button.closest("[role=menu]").getBoundingClientRect().bottom);
   assert.ok(inspectorVisible);
   await screenshot(page, "crossing-bond-menu.png");
@@ -37725,7 +37803,7 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   await page.mouse.click(...crossing, { button: "right" });
   const captionChoice = popup.getByRole("menuitemradio", { name: "Note", exact: true });
   await captionChoice.click();
-  await page.getByRole("menu", { name: "Caption options" }).getByRole("menuitem", { name: "Edit caption…" }).click();
+  await editPointedItem(page, "caption", "Caption text");
   const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });
   const caption = edit.getByRole("textbox", { name: "Caption", exact: true });
   assert.equal(await caption.innerText(), "Note");
@@ -42049,7 +42127,7 @@ test("type and expand an asymmetric counted linker between two existing bonds", 
     assert.equal(await identity(), expected);
     await page.mouse.click(...await svgGlyphPoint(label), { button: "right" });
     const options = page.getByRole("menu", { name: "Atom options", exact: true });
-    await options.getByRole("menuitem", { name: "Edit counted linker…", exact: true }).focus();
+    await options.getByRole("menuitem").first().focus();
     await options.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
     await countBonds(6);
     await click(915, 520);
@@ -42214,7 +42292,7 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
 
   await page.mouse.click(...await svgGlyphPoint(before), { button: "right" });
   await menu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).waitFor();
-  await menu.getByRole("menuitem", { name: "Edit counted linker…", exact: true }).click();
+  await editPointedItem(page, "atom", "Atom label");
   assert.equal(await input.inputValue(), "HN[CH2]2O");
   await input.fill("HN[CH2]");
   await page.getByRole("alert").getByText("Enter a counted linker formula", { exact: false }).waitFor();
@@ -42859,7 +42937,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
     if (center === 5 || center === 13) {
       await page.mouse.click(...aim, { button: "right" });
       const menu = page.getByRole("menu", { name: "Bond options" });
-      if (center === 5) await menu.getByRole("menuitem", { name: "Wedge", exact: true }).click();
+      if (center === 5) await menu.press("w");
       else {
         await menu.waitFor();
         await page.keyboard.press(brush);
@@ -46714,8 +46792,7 @@ test("preview changing two selected bonds to carbonyls in a mapped route", async
   await page.keyboard.down("Shift");
   await page.mouse.click(...second);
   await page.keyboard.up("Shift");
-  await page.mouse.click(...second, { button: "right" });
-  await page.getByRole("menuitem", { name: "Edit selected bonds…" }).click();
+  await selectionAction(page, "Bond formatting").click();
   const inspector = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
   const order = inspector.getByRole("combobox", { name: "Order", exact: true });
   const side = inspector.getByRole("combobox", { name: "Second stroke position", exact: true });
@@ -46818,8 +46895,7 @@ test("replace the elements at two selected sites in a mapped route", async t => 
   await click(1050, 430);
   await clickSvgGlyph(page, original);
   await clickSvgGlyph(page, isotope, { shift: true });
-  await clickSvgGlyph(page, isotope, { button: "right" });
-  await page.getByRole("menuitem", { name: "Edit selected atoms…" }).click();
+  await selectionAction(page, "Atom label").click();
   const preview = page.getByRole("region", { name: "Edit selected atoms preview" });
   const element = preview.getByRole("combobox", { name: "Element", exact: true });
   const replacement = canvas.locator("text").filter({ hasText: /^37Cl$/ });
@@ -47016,8 +47092,7 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await tool("Select");
   await clickSvgGlyph(page, printed("O"));
   await clickSvgGlyph(page, printed("17OH"), { shift: true });
-  await clickSvgGlyph(page, printed("17OH"), { button: "right" });
-  await page.getByRole("menuitem", { name: "Edit selected atoms…" }).click();
+  await selectionAction(page, "Atom label").click();
   const preview = page.getByRole("region", { name: "Edit selected atoms preview" });
   const mass = preview.getByRole("textbox", { name: "O isotope mass" });
   const apply = preview.getByRole("button", { name: "Apply", exact: true });
@@ -52861,7 +52936,7 @@ test("draw, group and separate reaction participants on the canvas", async t => 
   assert.ok(await scheme.isVisible());
   await canvas.press("Shift+g");
   await move("product");
-  await scheme.getByText("This fragment belongs to another role in this step").waitFor();
+  await page.locator(".editor-status").getByText("This fragment belongs to another role in this step").waitFor();
   await pick("sodium");
   await pick("chloride");
   await picks.nth(1).waitFor();
@@ -53749,7 +53824,7 @@ test("correct the element of a mapped reaction intermediate in both steps", asyn
   assert.equal(editStatus, "Incompatible atom maps removed");
   await openMaps();
   await click(centres[0] + 36, y);
-  await scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
+  await page.locator(".editor-status").getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
   await canvas.press("ArrowRight");
   await pickStep.locator('option[value="1"]:checked').waitFor({ state: "attached" });
   assert.equal(await pickStep.inputValue(), "1");
@@ -54635,8 +54710,7 @@ test("save a mapped reaction with both shafts of its Bézier equilibrium arrow",
 
   await tool("Select");
   await page.mouse.click(...await shaftPoint(), { button: "right" });
-  await page.getByRole("menu", { name: "Arrow options", exact: true })
-    .getByRole("menuitem", { name: "Edit arrow…", exact: true }).click();
+  await editPointedItem(page, "arrow", "Arrow formatting");
   const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
   await openArrowSettings(inspector);
   await inspector.getByLabel("Curve controls").selectOption("bezier");
@@ -55836,7 +55910,7 @@ test("keep a short dashed shaft connected to its head through a bend and native 
   await canvas.press("Escape");
   await page.mouse.click(...a.screen, { button: "right" });
   const arrowMenu = page.getByRole("menu", { name: "Arrow options", exact: true });
-  await arrowMenu.getByRole("menuitem", { name: "Edit arrow…", exact: true }).waitFor();
+  await arrowMenu.getByRole("menuitem").first().waitFor();
   await page.keyboard.press("Escape");
   await page.mouse.click(...a.screen);
   const bend = canvas.locator('[data-arrow-handle=":bend"]');
@@ -55977,7 +56051,7 @@ test("pick arrowhead fill and target a bond through a dashed shaft", async t => 
     path.isPointInFill(new DOMPoint(x, y).matrixTransform(path.getScreenCTM().inverse())), headHit), true);
   await page.mouse.click(...headHit, { button: "right" });
   const arrowMenu = page.getByRole("menu", { name: "Arrow options" });
-  await arrowMenu.getByRole("menuitem", { name: "Edit arrow…", exact: true }).waitFor();
+  await arrowMenu.getByRole("menuitem").first().waitFor();
   await page.keyboard.press("Escape");
   await arrowMenu.waitFor({ state: "detached" });
   const eraserTarget = kind => canvas.locator(`[data-erase-target="${kind}"]`);
@@ -56951,7 +57025,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   const below = canvas.locator('[data-reaction-role="below"]');
   await canvas.press("a");
   await open.click();
-  await scheme.getByText("Click an arrow to edit or add a step", { exact: true }).waitFor();
+  await page.locator(".editor-status").getByText("Click an arrow to edit or add a step", { exact: true }).waitFor();
   await page.mouse.move(...await point([320, 255]));
   await page.locator(".editor-status").getByText("Click to open the linked scheme", { exact: true }).waitFor();
   await click(320, 255);
@@ -56992,7 +57066,7 @@ test("draw, link and reopen a two-step route with a fused ring and a mechanism a
   await chooser.selectOption("1");
   await products.waitFor();
   await scheme.getByRole("button", { name: "Products", exact: true }).click();
-  await scheme.getByText("Click a product molecule").waitFor();
+  await page.locator(".editor-status").getByText("Click a product molecule").waitFor();
   await click(809, 255);
   await products.waitFor({ state: "detached" });
   await click(809, 255);
@@ -58999,13 +59073,13 @@ test("box multiple reaction participants and conditions in one assignment", asyn
   await tool("Select");
   await click(1140, 540);
   await canvas.press("r");
-  await scheme.getByText("Click an arrow to edit or add a step", { exact: true }).waitFor();
+  await page.locator(".editor-status").getByText("Click an arrow to edit or add a step", { exact: true }).waitFor();
   await click(600, 360);
   await click(120, 360);
   await role("reactants").waitFor();
 
   await box([63, 308], [480, 416]);
-  await scheme.getByText("2 to assign · Release to add", { exact: true }).waitFor();
+  await page.locator(".editor-status").getByText("2 to assign · Release to add", { exact: true }).waitFor();
   assert.equal(await preview.count(), 2);
   assert.equal(await role("reactants").count(), 1);
   await screenshot(page, "boxed-reaction-reactants-preview.png");
@@ -59026,7 +59100,7 @@ test("box multiple reaction participants and conditions in one assignment", asyn
   await role("products").waitFor();
   await canvas.press("4");
   await box([522, 198], [718, 290]);
-  await scheme.getByText("2 to assign · Release to add", { exact: true }).waitFor();
+  await page.locator(".editor-status").getByText("2 to assign · Release to add", { exact: true }).waitFor();
   await page.mouse.up();
   await assigned("below", 2);
   await canvas.press("3");
@@ -59040,7 +59114,7 @@ test("box multiple reaction participants and conditions in one assignment", asyn
   await canvas.press("ControlOrMeta+Shift+z");
   await assigned("above", 2);
   await box([522, 198], [718, 290]);
-  await scheme.getByText("Box complete molecules or captions", { exact: true }).waitFor();
+  await page.locator(".editor-status").getByText("Box complete molecules or captions", { exact: true }).waitFor();
   assert.equal(await preview.count(), 0);
   await page.mouse.up();
   await assigned("above", 2);
@@ -59089,7 +59163,7 @@ test("pick and preview reaction roles from unfilled ring faces", async t => {
   const above = canvas.locator('[data-reaction-role="above"]');
   const below = canvas.locator('[data-reaction-role="below"]');
   const preview = canvas.locator("[data-reaction-role-preview]");
-  const action = name => scheme.getByText(name, { exact: true });
+  const action = name => page.locator(".editor-status").getByText(name, { exact: true });
   const save = format => saveChainFixture(page, tools, "ring-face-reaction-roles", format);
   for (const [name, centre] of [["Benzene", left], ["Ring", middle], ["5-ring", right]]) {
     await tool(name);
@@ -59247,7 +59321,7 @@ test("pick a reaction participant through clear parts of an SVG frame", async t 
   await tool("Select");
   await click(1000, 575);
   await canvas.press("r");
-  await scheme.getByText("Click an arrow to edit or add a step", { exact: true }).waitFor();
+  await page.locator(".editor-status").getByText("Click an arrow to edit or add a step", { exact: true }).waitFor();
   await click(370, 340);
   await click(180, 340);
   await canvas.locator('[data-reaction-role="reactants"]').waitFor();
@@ -59258,7 +59332,7 @@ test("pick a reaction participant through clear parts of an SVG frame", async t 
     return [p.x, p.y];
   });
   await page.mouse.click(...painted);
-  await scheme.getByText("Click an exposed reactant or product molecule", { exact: true }).waitFor();
+  await page.locator(".editor-status").getByText("Click an exposed reactant or product molecule", { exact: true }).waitFor();
   assert.equal(await products.count(), 0);
   assert.equal(await preview.count(), 0);
   await page.mouse.move(...await point([560, 340]));
@@ -61356,19 +61430,19 @@ test("add inline conditions to a reaction draft and apply the scheme in one edit
   async function draftBoth(checkTyping) {
     await open();
     await page.mouse.click(...await lineEnd(canvas, 0, 1));
-    await scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
+    await page.locator(".editor-status").getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
     await button("Add condition…").click();
     if (checkTyping) {
       await typeDraft("Cold", before);
       await field.press("Escape");
       await dialog.waitFor({ state: "detached" });
-      await scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
+      await page.locator(".editor-status").getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
       await button("Add condition…").click();
     }
     await typeDraft(conditions[0], before);
     await field.press("Enter");
     await newCaption(conditions[0]).waitFor();
-    await scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
+    await page.locator(".editor-status").getByText("Click the corresponding product atom · Esc clears the pick", { exact: true }).waitFor();
     if (checkTyping) {
       await canvas.press("Escape");
       await canvas.locator("[data-map-source]").waitFor({ state: "detached" });
@@ -61410,7 +61484,7 @@ test("add inline conditions to a reaction draft and apply the scheme in one edit
 
   await draftBoth(true);
   await chooseReactionAction(actions, "Copy route for ChemDraw");
-  await scheme.getByText(/^Route · CDXML copied/).waitFor();
+  await page.locator(".editor-status").getByText(/^Route · CDXML copied/).waitFor();
   inspect(await page.evaluate(() => navigator.clipboard.readText()));
   await button("Cancel").click();
   await scheme.waitFor({ state: "detached" });
@@ -61448,7 +61522,7 @@ test("revise a placed condition inside a reaction draft without losing its atom 
   const button = name => scheme.getByRole("button", { name, exact: true });
   const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
   const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
-  const waiting = scheme.getByText("Click the corresponding product atom · Esc clears the pick", { exact: true });
+  const waiting = page.locator(".editor-status").getByText("Click the corresponding product atom · Esc clears the pick", { exact: true });
   const waitForBelow = () => page.waitForFunction(() => {
     const canvas = document.querySelector("svg.canvas");
     const condition = [...canvas.querySelectorAll("text")].find(text => text.textContent === "H2O");
@@ -63597,7 +63671,7 @@ test("unlink a reaction step without moving or deleting its drawing", async t =>
   await canvas.press("ControlOrMeta+Shift+z");
   assert.equal(await identity(), oneUnlinked);
   await arrowMenu(1);
-  await page.getByRole("menuitem", { name: "Edit arrow…", exact: true }).waitFor();
+  await page.getByRole("menuitem").first().waitFor();
   assert.equal(await unlink.count(), 0);
   await canvas.press("Escape");
   await click(1100, 575);
@@ -65577,7 +65651,7 @@ test("drag a free plus sign to add a coproduct without redrawing the route", asy
 
   // Repurposing the styled sign as a caption should release just its separator role.
   await openSignMenu();
-  await page.getByRole("menuitem", { name: "Edit caption…", exact: true }).click();
+  await editPointedItem(page, "caption", "Caption text");
   const editCaption = page.getByRole("dialog", { name: "Edit caption", exact: true });
   await editCaption.getByRole("textbox", { name: "Caption", exact: true }).fill("minor");
   await editCaption.getByRole("button", { name: "Apply", exact: true }).click();
@@ -74450,7 +74524,7 @@ test("edit atom lists from their visible labels and reopen the query exports", a
   await open({ name: "atom-lists.mol", mimeType: "chemical/x-mdl-molfile", buffer: source });
   await label("NOT [N,O]").waitFor();
   await label("[F,Cl,Br]").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Edit atom list…", exact: true }).click();
+  await editPointedItem(page, "atom", "Atom label");
   assert.equal(await formula.inputValue(), "[F,Cl,Br]");
   await formula.fill("NOT [F,Cl,Br]");
   await label("NOT [F,Cl,Br]").waitFor();
@@ -74541,7 +74615,7 @@ test("edit a mixed ChemDraw atom list and reopen every format that retains its g
   await input.waitFor({ state: "detached" });
 
   await label("[F,X]").click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Edit atom list…", exact: true }).click();
+  await editPointedItem(page, "atom", "Atom label");
   assert.equal(await input.inputValue(), "[F,X]");
   await input.fill("NOT [F,Cl,X]");
   await label("NOT [F,Cl,X]").waitFor();
@@ -76040,8 +76114,8 @@ test("match atom labels and a condition to sampled type in one edit", async t =>
   const expected = before.map((runs, i) => runs.map(([text, size]) => [text, +(size * 14 / (i < 2 ? 10 : 8)).toFixed(5)]));
   await tool("Select");
   await clickSvgGlyph(page, oxygen);
-  await clickSvgGlyph(page, oxygen, { button: "right" });
-  await page.getByRole("menuitem", { name: "Match text size…", exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Sample text size…", exact: true }).click();
   const reference = canvas.locator("[data-caption-size-reference]");
   await page.mouse.move(...await svgGlyphPoint(sample));
   await reference.waitFor();
@@ -76053,8 +76127,8 @@ test("match atom labels and a condition to sampled type in one edit", async t =>
   await clickSvgGlyph(page, oxygen);
   await clickSvgGlyph(page, nitrogen, { shift: true });
   await clickSvgGlyph(page, condition, { shift: true });
-  await tools.getByLabel("Edit", { exact: true }).click();
-  await tools.getByRole("button", { name: "Match text size…", exact: true }).click();
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Sample text size…", exact: true }).click();
   await page.mouse.move(...await svgGlyphPoint(sample));
   await reference.waitFor();
   assert.deepEqual(await styles(), expected);
@@ -76132,16 +76206,15 @@ test("format multiple reaction captions without editing their text", async t => 
   const before = (await save("cdx", "original-reaction-captions")).buffer;
   const identity = (await save("smiles")).buffer.toString();
   const dialog = page.getByRole("dialog", { name: "Format selected captions", exact: true });
-  const open = async (context = false) => {
+  const open = async (useToolbar = false) => {
     await tool("Select");
     await click(980, 540);
     await page.mouse.click(...await svgGlyphPoint(water));
     await page.keyboard.down("Shift");
     await page.mouse.click(...await svgGlyphPoint(ethanol));
     await page.keyboard.up("Shift");
-    if (context) {
-      await page.mouse.click(...await svgGlyphPoint(ethanol), { button: "right" });
-      await page.getByRole("menuitem", { name: "Format selected captions…", exact: true }).click();
+    if (useToolbar) {
+      await selectionAction(page, "Caption text").click();
     } else await canvas.press("Enter");
     await dialog.waitFor({ timeout: 2000 });
     assert.equal(await canvas.locator("[data-text-highlight]").count(), 2);
@@ -76270,8 +76343,8 @@ test("match two reaction captions to sampled type without editing their text", a
   await page.mouse.click(...await svgGlyphPoint(ethanol));
   await page.keyboard.up("Shift");
   const match = async () => {
-    await tools.getByLabel("Edit", { exact: true }).click();
-    await tools.getByRole("button", { name: "Match caption size…" }).click();
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name: "Sample text size…", exact: true }).click();
   };
   const reference = canvas.locator("[data-caption-size-reference]");
   await match();
@@ -76320,8 +76393,8 @@ test("match two reaction captions to sampled type without editing their text", a
   await click(680, 165);
   const atom = canvas.locator("text").filter({ hasText: /^(NH3|H3N)$/ });
   await tool("Select");
-  await page.mouse.click(...await svgGlyphPoint(water), { button: "right" });
-  await page.getByRole("menuitem", { name: "Match caption size…" }).click();
+  await page.mouse.click(...await svgGlyphPoint(water));
+  await match();
   await page.mouse.move(...await svgGlyphPoint(atom));
   await reference.waitFor();
   assert.deepEqual(await type(water), [["H", 10], ["2", 7.5], ["O", 10]]);
@@ -77549,7 +77622,7 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   assert.equal(await canvas.locator('[data-atom-map="automatic"]').count(), 4);
   const applyWithMarks = scheme.getByRole("button", { name: "Apply scheme and mark bond changes", exact: true });
   await scheme.getByRole("button", { name: "Bond changes", exact: true }).click();
-  await scheme.getByText("1 order change", { exact: false }).waitFor();
+  await page.locator(".editor-status").getByText("1 order change", { exact: false }).waitFor();
   const changes = canvas.locator('[data-reaction-bond-change="order-changed"]');
   await changes.nth(1).waitFor({ state: "attached" });
   assert.equal(await changes.count(), 2);
@@ -77598,7 +77671,7 @@ test("review mapped bond changes and round-trip a reacting-centre annotation", a
   });
   const inspector = page.getByRole("dialog", { name: "Edit bond" });
   await page.mouse.click(...await midpoint(0), { button: "right" });
-  await page.getByRole("menuitem", { name: "Edit bond…", exact: true }).click();
+  await editPointedItem(page, "bond", "Bond formatting");
   await openBondSettings(inspector);
   const centre = inspector.getByRole("combobox", { name: "Reacting centre" });
   await centre.waitFor();

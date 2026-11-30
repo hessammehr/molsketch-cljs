@@ -76,6 +76,12 @@
         (.set face-shapes document shapes)
         shapes)))
 
+(defn selected-face [document atoms]
+  (when (<= 3 (count atoms))
+    (let [[face other] (sequence (comp (map :face) (filter #(every? atoms %)) (take 2))
+                                 (hit-shapes document))]
+      (when-not other face))))
+
 (def ^:private edge-tolerance 1e-8)
 
 (defn- containing-shape [shapes [x y :as point]]

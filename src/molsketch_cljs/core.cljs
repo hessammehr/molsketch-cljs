@@ -2549,6 +2549,11 @@
          (when-not abbreviation?
            [:<>
             [:div.atom-properties
+             (when-not (or alias? replacement?)
+               (label-choices "Element"
+                              {:aria-label "Element" :value ""
+                               :on-change #(swap! app-state editor/change-atom-field :label (.. % -target -value))}
+                              (into [["" "Choose element"]] (map (fn [[element label]] [(name element) label])) item-menu/elements)))
              [atom-field session :charge "Charge" {:input-mode "numeric"}]
              [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
              [atom-choices session :radical "Radical" radical-choices]
@@ -4031,23 +4036,12 @@
   (let [selected? (seq (:selection state))
         selected-atoms (editor/selected-label-atoms state)
         atoms? (seq selected-atoms)
-        printed-labels? (some #(seq (drawing/atom-runs document %)) selected-atoms)
         expandable? (seq (abbreviations/expandable-ids document (:selection state)))]
     [:<>
       [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
-      (if (< 1 (count selected-atoms))
-        [menu-action session "Edit selected atoms…" #(swap! app-state editor/begin-atom-labels) {:dialog? true :title "Enter"}]
-        [menu-action session (if selected? "Edit item…" "Place atom…") #(edit-item! session) {:dialog? true :title "Enter"}])
-      (when (< 1 (count (editor/selected-bond-ids state)))
-        [menu-action session "Edit selected bonds…" #(swap! app-state editor/begin-selected-bond-edit) {:dialog? true}])
-      (when (next (editor/selected-arrow-ids state))
-        [menu-action session "Edit selected arrows…" #(swap! app-state editor/begin-selected-arrow-edit) {:dialog? true}])
-      (when (next (editor/caption-size-targets document (:selection state)))
-        [menu-action session "Format selected captions…" #(swap! app-state editor/begin-caption-format) {:dialog? true}])
-      (when (or printed-labels? (seq (editor/caption-size-targets document (:selection state))))
-        [menu-action session (if printed-labels? "Match text size…" "Match caption size…")
-         #(swap! app-state editor/begin-text-size-match)])
+      (when-not selected?
+        [menu-action session "Place atom…" #(edit-item! session) {:dialog? true :title "Enter"}])
       [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
       [menu-action session "Invert selection" #(swap! app-state editor/invert-selection)
        {:title "⌘/Ctrl-Shift-I" :disabled (not (some seq ((juxt :nodes :bonds :objects) document)))}]
@@ -4524,6 +4518,9 @@
        [menu-action session "Add explicit hydrogens…" #(change-hydrogens! session :explicit) {}]
        [menu-action session "Collapse explicit hydrogens…" #(change-hydrogens! session :collapse) {}]
        [menu-action session "Drawing style…" #(swap! app-state editor/begin-style-edit) {:title "Shift-M" :dialog? true}]
+       (when (seq (editor/text-size-targets document selection))
+         [menu-action session "Sample text size…" #(swap! app-state editor/begin-text-size-match)
+          {:title "Copy the point size of a reference label or caption to the selected text"}])
        (when (some :tetrahedral-order (vals (:nodes document)))
          [:label.toolbox-check {:title "Draw stored stereochemistry as wedges or hashes when saving CDX or CDXML"}
           [:input {:type "checkbox" :checked (boolean (:chemdraw-stereobonds? state))
@@ -5078,21 +5075,13 @@
                 :on-click #(do (swap! app-state editor/place-bridge) (some-> @svg-element .focus))}
        [tool-icons/icon :apply]]]]))
 
-(defn charge-notation-control [session state]
-  (when (and (#{:select :lasso} (:tool state)) (not (editor/editing? state)) (nil? (:gesture state)))
-    (when-let [ids (seq (editor/charge-notation-targets state))]
-      (let [document (editor/document state)
-            circled? (every? #(annotations/circled-charge? (get-in document [:nodes %])) ids)
-            selected (into (:selection state) (map #(vector :nodes %)) ids)
-            bounds (if-let [box (:box (editor/selected-symbol state))]
-                     (apply into box)
-                     (arrange/bounds document selected))
-            style (floating-tools-style state bounds 40 38 true (inline-control-boxes document nil))]
-        [:div.inline-text-tools.caption-tools {:role "group" :aria-label "Charge notation" :style style}
-         [:div.caption-controls
-          [toolbar-button session [tool-icons/icon :circle-charge] nil circled? editor/toggle-charge-notation
-           {:description "Circled formal charge"
-            :title (if circled? "Use plain formal charges" "Use circled formal charges")}]]]))))
+(defn- charge-notation-control [session document ids]
+  (when (seq ids)
+    (let [circled? (every? #(annotations/circled-charge? (get-in document [:nodes %])) ids)]
+      [:div.caption-controls {:role "group" :aria-label "Charge notation"}
+       [toolbar-button session [tool-icons/icon :circle-charge] nil circled? editor/toggle-charge-notation
+        {:description "Circled formal charge"
+         :title (if circled? "Use plain formal charges" "Use circled formal charges")}]])))
 
 (defn- placement-controls [{:keys [app-state] :as session} state]
   (let [{:keys [snap? branch relocate matched? reverse-fusion? share-atom?] :as template} (:template state)
@@ -5118,41 +5107,99 @@
                [toolbar-button session "Share atom" nil share-atom?
                 editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])]))]])))
 
+(defn- selection-edit [{:keys [app-state]} label text icon action]
+  [:button {:type "button" :aria-label label :title (str label " · " text)
+            :aria-description text :on-click #(swap! app-state action)}
+   (tool-icons/icon icon) [:span.selection-action-label text]])
+
 (defn- selection-actions [{:keys [app-state] :as session} state document]
-  (let [selection (:selection state)
-        {:keys [symbol pos]} (editor/selected-symbol state)
-        [arrow & others :as arrows] (reaction-edit/selected-arrows document selection)
-        extend? (extension/linked-selection? document selection)
-        condition? (and (= 1 (count selection)) (editor/condition-target document (first selection)))
-        link? (and arrow (empty? others) (not (reactions/linked-step document arrow))
-                   (reaction-edit/linkable-arrow? document arrow))]
-    (when (or symbol (seq arrows) extend?)
-      (let [bounds (if (and symbol pos) (into pos pos) (arrange/bounds document selection))]
-        [:div.inline-text-tools.canvas-options {:role "toolbar" :aria-label "Selection actions"
-                                                :on-key-down inline-toolbar-navigation!
-                                                :style (floating-tools-style state bounds (if symbol 40 248) 40)}
-         (if symbol
-           [:div.tool-controls
+  (let [selected (:selection state)
+        selecting? (#{:select :lasso} (:tool state))
+        {:keys [symbol box]} (editor/selected-symbol state)
+        selection (m/expand-selection document selected)
+        atoms (when selecting? (into #{} (keep (fn [[kind id]] (when (= :nodes kind) id))) selection))
+        bonds (when selecting? (m/bonds-in-selection document selection))
+        captions (when selecting? (editor/caption-size-targets document selection))
+        [arrow & more-arrows :as arrow-ids] (editor/selected-arrow-ids state)
+        reaction-arrows (reaction-edit/selected-arrows document selected)
+        [reaction-arrow & others] reaction-arrows
+        extend? (extension/linked-selection? document selected)
+        condition? (and (= 1 (count selected)) (editor/condition-target document (first selected)))
+        link? (and reaction-arrow (empty? others) (not (reactions/linked-step document reaction-arrow))
+                   (reaction-edit/linkable-arrow? document reaction-arrow))
+        ring (when selecting? (ring-fills/selected-face document atoms))
+        circle? (when ring (circle-style/site document ring))
+        charge-ids (when selecting? (editor/charge-notation-targets state))
+        target (when (and selecting? (= 1 (count selection))) (first selection))
+        caption (or (first captions) (editor/caption-id document target))
+        formula (editor/math-id document target)
+        graphic? (artwork/graphic? (get-in document target))
+        repeat? (seq (:bracket-members (get-in document target)))
+        edits (cond-> []
+                (seq atoms)
+                (conj ["Atom label" (if (next atoms) (str (count atoms) " atoms") "Atom label") :edit
+                       (if (next atoms)
+                         #(editor/begin-atom-labels % atoms)
+                         (let [id (first atoms) pos (get-in document [:nodes id :pos])]
+                           #(-> (editor/begin-atom-edit (assoc % :hover [:nodes id]) pos)
+                                (assoc-in [:atom-edit :selection] selected))))])
+                (seq bonds)
+                (conj ["Bond formatting" (if (next bonds) (str (count bonds) " bonds") "Bond") :bond
+                       (if (next bonds)
+                         #(editor/begin-selected-bond-edit % bonds)
+                         #(-> (editor/begin-bond-edit % (first bonds))
+                              (assoc-in [:bond-edit :selection] selected)))])
+                caption
+                (conj ["Caption text" (if (next captions) (str (count captions) " captions") "Text") :text
+                       (if (next captions)
+                         editor/begin-caption-format
+                         #(-> (editor/begin-caption % nil caption)
+                              (assoc-in [:text-edit :selection] selected)))])
+                (and selecting? arrow)
+                (conj ["Arrow formatting" (if more-arrows (str (count arrow-ids) " arrows") "Arrow") :reaction-arrow
+                       (if more-arrows editor/begin-selected-arrow-edit #(editor/begin-arrow-edit % arrow))])
+                ring (conj ["Ring fill" "Fill" :ring #(editor/begin-ring-fill-edit % ring)])
+                circle? (conj ["Circle settings" "Circle" :circle-radius #(editor/begin-circle-edit % ring)])
+                formula (conj ["Edit formula" "Formula" :math #(editor/begin-math-edit % nil formula)])
+                graphic? (conj ["Size artwork" "Size" :rectangle #(editor/begin-artwork-size % target)])
+                repeat? (conj ["Edit repeat unit" "Repeat unit" :repeat-unit #(editor/begin-repeat % #{target})]))]
+    (when (or symbol (and selecting? (seq selected)) (seq reaction-arrows) extend?)
+      (let [bounds (if box (apply into box) (arrange/bounds document selected))
+            width (min 326 (+ 26 (* 82 (count edits)) (cond symbol 36 (seq reaction-arrows) 200 :else 0)))
+            height (if (< (first (:size state)) (+ width 12)) 68 38)]
+        [:div.inline-text-tools.canvas-options.selection-toolbar
+         {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
+          :style (floating-tools-style state bounds width height false (inline-control-boxes document nil))}
+         [:div.caption-controls
+          (for [[label text icon action] edits]
+            ^{:key label} [selection-edit session label text icon action])
+          [charge-notation-control session document charge-ids]
+          (when symbol
             [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
-             {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}]]
-           [:div.tool-controls.reaction-controls
-            (when (editor/reversible-arrow state)
-              [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
-            [fishhook-controls session state]
-            [equilibrium-balance session state]
-            [follow-molecules session state]
-            [connect-participant-control session state]
-            (when condition?
-              [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
-                        :on-click #(swap! app-state editor/begin-selected-condition)}
-               (tool-icons/icon :above-arrow)])
-            (when (and arrow (reaction-edit/selected-scheme document selection))
-              [toolbar-button session [tool-icons/icon :arrange-reaction] nil false editor/begin-reaction-layout
-               {:description "Arrange reaction" :title "Preview reaction layout (Shift+L)"}])
-            (when (or link? (some #(reactions/linked-step document %) arrows))
-              [reaction-steps-control session false link?])
-            (when extend?
-              [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:icon :add-reaction-step}])])]))))
+             {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}])
+          (when (and selecting? (seq selected) (empty? edits))
+            [:button {:type "button" :aria-label "Fit selection" :title "Fit selection · Shift-F"
+                      :on-click #(fit! session true)}
+             (tool-icons/icon :fit-drawing)])
+          (when (or (seq reaction-arrows) extend?)
+            [:div.tool-controls.reaction-controls
+             (when (editor/reversible-arrow state)
+               [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
+             [fishhook-controls session state]
+             [equilibrium-balance session state]
+             [follow-molecules session state]
+             [connect-participant-control session state]
+             (when condition?
+               [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
+                         :on-click #(swap! app-state editor/begin-selected-condition)}
+                (tool-icons/icon :above-arrow)])
+             (when (and reaction-arrow (reaction-edit/selected-scheme document selected))
+               [toolbar-button session [tool-icons/icon :arrange-reaction] nil false editor/begin-reaction-layout
+                {:description "Arrange reaction" :title "Preview reaction layout (Shift+L)"}])
+             (when (or link? (some #(reactions/linked-step document %) reaction-arrows))
+               [reaction-steps-control session false link?])
+             (when extend?
+               [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:icon :add-reaction-step}])])]]))))
 
 (defn- hydrogen-replacement-note [replacements]
   (let [replaced (reduce + (vals replacements))]
@@ -6438,19 +6485,19 @@
            [selection-actions session state document])
          (when-let [issue (:chemistry-issue state)]
            (when-not (:closed? issue) [chemistry-findings session issue]))])
-      [charge-notation-control session state]
       (when-let [edit (:sdf-edit state)] [sdf-editor/panel session edit])
       (when-let [panel (:molecular-properties state)]
         (when (and (identical? (:base panel) document) (not (editor/editing? state)))
           [molecular-properties-panel session panel]))
       (when-let [menu (:item-menu state)]
         (let [menu (assoc menu :style (item-menu-style state document menu))
-              menu-session (assoc session :open-shortcuts! #(open-shortcuts! session))]
+              menu-session (assoc session :open-shortcuts! #(open-shortcuts! session)
+                                          :edit-pointed! #(edit-item! session))]
           (cond
             (:reaction-caption menu) [item-menu/reaction-caption-panel menu-session menu]
             (:atom-mark menu) [item-menu/atom-mark-panel menu-session menu]
-            :else [item-menu/panel menu-session menu brush-options brush-previews
-                   #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
+            :else [item-menu/panel menu-session menu
+                   #(clean! session true) #(begin-branch-preview! session %1 %2)
                    #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
                    #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))]
      (when (:template-panel state) [template-panel/panel session])

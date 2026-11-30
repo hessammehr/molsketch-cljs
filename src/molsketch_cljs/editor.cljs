@@ -3800,15 +3800,12 @@
   (when-not (editing? state)
     (let [base (document state)]
       (try
-        (if-let [{:keys [target stroke-position add-branches? allow-overlap?]} (:item-menu state)]
-          (if add-branches?
+        (if-let [{:keys [target add-branches? allow-overlap?]} (:item-menu state)]
+          (when add-branches?
             (let [colour (:drawing-colour state)
                   atom (second target)]
               (cached-construction-preview base [:add-branches atom allow-overlap? colour]
-                                           #(build-branches base atom {:allow-overlap? allow-overlap? :colour colour})))
-            (let [[item side] stroke-position]
-              (when (and (= target item) (m/positionable-double? (get-in base item)))
-                (changed-bond-preview base (second item) {:double-side side}))))
+                                           #(build-branches base atom {:allow-overlap? allow-overlap? :colour colour}))))
           (bond-brush-hover state base))
         (catch :default error (construction-error error))))))
 
@@ -5988,7 +5985,7 @@
       state)))
 
 (defn apply-caption [state]
-  (let [{:keys [base id preview positioned existing? remove? runs error condition reaction-caption?]} (:text-edit state)
+  (let [{:keys [base id preview positioned existing? remove? runs error condition reaction-caption? selection]} (:text-edit state)
         committed (get-in state [:history :present])]
     (cond
       (not= (if reaction-caption? (get-in state [:reaction-edit :base]) base) committed)
@@ -6002,9 +5999,11 @@
           existing? (change-reaction ready reaction-edit/update-caption id condition positioned)
           :else (change-reaction ready reaction-edit/add-caption id condition positioned)))
       :else
-      (let [updated (or preview base)]
+      (let [updated (or preview base)
+            item [:objects id]
+            selection (if remove? (disj (or selection #{}) item) (conj (or selection #{}) item))]
         (-> state (commit updated)
-            (assoc :selection (if remove? #{} (m/expand-selection updated #{[:objects id]})) :hover nil
+            (assoc :selection (m/expand-selection updated selection) :hover nil
                    :message (cond remove? "Caption removed" existing? "Caption updated"
                                   condition "Reaction condition placed" :else "Caption placed")))))))
 
@@ -6220,9 +6219,9 @@
 (defn selected-label-atoms [state]
   (m/selection-nodes (document state) (:selection state)))
 
-(defn begin-atom-labels [state]
+(defn begin-atom-labels [state & [atom-ids]]
   (let [base (document state)
-        ids (selected-label-atoms state)
+        ids (or atom-ids (selected-label-atoms state))
         element (isotope-element base ids)
         masses (set (map (fn [id]
                            (let [{:keys [isotope mass-difference]} (get-in base [:nodes id])]
@@ -6402,15 +6401,18 @@
       (catch :default error (assoc-in state [:atom-edit :error] (.-message error))))))
 
 (defn apply-atom-edit [state]
-  (let [{:keys [base preview error result-id id abbreviation? replacement? counted-linker? edited-fields]} (:atom-edit state)]
+  (let [{:keys [base preview error result-id id abbreviation? replacement? counted-linker? edited-fields selection]} (:atom-edit state)
+        updated (or preview base)
+        selection (cond-> (into #{} (filter #(get-in updated %)) (disj (or selection #{}) [:nodes id]))
+                    (or result-id id) (conj [:nodes (or result-id id)]))]
     (cond
       error state
       (and replacement? (not (contains? edited-fields :label))) (dissoc state :atom-edit)
       :else (-> state (dissoc :atom-edit)
                 (assoc :message (cond replacement? "Group replaced" counted-linker? "Linker updated" abbreviation? "Abbreviation updated"
                                       id "Atom updated" :else "Atom placed"))
-                (commit (or preview base))
-                (assoc :selection (if-let [id (or result-id id)] #{[:nodes id]} #{}) :hover nil
+                (commit updated)
+                (assoc :selection selection :hover nil
                        :tool (if (= :text (:tool state)) :text :select))))))
 
 (defn set-bond [state properties & [ids]]
@@ -6615,9 +6617,9 @@
      :outline-enabled? (boolean (seq wedges))
      :outline-state (shared-pressed-state hollow-count (count wedges))}))
 
-(defn begin-selected-bond-edit [state]
+(defn begin-selected-bond-edit [state & [bond-ids]]
   (let [base (document state)
-        ids (selected-bond-ids state)]
+        ids (or bond-ids (selected-bond-ids state))]
     (if (< 1 (count ids))
       (let [values (map #(dimension-fields bond-dimensions (get-in base [:bonds % :style])) ids)
             common (into {} (for [[key _] bond-dimensions
