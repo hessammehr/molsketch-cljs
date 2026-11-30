@@ -11,7 +11,6 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
-            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.shortcuts :as shortcuts]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.tool-icons :as tool-icons]
@@ -131,7 +130,10 @@
           :bonds (cond properties [editor/set-bond-at id (get-in state [:item-menu :anchor]) properties]
                        (and (some? side) (m/positionable-double? item)) [editor/set-bond {:double-side side} [id]]
                        (= "9" key) [editor/graft-ring 6 false alt? target])
-          :objects (when (and charge (= :bracket (:kind item))) [editor/adjust-charge charge true target])
+          :objects (when (= :bracket (:kind item))
+                     (cond charge [editor/adjust-charge charge true target]
+                           (or (= "‡" key) (and shift? (= "g" (str/lower-case key))))
+                           [editor/toggle-transition-state target]))
           nil)))))
 
 (defn- shortcut-button [root ^js event]
@@ -588,39 +590,6 @@
         (bond-direction document item)
         [:span label]])]))
 
-(defn- bracket-actions [{:keys [app-state] :as session} target repeat? autofocus?]
-  (let [change (fn [action dialog?]
-                 (choose! session (when-not repeat? #{target})
-                          #(swap! app-state (fn [state] (action (assoc state :hover target)))) dialog?))]
-    [:<>
-     (when repeat?
-       [:button {:type "button" :role "menuitem" :title "Enter" :auto-focus autofocus?
-                 :on-click #(change (fn [state] (editor/begin-repeat state #{target})) true)}
-        "Edit repeat unit…"])
-     [:div.item-charges {:role "none"}
-      (for [[delta sign action] [[1 "+" "Increase bracket charge"] [-1 "−" "Decrease bracket charge"]]]
-        ^{:key delta}
-        [:button {:type "button" :role "menuitem" :aria-label action :title (str action " (" sign ")")
-                  :on-click #(change (fn [state] (editor/adjust-charge state delta)) false)}
-         (str "Charge " sign)])]
-     [:button {:type "button" :role "menuitem" :title "Toggle transition-state double dagger (Shift+G)"
-               :on-click #(change editor/toggle-transition-state false)}
-      "Toggle transition-state double dagger"]]))
-
-(defn- shape-actions [{:keys [app-state] :as session} target shape autofocus?]
-  (let [doubled? (:doubled? shape)
-        actions (cond-> []
-                  (or (not doubled?) (shapes/filled? shape)) (conj [:filled? "Fill shape" "Remove fill"])
-                  (not doubled?) (conj [:dashed? "Use dashed outline" "Use solid outline"])
-                  (seq (:beziers shape)) (conj [:doubled? "Use double outline" "Use single outline"])
-                  true (conj [:bold? "Use bold outline" "Use regular outline"]))]
-    [:<>
-     (for [[i [flag label inverse]] (map-indexed vector actions)]
-       ^{:key flag}
-       [:button {:type "button" :role "menuitem" :auto-focus (and autofocus? (zero? i))
-                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/toggle-shape-style target flag)) false)}
-        (if (flag shape) inverse label)])]))
-
 (defn reaction-caption-panel [{:keys [app-state] :as session} {:keys [reaction-caption point style]}]
   [:div.item-menu (menu-attrs session style "Reaction condition options" :text)
    [:button {:type "button" :role "menuitem" :auto-focus true :title "T" :aria-keyshortcuts "T"
@@ -645,10 +614,9 @@
         [_ id] target
         chair-bond (when ring (chairs/ring-bond document ring))
         aromatic-option? (and ring (or circle-face (not-any? (partial saturated-carbon? document) ring)))
-        repeat? (seq (:bracket-members (get-in document target)))
         multiple? (boolean (next targets))
-        select-item? (and target (not repeat?)
-                          (or multiple? (not (#{:select :lasso} tool)) (not= #{target} selection)))
+        select-item? (and target
+                          (or (= :bracket kind) multiple? (not (#{:select :lasso} tool)) (not= #{target} selection)))
         plus-link-count (when (and (= :objects (first target)) (reactions/plus-sign? (get-in document target)))
                           (count (reactions/plus-links document id)))
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
@@ -661,7 +629,7 @@
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
-                                   :math-formula "formula" "item"))])
+                                   :math-formula "formula" :bracket "bracket" "item"))])
      (when (and (not section) circle-face)
        [:button {:type "button" :role "menuitem" :title "Shift+Enter over the ring"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-circle-edit circle-face)) true)}
@@ -686,8 +654,6 @@
               [ring-selection-actions session document ring-scopes selection]
               [molecule-actions session document [:nodes (first ring)] clean! properties!
                (not (or chair-bond aromatic-option?))]]
-       :bracket [bracket-actions session target repeat? (not multiple?)]
-       :shape [shape-actions session target (get-in document target) (not multiple?)]
        :text [:<>
               [reaction-selection-actions session document target]
               (when (reaction-geometry/linked-caption document (second target))

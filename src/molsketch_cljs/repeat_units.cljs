@@ -5,6 +5,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.util :as v]))
 
@@ -17,19 +18,21 @@
   (into #{} (keep (fn [[kind id]] (when (= kind :nodes) id))) (:bracket-members mark)))
 
 (defn selected-marks [document selection]
-  (let [selection (m/expand-selection document selection)
+  (let [selection (into #{} (mapcat #(groups/leaves (:groups document) %)) selection)
         atoms (m/selection-nodes document selection)]
     (filter (fn [[id mark]]
               (and (= :bracket (:kind mark)) (seq (:bracket-peers mark))
                    (or (selection [:objects id]) (= atoms (inside-atoms mark)))))
             (:objects document))))
 
+(defn- selected-peer-sets [document selection]
+  (into #{} (map (comp :bracket-peers second)) (selected-marks document selection)))
+
 (defn selected-unit [document selection]
-  (let [marks (selected-marks document selection)
-        groups (set (map (comp :bracket-peers second) marks))]
-    (when (> (count groups) 1)
+  (let [peers (selected-peer-sets document selection)]
+    (when (next peers)
       (throw (ex-info "Select a single repeat unit" {})))
-    (some->> (first groups) seq (sort) (mapv (:objects document)))))
+    (some->> (first peers) seq (sort) (mapv (:objects document)))))
 
 (defn settings [marks]
   (if-let [{:keys [bracket-type repeat-label repeat-connectivity]} (first marks)]
@@ -167,14 +170,30 @@
   (when-not (connectivities connectivity)
     (throw (ex-info "Choose a repeat connectivity" {}))))
 
+(defn- creation-site [document selection]
+  (let [atoms (m/selection-nodes document selection)]
+    (when (and (seq atoms) (<= 2 (count (m/crossing-bonds document atoms))))
+      (let [items (m/molecular-items document atoms)
+            bonds (into {} (for [[kind id] items :when (= kind :bonds)] [id (get-in document [kind id])]))]
+        (when (= atoms (m/component {:bonds bonds} (first atoms)))
+          {:atoms atoms :items items})))))
+
+(defn selection-mode [document selection]
+  (when (seq selection)
+    (let [peers (selected-peer-sets document selection)]
+      (cond
+        (= 1 (count peers)) :edit
+        (empty? peers)
+        (let [items (m/expand-selection document selection)]
+          (when (and (next items) (every? (fn [[kind]] (#{:nodes :bonds} kind)) items)
+                     (creation-site document items))
+            :create))))))
+
 (defn create [document selection shape label & [connectivity]]
   (validate-settings {:shape shape :label label :connectivity (or connectivity (:connectivity defaults))} shapes)
-  (let [atoms (m/selection-nodes document (m/expand-selection document selection))
-        items (m/molecular-items document atoms)
-        bonds (into {} (for [[kind id] items :when (= kind :bonds)] [id (get-in document [kind id])]))
+  (let [{:keys [atoms items]} (or (creation-site document (m/expand-selection document selection))
+                                 (throw (ex-info "Select a connected repeat unit with at least two bonds leaving it" {})))
         crossings (vec (crossing-geometry document atoms))]
-    (when-not (and (seq atoms) (<= 2 (count crossings)) (= atoms (m/component {:bonds bonds} (first atoms))))
-      (throw (ex-info "Select a connected repeat unit with at least two bonds leaving it" {})))
     (install document items (layout-brackets document atoms crossings shape)
              {:shape shape :label (str/trim label) :connectivity connectivity})))
 

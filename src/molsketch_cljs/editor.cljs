@@ -18,6 +18,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.embedded-artwork :as artwork]
             [molsketch-cljs.formula-text :as formula-text]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.history :as h]
             [molsketch-cljs.math-formula :as math-formula]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
@@ -206,11 +207,11 @@
     (cond-> (record-document state document spacing)
       removed-maps? (assoc :message "Incompatible atom maps removed"))))
 
-(defn toggle-shape-style [state target flag]
+(defn set-shape-style [state targets flag enabled?]
   (let [doc (document state)
-        shape (get-in doc target)]
-    (if (= :shape (:kind shape))
-      (commit state (assoc-in doc target (shapes/with-appearance shape {flag (not (flag shape))})))
+        eligible (filter #(shapes/appearance-option? (get-in doc %) flag) targets)]
+    (if (seq eligible)
+      (commit state (reduce #(update-in %1 %2 shapes/with-appearance {flag enabled?}) doc eligible))
       state)))
 
 (defn replace-document [state document & [filename]]
@@ -3013,17 +3014,25 @@
     (first (brackets/annotation-targets (document state) #{item}))))
 
 (defn- annotate-brackets [state ids brush]
-  (let [edit (case brush
+  (let [doc (document state)
+        unmarked (when (= brush :double-dagger)
+                   (remove #(get-in doc [:objects % :transition-state?]) ids))
+        edit (case brush
                :overall-plus #(brackets/adjust-charge %1 %2 1)
                :overall-minus #(brackets/adjust-charge %1 %2 -1)
                :double-dagger brackets/toggle-transition-state)]
-    (commit state (reduce edit (document state) ids))))
+    (commit state (reduce edit doc (or (seq unmarked) ids)))))
 
-(defn bracket-annotation-action [state brush]
-  (if-let [ids (seq (brackets/annotation-targets (document state) (:selection state)))]
-    (annotate-brackets state ids brush)
-    (assoc (cancel state) :tool :bracket-annotation :bracket-annotation-brush brush
-           :selection #{} :hover nil :message nil)))
+(defn annotate-selected-brackets [state brush]
+  (let [doc (document state)
+        items (mapcat #(groups/leaves (:groups doc) %) (:selection state))]
+    (if-let [ids (seq (brackets/annotation-targets doc items))]
+      (annotate-brackets state ids brush)
+      state)))
+
+(defn arm-bracket-annotation [state brush]
+  (assoc (cancel state) :tool :bracket-annotation :bracket-annotation-brush brush
+         :selection #{} :hover nil :message nil))
 
 (defn- place-bracket-annotation [state point]
   (if-let [id (bracket-at state point)]

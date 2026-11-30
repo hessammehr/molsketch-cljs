@@ -423,13 +423,28 @@ async function chooseStereo(page, name) {
   await menu.getByRole("menuitem", { name, exact: true }).click();
 }
 
-async function editPointedItem(page, noun, action) {
+async function selectPointedItem(page, noun) {
   const menu = page.locator(".item-menu");
   await menu.waitFor();
   const select = menu.getByRole("menuitem", { name: `Select this ${noun}`, exact: true });
   if (await select.count()) await select.click();
   else await page.keyboard.press("Escape");
+}
+
+async function editPointedItem(page, noun, action) {
+  await selectPointedItem(page, noun);
   await selectionAction(page, action).click();
+}
+
+async function chooseSelectionCommand(page, drawer, action, input = "click") {
+  await selectionAction(page, drawer)[input]();
+  await page.getByRole("menu", { name: drawer, exact: true })
+    .getByRole("menuitem", { name: action, exact: true })[input]();
+}
+
+async function choosePointedShapeStyle(page, action) {
+  await selectPointedItem(page, "shape");
+  await chooseSelectionCommand(page, "Shape style", action);
 }
 
 async function arrowStyle(scope, name) {
@@ -16531,9 +16546,10 @@ test("pick either contour of an imported doubled curve and move it as one shape"
   }
   assert.equal((await save("smiles")).buffer.toString().trim(), "C=O");
 
-  const menu = page.getByRole("menu", { name: "Shape options", exact: true });
+  const menu = page.getByRole("menu", { name: "Shape style", exact: true });
   const openOutlineMenu = async () => {
     await page.mouse.click(...await toScreen((await starts())[0]), { button: "right" });
+    await editPointedItem(page, "shape", "Shape style");
     await menu.waitFor();
   };
   const waitOutlines = amount => page.waitForFunction(count =>
@@ -16587,9 +16603,8 @@ test("edit an imported closed shape from its fill and outline", async t => {
     }, interior);
   }
   async function choose(label, interior = true) {
-    await page.mouse.click(...await site(interior), { button: "right" });
-    await menu.getByRole("menuitem", { name: label, exact: true }).click();
-    await menu.waitFor({ state: "detached" });
+    await page.mouse.click(...await site(interior));
+    await chooseSelectionCommand(page, "Shape style", label);
   }
   const appearance = () => shape.evaluate(path => ["fill", "stroke", "stroke-width", "stroke-dasharray"]
     .map(attribute => path.getAttribute(attribute)));
@@ -16622,13 +16637,16 @@ test("edit an imported closed shape from its fill and outline", async t => {
   assert.equal(await shape.getAttribute("d"), moved);
 
   await choose("Use solid outline");
+  await shape.and(canvas.locator("path:not([stroke-dasharray])")).waitFor();
   assert.deepEqual(await appearance(), ["#0000ff", "#0000ff", "3", null]);
   await choose("Remove fill");
+  await shape.and(canvas.locator('[fill="none"]')).waitFor();
   const centre = await site();
   await page.mouse.click(...centre);
   await page.mouse.click(...centre, { button: "right" });
   assert.equal(await menu.count(), 0);
   await choose("Use regular outline", false);
+  await shape.and(canvas.locator('[stroke-width="2"]')).waitFor();
   const edited = ["none", "#0000ff", "2", null];
   assert.deepEqual(await appearance(), edited);
   await canvas.press("Control+z");
@@ -16653,6 +16671,23 @@ test("edit an imported closed shape from its fill and outline", async t => {
     assert.deepEqual(await lineGeometry(canvas), chemistry);
     (await bounds()).forEach((value, index) => near(value, expectedBounds[index], 0.02));
   }
+
+  const shapes = canvas.locator("[data-shape]");
+  const widths = () => shapes.evaluateAll(nodes => nodes.map(node => node.getAttribute("stroke-width")));
+  const initialWidths = await widths();
+  await canvas.press("ControlOrMeta+a");
+  await selectionAction(page, "Shape style").click();
+  const bold = page.getByRole("menuitem", { name: "Use bold outline · 3 shapes", exact: true });
+  await bold.waitFor();
+  await screenshot(page, "selected-shapes-menu.png");
+  await bold.click();
+  await page.waitForFunction(() => document.querySelector('[data-shape="4"]')?.getAttribute("stroke-width") === "3");
+  const boldWidths = await widths();
+  assert.notDeepEqual(boldWidths, initialWidths);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await widths(), initialWidths);
 });
 
 test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", async t => {
@@ -16660,7 +16695,6 @@ test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", as
   const shapes = canvas.locator("[data-shape]");
   const hatch = canvas.locator('[data-shape="3"]');
   const status = page.getByRole("status");
-  const menu = page.getByRole("menu", { name: "Shape options", exact: true });
   async function open(source) {
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(source);
@@ -16696,9 +16730,9 @@ test("edit and transfer shaded and hatched ChemDraw curves as closed shapes", as
   await page.mouse.up();
   const moved = await hatch.getAttribute("d");
   assert.notEqual(moved, original);
-  await page.mouse.click(...await centre(), { button: "right" });
-  await menu.getByRole("menuitem", { name: "Remove fill", exact: true }).click();
-  await menu.waitFor({ state: "detached" });
+  await page.mouse.click(...await centre());
+  await chooseSelectionCommand(page, "Shape style", "Remove fill");
+  await hatch.and(canvas.locator('[fill="none"]')).waitFor();
   assert.equal(await hatch.getAttribute("fill"), "none");
   await canvas.press("Control+z");
   await status.getByText("Undone", { exact: true }).waitFor();
@@ -26861,11 +26895,9 @@ test("lasso the painted frame of a shape without filling its transparent centre"
   await page.mouse.up();
   await highlight.waitFor({ state: "detached" });
 
-  const options = page.getByRole("menu", { name: "Shape options", exact: true });
   async function shapeStyle(action) {
     await page.mouse.click(...await point([90, 330]), { button: "right" });
-    await options.getByRole("menuitem", { name: action, exact: true }).click();
-    await options.waitFor({ state: "detached" });
+    await choosePointedShapeStyle(page, action);
   }
   await tool("Select");
   await shapeStyle("Use bold outline");
@@ -28709,7 +28741,7 @@ test("preview spacing that would hide a grouped product caption under a figure",
   assert.equal(await apply.isEnabled(), true, "the caption fits into the clear opening");
   await cancel();
   await page.mouse.click(...await point(corner), { button: "right" });
-  await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  await choosePointedShapeStyle(page, "Fill shape");
   await figure.and(canvas.locator('[fill]:not([fill="none"])')).waitFor();
   const before = await save("cdx");
   const identity = await save("smiles");
@@ -30443,6 +30475,13 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   const connectivity = bar.getByRole("button", { name: "Connectivity", exact: true });
   const headToHead = inspector.getByRole("button", { name: "Head-to-head", exact: true });
   const brackets = canvas.locator("[data-repeat-bracket]");
+  await tool("Select");
+  const [ax, ay] = await lineEnd(canvas, 1, 1);
+  const [bx, by] = await lineEnd(canvas, 1, 2);
+  await page.mouse.click((ax + bx) / 2, (ay + by) / 2);
+  await selectionAction(page, "Bond formatting").waitFor();
+  assert.equal(await selectionAction(page, "Create repeat unit").count(), 0);
+
   async function pickInterior(first, second) {
     await tool("Select");
     await page.mouse.click(...await lineEnd(canvas, first, 2));
@@ -30451,8 +30490,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     await page.keyboard.up("Shift");
   }
   await pickInterior(0, 1);
-  await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
-  await tools.getByRole("button", { name: "Repeat unit…", exact: true }).click();
+  await selectionAction(page, "Create repeat unit").click();
   await brackets.nth(1).waitFor();
   await bar.waitFor();
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
@@ -30480,12 +30518,13 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await brackets.nth(3).waitFor();
   assert.deepEqual(await brackets.evaluateAll(shapes => shapes.map(el => el.getAttribute("data-repeat-bracket"))),
     ["square", "square", "round", "round"]);
-  const labelRight = await canvas.getByText("m", { exact: true }).evaluate(el => {
-    const { x, width } = el.closest("text").getBBox();
-    return x + width;
+  const labelBox = await canvas.getByText("m", { exact: true }).evaluate(el => {
+    const { x, y, width, height } = el.closest("text").getBBox();
+    return { left: x, top: y, right: x + width, bottom: y + height };
   });
   const [, , , , , , , branch] = await lineGeometry(canvas);
-  assert.ok(labelRight < Math.min(branch[0], branch[2]) - 0.25);
+  assert.ok(labelBox.right + 0.25 < Math.min(branch[0], branch[2]) ||
+    labelBox.left - 0.25 > Math.max(branch[0], branch[2]), JSON.stringify({ labelBox, branch }));
   const repeatLabel = canvas.getByText("m", { exact: true });
   const bondGeometry = await lineGeometry(canvas);
   await tool("Bond");
@@ -30497,6 +30536,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await charge.getByText("‡ −", { exact: true }).waitFor();
   await tool("Select");
   await repeatLabel.hover({ force: true });
+  await screenshot(page, "repeat-label-keyboard-target.png");
   await canvas.press("Enter");
   await label.waitFor();
   assert.equal(await label.inputValue(), "m");
@@ -30511,12 +30551,13 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await page.keyboard.press("ControlOrMeta+z");
   await repeatLabel.waitFor();
   assert.deepEqual(await lineGeometry(canvas), bondGeometry);
-  const repeatStroke = brackets.nth(3).locator("path").first();
-  const pointOnBracket = await repeatStroke.evaluate(path => {
+  const repeatStroke = brackets.filter({ has: page.getByText("m", { exact: true }) }).locator("path").first();
+  const bracketPoint = () => repeatStroke.evaluate(path => {
     const local = path.getPointAtLength(path.getTotalLength() * 0.15);
     const screen = local.matrixTransform(path.getScreenCTM());
     return [screen.x, screen.y];
   });
+  const pointOnBracket = await bracketPoint();
   await page.mouse.dblclick(...pointOnBracket);
   await label.waitFor();
   await label.fill("cancelled");
@@ -30525,7 +30566,10 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await inspector.waitFor({ state: "detached" });
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   await page.mouse.click(...pointOnBracket, { button: "right" });
-  await page.getByRole("menu", { name: "Bracket options" }).getByRole("menuitem", { name: "Edit repeat unit…" }).click();
+  const bracketOptions = page.getByRole("menu", { name: "Bracket options" });
+  await bracketOptions.waitFor();
+  assert.equal(await bracketOptions.getByRole("menuitem", { name: /Edit repeat unit/ }).count(), 0);
+  await editPointedItem(page, "bracket", "Edit repeat unit");
   await label.waitFor();
   assert.equal(await label.inputValue(), "m");
   await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -30574,9 +30618,15 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     await canvas.getByText("n", { exact: true }).waitFor();
     await canvas.getByText("m", { exact: true }).waitFor();
     if (format !== "native.cdxml") await charge.getByText("‡ −", { exact: true }).waitFor();
-    await pickInterior(4, 5);
-    await canvas.press("Shift+p");
+    await tool("Select");
+    await page.mouse.click(...await bracketPoint(), { button: "right" });
+    const menu = page.locator(".item-menu");
+    await menu.waitFor();
+    const bracketChoice = menu.getByRole("menuitemradio", { name: "Bracket", exact: true }).first();
+    if (await bracketChoice.count()) await bracketChoice.click();
+    await editPointedItem(page, "bracket", "Edit repeat unit");
     await label.waitFor();
+    assert.equal(await label.inputValue(), "m", format);
     await connectivity.click();
     await inspector.getByRole("button", { name: "Head-to-head", exact: true, pressed: true }).waitFor();
     await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -45392,9 +45442,8 @@ test("change bracket charge from the keyboard and add an attached transition-sta
     await marks.nth(1).waitFor();
     await label("‡ −").waitFor();
     const right = await annotation.locator("..").locator("polyline").boundingBox();
-    await page.mouse.click(right.x + right.width, right.y + right.height / 2, { button: "right" });
-    const menu = page.getByRole("menu", { name: "Bracket options" });
-    await menu.getByRole("menuitem", { name: "Increase bracket charge" }).click();
+    await page.mouse.click(right.x + right.width, right.y + right.height / 2);
+    await chooseSelectionCommand(page, "Bracket marks", "Increase bracket charge");
     await label("‡").waitFor();
     await canvas.press("ControlOrMeta+z");
     await label("‡ −").waitFor();
@@ -45586,22 +45635,31 @@ test("use the exposed bracket for charge and transition-state notation", async t
   await screenshot(page, "bracket-annotation-over-backdrop.png");
 });
 
-test("the bracket drawer annotates a selected pair in one action", async t => {
-  const { page, canvas, tools, tool, drag } = await drawing(t);
+test("annotate a selected bracket pair by touch in a short pane", async t => {
+  const { page, canvas, tools, tool, drag } = await drawing(t, { hasTouch: true, viewport: { width: 360, height: 240 } });
   const mark = canvas.locator("[data-bracket-annotation]");
   await tool("Shapes and brackets");
-  await drag([260, 235], [520, 415]);
+  await drag([77, 25], [207, 100]);
+  await tool("Select");
+  await selectionAction(page, "Bracket marks").tap();
+  const removeCharge = page.getByRole("menuitem", { name: "Decrease bracket charge", exact: true });
+  await removeCharge.waitFor();
+  const menu = await page.getByRole("menu", { name: "Bracket marks", exact: true }).boundingBox();
+  const selection = await page.getByRole("toolbar", { name: "Selection actions", exact: true }).boundingBox();
+  assert.ok(menu.y + menu.height <= selection.y || menu.y >= selection.y + selection.height ||
+    menu.x + menu.width <= selection.x || menu.x >= selection.x + selection.width);
+  await screenshot(page, "short-pane-bracket-marks.png");
+  await removeCharge.tap();
+  await mark.getByText("−", { exact: true }).waitFor();
   for (const [action, text] of [
-    ["Decrease bracket charge", "−"],
-    ["Toggle transition-state double dagger", "‡ −"],
+    ["Add transition-state double dagger", "‡ −"],
     ["Increase bracket charge", "‡"],
-    ["Toggle transition-state double dagger", null],
+    ["Remove transition-state double dagger", null],
   ]) {
-    await tools.getByLabel("Shape and bracket styles", { exact: true }).click();
-    await tool(action);
+    await chooseSelectionCommand(page, "Bracket marks", action, "tap");
     if (text === null) await mark.waitFor({ state: "detached" });
     else await mark.getByText(text, { exact: true }).waitFor();
-    assert.equal(await tools.getByRole("button", { name: "Shapes and brackets", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.equal(await tools.getByRole("button", { name: "Select", exact: true }).getAttribute("aria-pressed"), "true");
   }
   await page.keyboard.press("ControlOrMeta+z");
   await mark.getByText("‡", { exact: true }).waitFor();
@@ -56267,9 +56325,8 @@ test("erase an exposed bond through the dash gap of a foreground frame", async t
   await shape.waitFor();
   await tool("Select");
   await page.mouse.click(...await point([260, 370]), { button: "right" });
-  const options = page.getByRole("menu", { name: "Shape options", exact: true });
-  await options.getByRole("menuitem", { name: "Use dashed outline", exact: true }).click();
-  await options.waitFor({ state: "detached" });
+  await choosePointedShapeStyle(page, "Use dashed outline");
+  await shape.and(canvas.locator("path[stroke-dasharray]")).waitFor();
 
   const crossing = (fraction, painted) => shape.evaluate((path, [fraction, painted]) => {
     const { x, y, width } = path.getBBox();
@@ -66933,9 +66990,7 @@ test("fit a reaction caption beside the painted contour of a filled oval", async
   });
   await tool("Select");
   await page.mouse.click(...edge, { button: "right" });
-  const options = page.getByRole("menu", { name: "Shape options", exact: true });
-  await options.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
-  await options.waitFor({ state: "detached" });
+  await choosePointedShapeStyle(page, "Fill shape");
   await placeShort();
   near((await short.boundingBox()).y, baseline.y, 0.05);
   const shape = await oval.getAttribute("d");
@@ -67015,7 +67070,7 @@ test("expand a caption beside a tall obstruction without sending it to another r
   });
   await tool("Select");
   await page.mouse.click(...corner, { button: "right" });
-  await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  await choosePointedShapeStyle(page, "Fill shape");
   const save = format => saveChainFixture(page, tools, "condition-beside-panel", format);
   const before = (await save("cdx")).buffer;
   const path = await shape.getAttribute("d");
@@ -67102,7 +67157,7 @@ test("place or drag a condition into the nearby gap on a crowded side", async t 
     return [p.x, p.y];
   });
   await page.mouse.click(...corner, { button: "right" });
-  await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  await choosePointedShapeStyle(page, "Fill shape");
   const save = format => saveChainFixture(page, tools, "place-compact-condition", format);
   const original = (await save("cdx")).buffer;
   const chemistry = await lineGeometry(canvas);
@@ -67250,7 +67305,7 @@ test("keep a temperature together when a reaction condition cannot fit the nearb
       return [p.x, p.y];
     });
     await page.mouse.click(...corner, { button: "right" });
-    await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+    await choosePointedShapeStyle(page, "Fill shape");
   }
   await page.mouse.click(...await midpoint());
   await page.getByRole("button", { name: "Add condition…", exact: true }).click();
@@ -67357,7 +67412,7 @@ test("reflow an automatic condition wrap when moving to a clear side", async t =
       return [p.x, p.y];
     });
     await page.mouse.click(...corner, { button: "right" });
-    await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+    await choosePointedShapeStyle(page, "Fill shape");
   }
   await page.mouse.click(...await midpoint());
   await page.getByRole("button", { name: "Add condition…", exact: true }).click();
@@ -67443,7 +67498,7 @@ test("reflow a condition as a snapped reaction follows a dragged participant", a
       return [p.x, p.y];
     });
     await page.mouse.click(...corner, { button: "right" });
-    await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+    await choosePointedShapeStyle(page, "Fill shape");
   }
   await page.mouse.click(...await midpoint());
   await page.getByRole("button", { name: "Add condition…", exact: true }).click();
@@ -70843,7 +70898,7 @@ test("preview a caption scaling onto foreground artwork from the panel and the g
   await drag(edge, [edge[0] + 34, edge[1] + initial.height + 6]);
   await tool("Select");
   await page.mouse.click(...await point(edge), { button: "right" });
-  await page.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
+  await choosePointedShapeStyle(page, "Fill shape");
   const panel = canvas.locator('[data-shape][fill]:not([fill="none"])');
   await panel.waitFor();
   const perimeter = await panel.getAttribute("d");
@@ -77348,9 +77403,7 @@ test("arrange a route up to the painted edge of a filled circle", async t => {
   });
   await tool("Select");
   await page.mouse.click(...rim, { button: "right" });
-  const menu = page.getByRole("menu", { name: "Shape options", exact: true });
-  await menu.getByRole("menuitem", { name: "Fill shape", exact: true }).click();
-  await menu.waitFor({ state: "detached" });
+  await choosePointedShapeStyle(page, "Fill shape");
   const firstPosition = await circle.boundingBox();
 
   await preview();

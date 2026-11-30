@@ -31,6 +31,7 @@
             [molsketch-cljs.reaction-panel :as reaction-panel]
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.raster-artwork :as raster-artwork]
@@ -4136,10 +4137,7 @@
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
       [menu-action session "Paste and place…" #(paste-and-place! session) {:title "⌘/Ctrl-Shift-V"}]
       [menu-action session "Molecular properties…" #(show-molecular-properties! session (:selection state))
-       {:dialog? true :disabled (or (editor/editing? state) (if selected? (not atoms?) (empty? (:nodes document))))}]
-      [:div.toolbox-rule]
-      (when atoms?
-        [menu-action session "Repeat unit…" #(swap! app-state editor/begin-repeat) {:dialog? true :title "Shift-P"}])]))
+       {:dialog? true :disabled (or (editor/editing? state) (if selected? (not atoms?) (empty? (:nodes document))))}]]))
 
 (defn- open-edit-menu! [event]
   (when (= "ArrowDown" (.-key event))
@@ -4445,14 +4443,10 @@
                  ^{:key shape}
                  [menu-action session [tool-icons/icon icon] #(swap! app-state arm shape)
                   {:aria-label title :title title :pressed (= shape chosen)}])
-               [^{:key :repeat-unit}
-                [menu-action session [tool-icons/icon :repeat-unit] #(swap! app-state editor/begin-repeat)
-                 {:aria-label "Repeat unit…" :title "Repeat unit · Shift+P"
-                  :disabled (empty? (:selection state)) :dialog? true}]]
                (for [[brush label shortcut] bracket-annotation-presets]
                  ^{:key brush}
                  [menu-action session [tool-icons/icon brush]
-                  #(swap! app-state editor/bracket-annotation-action brush)
+                  #(swap! app-state editor/arm-bracket-annotation brush)
                   {:aria-label label :title (str label " (" shortcut ")")
                    :pressed (and (= :bracket-annotation (:tool state)) (= brush (:bracket-annotation-brush state)))}]))
        3]
@@ -5300,6 +5294,47 @@
                              (when-not (:stereo-edit @app-state) (some-> @svg-element .focus)))}
         label])]))
 
+(defn- selection-appearance-menu [{:keys [svg-element]} label icon style row? options]
+  [command-menu/menu
+   {:class "toolbox-menu"
+    :label label
+    :trigger [:<> (tool-icons/icon icon) [:span.selection-action-label label]]
+    :nested? true
+    :panel {:class (if row? "toolbox-popover bracket-mark-commands" "toolbox-popover")
+            :style style :on-mouse-down focus-pressed-button!}}
+   (for [[name apply! shortcut glyph] options]
+     ^{:key name}
+     [:button {:type "button" :role "menuitem" :aria-label name :tab-index -1
+               :title (if shortcut (str name " · " shortcut) name)
+               :on-click (fn [event]
+                           (command-menu/close! (.closest (.-currentTarget event) "details"))
+                           (apply!)
+                           (some-> @svg-element .focus))}
+      (if glyph (tool-icons/icon glyph) name)])])
+
+(defn- shape-style-menu [{:keys [app-state] :as session} document items style]
+  [selection-appearance-menu session "Shape style" :rectangle style false
+   (for [[flag on off] [[:filled? "Fill shape" "Remove fill"]
+                        [:dashed? "Use dashed outline" "Use solid outline"]
+                        [:doubled? "Use double outline" "Use single outline"]
+                        [:bold? "Use bold outline" "Use regular outline"]]
+         :let [eligible (filter #(shapes/appearance-option? (get-in document %) flag) items)]
+         :when (seq eligible)
+         :let [enabled? (every? #(get-in document (conj % flag)) eligible)
+               n (count eligible)
+               label (if enabled? off on)
+               label (if (next items) (str label " · " n (if (= n 1) " shape" " shapes")) label)]]
+     [label #(swap! app-state editor/set-shape-style eligible flag (not enabled?))])])
+
+(defn- bracket-mark-menu [{:keys [app-state] :as session} document ids style]
+  (let [daggers? (every? #(get-in document [:objects % :transition-state?]) ids)]
+    [selection-appearance-menu session "Bracket marks" :square-brackets style true
+     (for [[brush label shortcut] bracket-annotation-presets]
+       [(if (= :double-dagger brush)
+          (if daggers? "Remove transition-state double dagger" "Add transition-state double dagger")
+          label)
+        #(swap! app-state editor/annotate-selected-brackets brush) shortcut brush])]))
+
 (defn- selection-actions [{:keys [app-state] :as session} state document]
   (let [selected (:selection state)
         selecting? (#{:select :lasso} (:tool state))
@@ -5331,7 +5366,10 @@
         caption (or (first captions) (editor/caption-id document target))
         formula (editor/math-id document target)
         graphic? (artwork/graphic? (get-in document target))
-        repeat? (seq (:bracket-members (get-in document target)))
+        chosen-objects (when selecting? (filter #(= :objects (first %)) (mapcat #(groups/leaves (:groups document) %) selected)))
+        selected-shapes (filter #(= :shape (:kind (get-in document %))) chosen-objects)
+        bracket-ids (seq (brackets/annotation-targets document chosen-objects))
+        repeat-mode (when selecting? (repeat-units/selection-mode document selected))
         arrange? (and selecting? (seq selected))
         edits (cond-> []
                 (seq atoms)
@@ -5360,16 +5398,22 @@
                 circle? (conj ["Circle settings" "Circle" :circle-radius #(editor/begin-circle-edit % ring)])
                 formula (conj ["Edit formula" "Formula" :math #(editor/begin-math-edit % nil formula)])
                 graphic? (conj ["Size artwork" "Size" :rectangle #(editor/begin-artwork-size % target)])
-                repeat? (conj ["Edit repeat unit" "Repeat unit" :repeat-unit #(editor/begin-repeat % #{target})])
+                repeat-mode
+                (conj [(if (= :edit repeat-mode) "Edit repeat unit" "Create repeat unit")
+                       "Repeat unit" :repeat-unit editor/begin-repeat "Shift+P"])
                 condense? (conj ["Condense fragment…" "Condense" :abbreviation editor/begin-condensation "Shift+E"]))]
     (when (or symbol (and selecting? (seq selected)) (seq reaction-arrows) extend?)
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
             short? (and (< canvas-width 400) (< canvas-height 132))
             estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
+                               (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
                                (cond symbol 36 (seq reaction-arrows) 200 :else 0))
             width (min (if short? 88 326) estimated-width (- canvas-width 12))
-            height (if (> estimated-width width) 68 38)
+            compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
+                                (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
+            compact-height (if (and (<= compact-controls 3) (not (or (seq reaction-arrows) extend?))) 38 68)
+            height (if short? compact-height (if (> estimated-width width) 68 38))
             grip-radius (/ (+ editor/transform-grip-half-size 2) (get-in state [:view :zoom]))
             grip-box [(- grip-radius) (- grip-radius) grip-radius grip-radius]
             grips (mapv #(v/offset-box grip-box (:point %)) (:handles (editor/selection-frame state)))
@@ -5377,11 +5421,11 @@
             position (floating-tools-style state bounds width height short? obstacles)
             ;; A narrow bar can fit between molecules or beside a grip when the labelled row cannot.
             narrow-position (when (and arrange? (not short?) (nil? (:max-width position)))
-                              (floating-tools-style state bounds 88 68 true obstacles))
+                              (floating-tools-style state bounds 88 compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
             compact? (or short? narrow?)
             position (if narrow? narrow-position position)
-            height (if narrow? 68 height)
+            height (if narrow? compact-height height)
             width (if compact? (min 88 width) (:max-width position width))
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
@@ -5403,6 +5447,10 @@
              (when abbreviation-ids
                [abbreviation-menu session document abbreviation-ids abbreviation-target
                 (menu-style 178 110 short?)])
+             (when (seq selected-shapes)
+               [shape-style-menu session document selected-shapes (menu-style (if (next selected-shapes) 240 178) 146 short?)])
+             (when bracket-ids
+               [bracket-mark-menu session document bracket-ids (menu-style 106 44 short?)])
              [selection-colour-menu session state document (menu-style (if compact? 100 224) 173 compact?)]
              [arrange-menu session document selected
               (menu-style (if compact? 104 258) 310 compact?)]])

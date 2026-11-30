@@ -253,9 +253,9 @@
              (:stroke-dasharray attrs)))
       (is (< (path-difference (:beziers object) (outlines index)) 0.001)))
     (let [initial (editor/create document)
-          toggled (editor/toggle-shape-style initial target :dashed?)
-          unfilled (editor/toggle-shape-style toggled target :filled?)
-          regular (editor/toggle-shape-style unfilled target :bold?)
+          toggled (editor/set-shape-style initial [target] :dashed? false)
+          unfilled (editor/set-shape-style toggled [target] :filled? false)
+          regular (editor/set-shape-style unfilled [target] :bold? false)
           edited (editor/document regular)
           reopens (fn [doc] [(-> doc cdxml/write-for-transfer cdxml/read)
                              (-> doc chemdraw/write-binary cdx/read chemdraw/read)])]
@@ -361,7 +361,7 @@
         document (cdxml/read input)
         picks (into #{} (map #(vector :objects %)) [2 3 4])
         shifted (m/transform-selection document picks #(v/translate % [12 7]))
-        edited (editor/document (editor/toggle-shape-style (editor/create shifted) [:objects 2] :bold?))
+        edited (editor/document (editor/set-shape-style (editor/create shifted) [[:objects 2]] :bold? true))
         reopens (fn [doc] [(-> doc cdxml/write-for-transfer cdxml/read)
                            (-> doc chemdraw/write-binary cdx/read chemdraw/read)])
         fill-fields (fn [doc id] (get-in (source-record doc id) [:properties 0xa37]))]
@@ -380,8 +380,8 @@
         (let [object (get-in restored [:objects id])]
           (is (= [:shape :closed-curve true effect] ((juxt :kind :shape :filled? :fill-effect) object)))
           (is (< (path-difference (get-in edited [:objects id :beziers]) (:beziers object)) 0.001)))))
-    (let [without-fill (reduce #(editor/toggle-shape-style %1 %2 :filled?) (editor/create document) picks)
-          solid (editor/document (editor/toggle-shape-style without-fill [:objects 2] :filled?))]
+    (let [without-fill (editor/set-shape-style (editor/create document) picks :filled? false)
+          solid (editor/document (editor/set-shape-style without-fill [[:objects 2]] :filled? true))]
       (doseq [restored (reopens solid)]
         (is (empty? (drawing/artwork-warnings restored)))
         (is (= [2 0] (fill-fields restored 2)))

@@ -31,6 +31,15 @@
                      shape flags)
     (false? (:filled? flags)) (dissoc :fill-effect)))
 
+(defn appearance-option? [shape flag]
+  (and (= :shape (:kind shape))
+       (case flag
+         :filled? (or (not (:doubled? shape)) (filled? shape))
+         :dashed? (not (:doubled? shape))
+         :doubled? (seq (:beziers shape))
+         :bold? true
+         false)))
+
 (defn corners [{:keys [center major minor]}]
   (let [u (v/displacement center major)
         w (v/displacement center minor)]

@@ -1566,13 +1566,16 @@
 (defn plus-corners [{:keys [pos span]}]
   (let [half (v/scale span 0.5)] [(v/displacement half pos) (v/translate pos half)]))
 
+(defn- repeat-label-owner [document bracket]
+  (let [position (fn [peer]
+                   (let [{:keys [from to]} (get-in document [:objects peer])]
+                     (conj (v/translate from to) peer)))]
+    (last (sort-by position (:bracket-peers bracket)))))
+
 (defn bracket-runs [document id bracket style]
   (when-let [label (:repeat-label bracket)]
-    (let [position (fn [peer]
-                     (let [{:keys [from to]} (get-in document [:objects peer])]
-                       (conj (v/translate from to) peer)))]
-      (when (= id (last (sort-by position (:bracket-peers bracket))))
-        [{:text label :size (* 0.75 (:font-size style)) :face (if (re-matches #"[A-Za-z]" label) 2 0)}]))))
+    (when (= id (repeat-label-owner document bracket))
+      [{:text label :size (* 0.75 (:font-size style)) :face (if (re-matches #"[A-Za-z]" label) 2 0)}])))
 
 (defn bracket-label [document id bracket style]
   (when-let [runs (bracket-runs document id bracket style)]
@@ -1595,15 +1598,26 @@
 
 (defn bracket-annotation [document {:keys [annotation-pos bracket-charge transition-state?] :as bracket}]
   (when (or bracket-charge transition-state?)
-    (let [{:keys [font-size line-width] :as style} (style document bracket)
+    (let [{:keys [font-size line-width] :as annotation-style} (style document bracket)
           text (brackets/annotation-text bracket)
           runs [{:text text :size (* 0.78 font-size)}]
-          [[left _] [_ bottom]] (typography/bounds style bracket runs [0 0])
-          [x y] (brackets/annotation-end bracket)
+          [[left _] [_ bottom] :as box] (typography/bounds annotation-style bracket runs [0 0])
+          [anchor-x anchor-y] (brackets/annotation-end bracket)
           clearance (max (* 1.4 line-width) (* 0.14 font-size))
-          pos (or annotation-pos [(+ x clearance (- left)) (- y (* 0.6 clearance) bottom)])]
+          [x :as preferred] [(+ anchor-x clearance (- left)) (- anchor-y (* 0.6 clearance) bottom)]
+          label-box (when (and (nil? annotation-pos) (:repeat-label bracket))
+                      (when-let [id (repeat-label-owner document bracket)]
+                        (let [owner (get-in document [:objects id])]
+                          (:box (bracket-label document id owner (style document owner))))))
+          [[l t] [r b]] label-box
+          pos (or annotation-pos
+                  (when (and label-box
+                             (v/boxes-intersect? (into [] cat (typography/translate-box box preferred))
+                                                 [(- l clearance) (- t clearance) (+ r clearance) (+ b clearance)]))
+                    [x (- t clearance bottom)])
+                  preferred)]
       {:kind :text :text text :runs runs :pos pos :style (:style bracket)
-       :box (typography/bounds style bracket runs pos)})))
+       :box (typography/translate-box box pos)})))
 
 (defn bracket-artwork [document id bracket style]
   (let [{:keys [polyline curves]} (brackets/geometry bracket)

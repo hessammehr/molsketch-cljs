@@ -424,6 +424,8 @@
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary::after { content: none; }
 :where(.molsketch-editor) .compact-selection-toolbar .arrange-command-group { grid-template-columns: minmax(0, 1fr); }
+:where(.molsketch-editor) .bracket-mark-commands { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+:where(.molsketch-editor) .bracket-mark-commands button { display: grid; place-items: center; padding-inline: 3px; }
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > button,
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > details > summary { min-width: 24px; width: 24px; justify-content: center; padding-inline: 2px; }
 :where(.molsketch-editor) .selection-toolbar > .caption-controls > button { display: inline-flex; align-items: center; gap: 4px; }
