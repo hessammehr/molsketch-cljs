@@ -175,6 +175,21 @@
         native (coordinates "test/fixtures/native/drawn-coordinate-native.cdxml")]
     (is (every? #(< % 0.01) (map v/distance browser native)))))
 
+(deftest compact-coordinate-bond-keeps-the-donor-and-dimensions-in-chemdraw
+  (let [read-xml #(cdxml/read (fs/readFileSync % "utf8"))
+        browser (read-xml "test/fixtures/transfer/compact-coordinate-labels.cdxml")
+        native-xml (read-xml "test/fixtures/native/compact-coordinate-labels.cdxml")
+        native-cdx (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/compact-coordinate-labels.cdx")))
+        bond (fn [document] (first (vals (:bonds document))))
+        positions (fn [document] (mapv (comp :pos (:nodes document)) (m/dative-ends (bond document))))]
+    (doseq [document [browser native-xml native-cdx]]
+      (let [[donor acceptor] (mapv (:nodes document) (m/dative-ends (bond document)))]
+        (is (= 1 (count (:bonds document))))
+        (is (= [:N 15 3 :Cu 1]
+               [(:elem donor) (:isotope donor) (:hydrogen-count donor) (:elem acceptor) (:charge acceptor)]))
+        (is (< (abs (- 2.4 (get-in (bond document) [:style :line-width]))) 0.00001))
+        (is (every? #(< % 0.00001) (map v/distance (positions browser) (positions document))))))))
+
 (deftest compact-bonds-stop-at-both-labels
   (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [9 0] :elem :O}}
                                :bonds {3 {:nodes #{1 2} :ends [1 2]}})

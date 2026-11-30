@@ -10032,6 +10032,79 @@ test("draw and reverse a coordinate bond and preserve the donor through chemistr
   }
 });
 
+test("keep a compact coordinate bond clear of both labelled atoms", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const donor = [425, 300], acceptor = [383, 315];
+  await tool("Bond");
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tool("Coordinate bond");
+  await page.keyboard.down("Alt");
+  await drag(donor, acceptor);
+  await page.keyboard.up("Alt");
+  await countBonds(1);
+  const bond = canvas.locator("[data-bond]");
+  const vertices = () => bond.locator("polygon").evaluate(p =>
+    Array.from(p.points, ({ x, y }) => [x, y]));
+  await tool("Select");
+  await page.mouse.move(...await point([404, 307]));
+  await canvas.press("Enter");
+  const edit = page.getByRole("dialog", { name: "Edit bond" });
+  await openBondSettings(edit);
+  await edit.getByText("Dimensions", { exact: true }).click();
+  await edit.getByLabel("Line width (pt)", { exact: true }).fill("2.4");
+  await edit.getByRole("button", { name: "Apply", exact: true }).click();
+  await edit.waitFor({ state: "detached" });
+  await tool("Text");
+  const entry = page.getByRole("textbox", { name: "Atom or label" });
+  const label = async (at, value) => {
+    await click(...at);
+    await entry.fill(value);
+    await entry.press("Enter");
+    await entry.waitFor({ state: "detached" });
+  };
+  await label(donor, "¹⁵NH₃");
+  const original = await vertices();
+  await label(acceptor, "Cu⁺");
+  const copper = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^(Cu\+|\+Cu)$/ });
+  await copper.waitFor();
+  const preview = await vertices();
+  assert.ok(preview[0][0] < preview[2][0], "the tip remains pointed at copper");
+  const [tip, firstCorner, , secondCorner] = preview;
+  const base = firstCorner.map((value, i) => (value + secondCorner[i]) / 2);
+  const origin = await bond.locator("line").evaluate(line => [line.x1.baseVal.value, line.y1.baseVal.value]);
+  const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  assert.ok(distance(tip, base) < 0.75 * distance(tip, origin), "the head leaves a visible shaft");
+  await tool("Select");
+  await click(650, 430);
+  await canvas.press("ControlOrMeta+z");
+  await copper.waitFor({ state: "detached" });
+  assert.deepEqual(await vertices(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await copper.waitFor();
+  assert.deepEqual(await vertices(), preview);
+  const save = format => saveChainFixture(page, tools, "compact-coordinate-labels", format);
+  const svg = await save("svg");
+  const labels = await canvas.locator("[data-canvas-layer] text").allTextContents();
+  assert.equal(labels.length, 2);
+  assert.ok(labels.some(label => label.includes("15") && label.includes("N")));
+  for (const labelText of labels) {
+    assert.equal(await paintedBondLabelOverlap(page, svg.buffer.toString(), {
+      bondSelector: "[data-bond]:has(polygon)", labelText,
+    }), 0, `The coordinate arrow clears ${labelText}`);
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "[15NH3]->[Cu+]");
+  const file = tools.getByLabel("File", { exact: true });
+  for (const downloaded of [svg, await save("cdx"), await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(downloaded);
+    await page.getByRole("status").getByText(`Opened ${downloaded.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await copper.waitFor();
+    (await vertices()).flat().forEach((value, i) => near(value, preview.flat()[i], 0.0001));
+  }
+  await screenshot(page, "compact-coordinate-labels.png");
+});
+
 test("a ring placed over a drawn NH2 label replaces its hydrogens", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");

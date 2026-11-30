@@ -1358,7 +1358,7 @@
         (v/translate from (v/scale axis (max 0 (- head tail)))))
       from)))
 
-(defn- refit-stereo-ink [axis draw [first-label last-label] margin]
+(defn- refit-bond-ink [axis draw [first-label last-label] margin]
   (loop [[from to :as axis] axis remaining 3]
     (let [primitives (draw from to)
           ink (vec (primitive-ink primitives))
@@ -1373,7 +1373,7 @@
              (pos? (v/inner-product (v/displacement from to) (v/displacement start end))))
         (recur [start end] (dec remaining))))))
 
-(defn- narrower-bold-widths [width minimum]
+(defn- narrower-widths [width minimum]
   (take-while #(> % minimum) (rest (iterate #(/ % (js/Math.sqrt 2)) width))))
 
 (defn- stereo-bond [document bond [from :as axis] style attrs]
@@ -1384,11 +1384,11 @@
     (if (or (empty? glyphs)
             (and (seq (:primitives normal)) (not (overlaps-label? (primitive-ink (:primitives normal)) glyphs))))
       normal
-      (let [refit #(refit-stereo-ink axis (draw (assoc style :bold-width %)) labels (:margin style))
+      (let [refit #(refit-bond-ink axis (draw (assoc style :bold-width %)) labels (:margin style))
             width (:bold-width style)
             minimum (min width (:line-width style))]
         (or (refit width)
-            (some refit (narrower-bold-widths width minimum))
+            (some refit (narrower-widths width minimum))
             (refit minimum)
             {:axis [from from]})))))
 
@@ -1413,10 +1413,41 @@
       normal
       (let [minimum (min width (:line-width style))]
         (or (some (fn [width] (let [candidate (fit width)] (when (fits? width candidate) candidate)))
-                  (narrower-bold-widths width minimum))
+                  (narrower-widths width minimum))
             (fit minimum)
             normal
             {:axis [(first axis) (first axis)]})))))
+
+(defn- coordinate-primitives [reversed? {:keys [stroke stroke-width] :as attrs} p q]
+  (let [[from tip] (if reversed? [q p] [p q])
+        heading (v/normalize (v/displacement from tip) 1)
+        across (arrows/normal heading)
+        ;; Reserve part of a short span for the shaft so the head never reads as a wedge.
+        unit (min stroke-width (/ (v/distance from tip) 14))
+        local (fn [along sideways]
+                (v/translate tip (v/scale (v/translate (v/scale heading along)
+                                                       (v/scale across sideways)) unit)))
+        rear (local -8.75 0)]
+    ;; The native coordinate head has a straight-sided notch.
+    (list (with-meta (line from rear (assoc attrs :stroke-width unit)) {:key :shaft})
+          ^{:key :head} [:polygon {:fill stroke
+                                   :points (points [tip (local -10 2.5825) rear (local -10 -2.5825)])}])))
+
+(defn- coordinate-bond [document bond axis style attrs]
+  (let [reversed? (= :dative-end (:display bond))
+        primitive (partial coordinate-primitives reversed?)
+        labels (mapv #(label-glyphs document % nil) (m/ends bond))
+        width (:stroke-width attrs)
+        minimum (min width 0.35)
+        fit (fn [width]
+              (let [draw (partial primitive (assoc attrs :stroke-width width))]
+                (refit-bond-ink axis draw labels (:margin style))))]
+    (if (every? empty? labels)
+      {:axis axis :primitives (apply primitive attrs axis)}
+      (or (fit width)
+          (some fit (narrower-widths width minimum))
+          (fit minimum)
+          {:axis [(first axis) (first axis)]}))))
 
 (defn- bond-strokes [document id b]
   (let [[a z] (m/ends b)
@@ -1428,11 +1459,12 @@
         visible (visible-bond-axis document a z (bond-clearance-width b s) margin)
         attrs {:stroke color :stroke-width width :fill "none" :stroke-linecap "butt" :stroke-linejoin "miter"}
         shaped (when visible
-                 (case display
-                   (:wedge :wedge-end :hash :hash-end :hollow :hollow-end)
+                 (cond
+                   (m/dative-bond? b) (coordinate-bond document b visible s attrs)
+                   (or (filled-wedges display) (hashed-wedges display) (hollow-wedges display))
                    (stereo-bond document b visible s attrs)
-                   :wavy (when-not (m/crossed-double? b) (wavy-bond document b visible s attrs))
-                   nil))
+                   (and (= :wavy display) (not (m/crossed-double? b)))
+                   (wavy-bond document b visible s attrs)))
         [p q :as axis] (or (:axis shaped) visible [pa pa])
         direction (v/normalize (v/displacement p q) 1)
         [dx dy] direction normal [(- dy) dx]
@@ -1441,20 +1473,6 @@
       [:g {:data-bond id}
        (when (not= p q)
         (cond
-         (m/dative-bond? b)
-         (let [[from tip] (if (= :dative-end display) [q p] [p q])
-               heading (v/normalize (v/displacement from tip) 1)
-               across [(- (second heading)) (first heading)]
-               unit (min width (/ (v/distance from tip) 10))
-               local (fn [along sideways]
-                       (v/translate tip (v/scale (v/translate (v/scale heading along)
-                                                              (v/scale across sideways)) unit)))
-               rear (local -8.75 0)]
-           ;; The native coordinate head has a straight-sided notch.
-           (list (with-meta (line from rear attrs) {:key :shaft})
-                 ^{:key :head} [:polygon {:fill color
-                                          :points (points [tip (local -10 2.5825) rear (local -10 -2.5825)])}]))
-
          shaped (:primitives shaped)
          (and (= 1 order) (#{:solid :bold} display))
          (axial-stroke document a z p q normal (assoc attrs :stroke-width (if (= :bold display) (:bold-width s) width)))
