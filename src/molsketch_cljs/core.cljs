@@ -5335,6 +5335,24 @@
           label)
         #(swap! app-state editor/annotate-selected-brackets brush) shortcut brush])]))
 
+(defn- fit-selection-toolbar! [node]
+  (when node
+    (let [style (.-style node)]
+      (set! (.-width style) "")
+      (let [buttons (array-seq (.. node -firstElementChild -children))
+            right (reduce (fn [edge child] (max edge (+ (.-offsetLeft child) (.-offsetWidth child)))) 0 buttons)
+            padding (js/parseFloat (.-paddingRight (js/getComputedStyle node)))
+            spare (- (.-clientWidth node) right padding 1)]
+        (when (pos? spare)
+          (set! (.-width style) (str (- (.-offsetWidth node) spare) "px")))))))
+
+(defn- selection-toolbar [attrs layout controls]
+  (r/with-let [fit (volatile! nil)]
+    (when (not= layout (first @fit))
+      ;; Changing the ref makes React fit the current rows before paint.
+      (vreset! fit [layout (fn [node] (fit-selection-toolbar! node))]))
+    [:div (assoc attrs :ref (second @fit)) controls]))
+
 (defn- selection-actions [{:keys [app-state] :as session} state document]
   (let [selected (:selection state)
         selecting? (#{:select :lasso} (:tool state))
@@ -5430,10 +5448,11 @@
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
             menu-style (selection-popover-styles state document toolbar obstacles grips)]
-        [:div.inline-text-tools.canvas-options.selection-toolbar
+        [selection-toolbar
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
-          :class (when compact? "compact-selection-toolbar")
+          :class (str "inline-text-tools canvas-options selection-toolbar" (when compact? " compact-selection-toolbar"))
           :style (cond-> position compact? (assoc :max-width width :max-height height))}
+         [document selected canvas-width width compact?]
          [:div.caption-controls
           (for [[label text icon action shortcut] edits]
             ^{:key label} [selection-edit session label text icon action shortcut])

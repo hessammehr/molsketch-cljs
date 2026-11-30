@@ -209,6 +209,35 @@ test("edit the atom and bond scopes from the automatic selection toolbar", async
   await bond.waitFor({ state: "detached" });
 });
 
+test("fit the selection toolbar to its wrapped controls", async t => {
+  const { page, canvas, tool, point, click, countBonds } = await drawing(t, {
+    viewport: { width: 1000, height: 625 },
+  });
+  await tool("Benzene");
+  await click(600, 260);
+  await countBonds(6);
+  await tool("Select");
+  await page.mouse.dblclick(...await point([600, 260]));
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const arrange = toolbar.getByRole("button", { name: "Arrange selection", exact: true });
+  await arrange.waitFor();
+  const fit = await toolbar.evaluate(bar => {
+    const children = Array.from(bar.firstElementChild.children, element => element.getBoundingClientRect());
+    const box = bar.getBoundingClientRect();
+    return { rows: new Set(children.map(child => Math.round(child.top))).size,
+      spare: box.right - Math.max(...children.map(child => child.right)) };
+  });
+  assert.equal(fit.rows, 2);
+  assert.ok(fit.spare >= 3 && fit.spare <= 8, `unexpected space after controls: ${fit.spare}px`);
+  await screenshot(page, "benzene-toolbar-after.png");
+  await arrange.press("ArrowDown");
+  const menu = toolbar.getByRole("menu", { name: "Arrange selection", exact: true });
+  await menu.getByRole("menuitem", { name: "Fit selection", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert.equal(await canvas.locator("[data-bond]").count(), 6);
+});
+
 test("start a blank drawing with Bond and save the first reaction", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const footer = page.locator("footer");
