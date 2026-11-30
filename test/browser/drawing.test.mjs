@@ -25043,7 +25043,7 @@ test("commit a highlighted box when release is delivered outside the canvas", as
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
-test("commit the highlighted box when the final events arrive before the next render", async t => {
+test("commit the highlighted box when the final events arrive before the next paint", async t => {
   const { page, canvas, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
   await click(275, 215);
@@ -25096,23 +25096,31 @@ test("commit the highlighted box when the final events arrive before the next re
     assert.deepEqual(await frame.boundingBox(), expected, JSON.stringify({ phase, move, alt }));
   }
 
-  await startBox();
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-  await canvas.evaluate((svg, [clientX, clientY]) => new Promise(resolve => {
-    const event = { bubbles: true, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse", clientX, clientY };
-    // Deliver release after React changed the DOM, before the browser can paint it.
-    const observer = new MutationObserver(() => {
-      if (svg.querySelector("[data-atom-highlight]")) return;
-      observer.disconnect();
-      svg.dispatchEvent(new PointerEvent("pointerup", { ...event, button: 0, buttons: 0 }));
-      resolve();
+  for (const releaseInAnimationFrame of [false, true]) {
+    await startBox();
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await canvas.evaluate((svg, { start: [clientX, clientY], releaseInAnimationFrame }) => new Promise(resolve => {
+      const event = { bubbles: true, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse", clientX, clientY };
+      const release = () => {
+        svg.dispatchEvent(new PointerEvent("pointerup", { ...event, button: 0, buttons: 0 }));
+        resolve();
+      };
+      // Release before the empty box has been painted, including during the browser's pre-paint callbacks.
+      const observer = new MutationObserver(() => {
+        if (svg.querySelector("[data-atom-highlight]")) return;
+        observer.disconnect();
+        if (releaseInAnimationFrame) requestAnimationFrame(release);
+        else release();
+      });
+      observer.observe(svg, { childList: true, subtree: true });
+      svg.dispatchEvent(new PointerEvent("pointermove", { ...event, button: -1, buttons: 1 }));
+    }), { start, releaseInAnimationFrame });
+    await page.mouse.up();
+    await frame.waitFor({ timeout: 2500 }).catch(error => {
+      throw new Error(`An unpainted empty box discarded the visible selection (animation frame: ${releaseInAnimationFrame})`, { cause: error });
     });
-    observer.observe(svg, { childList: true, subtree: true });
-    svg.dispatchEvent(new PointerEvent("pointermove", { ...event, button: -1, buttons: 1 }));
-  }), start);
-  await page.mouse.up();
-  await frame.waitFor();
-  assert.deepEqual(await frame.boundingBox(), expected, "an unpainted empty box cannot discard the visible selection");
+    assert.deepEqual(await frame.boundingBox(), expected);
+  }
 
   await startBox();
   await page.mouse.move(...start);

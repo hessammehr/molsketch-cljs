@@ -1411,15 +1411,16 @@
   (and area-dragged? (some? selection-preview)))
 
 (defn- record-area-preview! [rendered gesture]
-  ;; A React commit can replace the highlights before the browser paints.
-  ;; Retain the last frame's highlights until the next frame can show the update.
+  ;; An animation frame callback runs before paint. Keep the previous
+  ;; highlights until the browser has had a frame to paint their replacement.
   (let [preview (select-keys gesture [:start :selection-preview :selection-operation])
         {:keys [frame-pending?]} (vswap! rendered assoc :latest preview)]
     (when-not frame-pending?
       (vswap! rendered assoc :frame-pending? true)
       (js/requestAnimationFrame
        (fn []
-         (vswap! rendered (fn [{:keys [latest]}] {:latest latest :shown latest})))))))
+         (let [{:keys [latest]} (vswap! rendered dissoc :frame-pending?)]
+           (js/requestAnimationFrame #(vswap! rendered assoc :shown latest))))))))
 
 (defn- use-visible-area-selection [{:keys [gesture] :as state} {:keys [shown latest]}]
   ;; A committed empty update can clear the DOM before it clears the screen.
