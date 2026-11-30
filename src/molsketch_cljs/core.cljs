@@ -1538,7 +1538,7 @@
      (when-let [[left top right bottom] reference-box]
        [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
                :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true
-               :stroke (when (or text-size stroke-style?) "#A86B00")
+               :stroke (when (or text-size stroke-style? arrow-stroke?) "#A86B00")
                :data-caption-size-reference (when text-size true)
                :data-bond-style-reference (when stroke-style? true)
                :data-arrow-style-reference (when arrow-stroke? true)}])
@@ -3233,19 +3233,18 @@
         :else (or (inline-drawer-navigation! event toggle-drawer!)
                   (inline-toolbar-navigation! event))))))
 
-(defn- bond-sampling-controls [{:keys [app-state svg-element]} {:keys [id base preview error]}]
-  (let [pending? (or error (and preview (not= base preview)))]
+(defn- sampling-controls [{:keys [app-state svg-element]} {:keys [base preview styled error]} item options]
+  (let [pending? (or error (not= base (or preview styled base)))]
     [:<>
      [:div.caption-controls {:role "group" :aria-label "Sample from drawing"
                              :on-key-down #(when (= "Enter" (.-key %)) (.stopPropagation %))}
-      (for [[mode label title] [[:length "Sample length…" "Scale the molecule around this bond to match a reference length"]
-                                [:stroke-style "Sample stroke…" "Copy a reference bond’s ink, widths, and spacing"]]]
-        ^{:key mode}
+      (for [[label title start] options]
+        ^{:key label}
         [:button {:type "button" :title title :disabled (boolean pending?)
-                  :on-click #(do (swap! app-state editor/begin-bond-alignment id mode)
+                  :on-click #(do (swap! app-state start)
                                  (some-> @svg-element .focus))}
          label])]
-     (when pending? [:p.dimension-help "Apply or cancel current bond edits before sampling."])]))
+     (when pending? [:p.dimension-help (str "Apply or cancel current " item " edits before sampling.")])]))
 
 (defn- bond-editor-settings [{:keys [app-state id-prefix] :as session} {:keys [id base fields error-field] :as edit} displays]
   (let [{:keys [order query-order display display2 double-side topology reaction-center reaction-center-hidden?
@@ -3254,7 +3253,11 @@
         ring-length-help (str id-prefix "-ring-length-help")
         crossed? (m/crossed-double? fields)]
     [:div.atom-label-settings.bond-settings
-     [bond-sampling-controls session edit]
+     [sampling-controls session edit "bond"
+      [["Sample length…" "Scale the molecule around this bond to match a reference length"
+        #(editor/begin-bond-alignment % id :length)]
+       ["Sample stroke…" "Copy a reference bond’s ink, widths, and spacing"
+        #(editor/begin-bond-alignment % id :stroke-style)]]]
      [:div.atom-properties
       [bond-choice session :order "Order" (or query-order order) bond-order-options]
       [bond-choice session :display "Stroke" display displays]
@@ -3432,8 +3435,11 @@
               :value (if (= value :mixed) "" value) :placeholder (when (= :mixed (initial field)) "Mixed")
               :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]]))
 
-(defn- arrow-editor-settings [session arrow-type fields]
+(defn- arrow-editor-settings [session arrow-type {:keys [base fields] :as edit}]
   [:div.atom-label-settings.arrow-settings
+   (when (next (filter #(= :arrow (:kind %)) (vals (:objects base))))
+     [sampling-controls session edit "arrow"
+      [["Sample stroke…" "Copy a reference arrow’s ink, widths, and shaft pattern" editor/begin-arrow-stroke-match]]])
    [:div.atom-properties
     (when (and (:head fields) (not= :retrosynthetic arrow-type))
       [:<>
@@ -3537,7 +3543,8 @@
       (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn arrow-editor [{:keys [app-state] :as session}
-                    {:keys [id ids base styled preview fields panel error obstacles allow-overlap? type-options focus-drawer?]}]
+                    {:keys [id ids base styled preview fields panel error obstacles allow-overlap? type-options focus-drawer?]
+                     :as edit}]
   (let [state @app-state
         short? (< (second (:size state)) 240)
         document (or preview styled base)
@@ -3629,7 +3636,7 @@
                 (when tail-drawer?
                   [:div.arrow-edit-tail-options
                    [format-drawer-options nil "Tail arrowhead shapes" tail-arrowheads tail tail-icon #(change! :tail %) false]])]
-        :settings [arrow-editor-settings session arrow-type fields]
+        :settings [arrow-editor-settings session arrow-type edit]
         nil)]]))
 
 (defn- selection-colour-items [document selection]
@@ -6754,6 +6761,7 @@
                [:g {:data-text-size-targets true :pointer-events "none" :aria-hidden true}
                 [selected-item-outlines (or aligned-drawing document) items nil zoom false nil nil]])
              (for [id (:arrow-ids alignment)
+                   :when (not= [:objects id] (:target alignment))
                    :let [arrow (get-in (or aligned-drawing document) [:objects id])]]
                ^{:key id} [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-opacity 0.65
                                :stroke-width (/ 1.1 zoom) :data-arrow-style-target id}
@@ -6980,8 +6988,10 @@
                    aligned "Click or press Enter to match strokes · Esc cancels"
                    :else "Point at or tap another bond to preview its stroke settings")
                  (= :arrow-stroke (:mode alignment))
-                 (if aligned "Click or press Enter to match strokes · Esc cancels"
-                     "Point at an arrow to preview its stroke settings")
+                 (cond
+                   (and aligned (:touch-sample? alignment)) "Apply or tap another arrow"
+                   aligned "Click or press Enter to match strokes · Esc cancels"
+                   :else "Point at or tap an arrow to preview its stroke settings")
                  (= :text-size (:mode alignment))
                  (cond
                    (and aligned (:touch-sample? alignment)) "Apply or tap another reference · Cancel restores sizes"

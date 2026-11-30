@@ -1963,13 +1963,16 @@
                   :includes-labels? (boolean (some #(= :nodes (first %)) targets))))
       state)))
 
-(defn begin-arrow-stroke-match [state id]
-  (let [ids (selected-arrow-ids state)
-        selected? (some #{id} ids)
-        selection (if selected? (:selection state) #{[:objects id]})]
-    (-> (assoc state :selection selection)
-        begin-alignment
-        (update :alignment assoc :mode :arrow-stroke :arrow-ids (if selected? ids [id])))))
+(defn begin-arrow-stroke-match [state]
+  (if-let [{:keys [id ids]} (:arrow-edit state)]
+    (let [targets (or ids [id])
+          selection (if (= targets (selected-arrow-ids state))
+                      (:selection state)
+                      (into #{} (map #(vector :objects %)) targets))]
+      (-> (assoc state :selection selection)
+          begin-alignment
+          (update :alignment assoc :mode :arrow-stroke :arrow-ids targets)))
+    state))
 
 (defn set-alignment-mode [state mode]
   (let [target (get-in state [:alignment :target])
@@ -3302,7 +3305,7 @@
       (let [state (preview-alignment (track-pointer state point modifiers) point)
             {:keys [target mode]} (:alignment state)]
         (cond
-          (and (:touch? modifiers) (or (= :text-size mode) (bond-match-modes mode)))
+          (and (:touch? modifiers) (#{:text-size :length :stroke-style :arrow-stroke} mode))
           (assoc-in state [:alignment :touch-sample?] true)
           (and target (not (#{:axis :selection} target)))
           (place-alignment state)

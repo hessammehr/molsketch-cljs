@@ -588,9 +588,9 @@ async function openBondSampler(page, property, { input = "click", keyboard = fal
   else await sample[input]();
 }
 
-async function openArrowSettings(dialog) {
+async function openArrowSettings(dialog, input = "click") {
   const settings = dialog.getByRole("button", { name: "Arrow settings", exact: true });
-  if (await settings.getAttribute("aria-expanded") !== "true") await settings.click();
+  if (await settings.getAttribute("aria-expanded") !== "true") await settings[input]();
 }
 
 async function selectFormatOption(dialog, trigger, group, label) {
@@ -12098,6 +12098,8 @@ test("sample the stroke of a drawn arrow for both arrows in a route", async t =>
   await selectFormatOption(inspector, "Shaft style", "Shaft styles", "Dashed");
   await openArrowSettings(inspector);
   await inspector.getByRole("spinbutton", { name: "Line width (pt)", exact: true }).fill("1.65");
+  await inspector.getByText("Apply or cancel current arrow edits before sampling.", { exact: true }).waitFor();
+  assert.ok(await inspector.getByRole("button", { name: "Sample stroke…", exact: true }).isDisabled());
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
   await page.mouse.click(...await onShaft(2, 0.02));
@@ -12136,12 +12138,16 @@ test("sample the stroke of a drawn arrow for both arrows in a route", async t =>
     await writeFile(resolve(artifacts, "sample-arrow-stroke.json"), JSON.stringify(plan));
   }
   const expected = [original[2], original[2], original[2]];
-  async function openMatch() {
+  async function openMatch(keyboard = false) {
     await page.mouse.move(...await point([470, 300]));
     await canvas.press("Shift+Space");
     await status.getByText("Reaction route selected", { exact: true }).waitFor();
-    await page.mouse.click(...await onShaft(0), { button: "right" });
-    await page.getByRole("menuitem", { name: "Match arrow stroke…", exact: true }).click();
+    await selectionAction(page, "Arrow formatting").click();
+    const selected = page.getByRole("dialog", { name: "Edit selected arrows", exact: true });
+    await openArrowSettings(selected);
+    const sampler = selected.getByRole("button", { name: "Sample stroke…", exact: true });
+    if (keyboard) await sampler.press("Enter");
+    else await sampler.click();
     await controls.waitFor();
     assert.equal(await canvas.locator("[data-arrow-style-target]").count(), 2);
   }
@@ -12149,6 +12155,7 @@ test("sample the stroke of a drawn arrow for both arrows in a route", async t =>
   await openMatch();
   await page.mouse.move(...sample);
   await reference.waitFor();
+  assert.equal(await reference.getAttribute("stroke"), "#A86B00");
   assert.deepEqual(await stroke(), expected);
   assert.deepEqual(await lineGeometry(canvas), bonds);
   await screenshot(page, "sampled-arrow-stroke-preview.png");
@@ -12161,7 +12168,7 @@ test("sample the stroke of a drawn arrow for both arrows in a route", async t =>
   await controls.waitFor({ state: "detached" });
   assert.deepEqual((await save("cdx")).buffer, initial);
 
-  await openMatch();
+  await openMatch(true);
   await page.mouse.move(...sample);
   await reference.waitFor();
   await page.mouse.click(...sample);
@@ -12206,6 +12213,68 @@ test("sample the stroke of a drawn arrow for both arrows in a route", async t =>
   }
 });
 
+test("preview sampled arrow strokes by touch and distinguish a selected reference", async t => {
+  const { page, canvas, tools } = await drawing(t, {
+    viewport: { width: 360, height: 235 }, hasTouch: true, isMobile: true,
+  });
+  const xml = `<CDXML LineWidth="0.8">
+    <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="0.23" g="0.49" b="0.53"/></colortable>
+    <page id="1">
+      <arrow id="2" Tail3D="20 30 0" Head3D="52 30 0" ArrowheadHead="Full" ArrowheadType="Solid"/>
+      <arrow id="3" Tail3D="86 54 0" Head3D="119 54 0" ArrowheadHead="Full" ArrowheadType="Solid"
+        LineWidth="1.65" LineType="Dashed" color="4"/>
+    </page>
+  </CDXML>`;
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "sample-arrow.cdxml", mimeType: "application/xml", buffer: Buffer.from(xml),
+  });
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  await shafts.nth(1).waitFor({ state: "attached" });
+  const ink = () => shafts.evaluateAll(paths => paths.map(path =>
+    ["stroke", "stroke-width", "stroke-dasharray"].map(key => path.getAttribute(key))));
+  const original = await ink();
+  assert.notDeepEqual(original[0], original[1]);
+  const onShaft = i => shafts.nth(i).evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() * 0.35).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const tapArrow = async index => page.touchscreen.tap(...await onShaft(index));
+  const bar = page.getByRole("toolbar", { name: "Match arrow stroke", exact: true });
+  const apply = bar.getByRole("button", { name: "Apply", exact: true });
+  const targets = canvas.locator("[data-arrow-style-target]");
+  const reference = canvas.locator("[data-arrow-style-reference]");
+  async function start(batch = false) {
+    await selectionAction(page, "Arrow formatting").tap();
+    const edit = page.getByRole("dialog", { name: batch ? "Edit selected arrows" : "Edit arrow", exact: true });
+    await openArrowSettings(edit, "tap");
+    await edit.getByRole("button", { name: "Sample stroke…", exact: true }).tap();
+    await bar.waitFor();
+    assert.equal(await targets.count(), batch ? 2 : 1);
+    assert.ok(await apply.isDisabled());
+    await tapArrow(1);
+    await reference.waitFor();
+    assert.equal(await targets.count(), 1);
+    assert.ok(await apply.isEnabled());
+    assert.deepEqual(await ink(), [original[1], original[1]]);
+  }
+  await tapArrow(0);
+  await start();
+  await bar.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), original);
+
+  await canvas.press("ControlOrMeta+a");
+  await start(true);
+  await screenshot(page, "arrow-stroke-touch-preview.png");
+  await apply.tap();
+  await bar.waitFor({ state: "detached" });
+  assert.deepEqual(await ink(), [original[1], original[1]]);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await ink(), original);
+});
+
 test("edit a curved arrow from a floating icon toolbar in a short pane", async t => {
   const { page, canvas, tools, tool, drag } = await drawing(t, { viewport: { width: 320, height: 320 } });
   const dialog = page.getByRole("dialog", { name: "Edit arrow", exact: true });
@@ -12233,7 +12302,9 @@ test("edit a curved arrow from a floating icon toolbar in a short pane", async t
   };
   const focused = locator => locator.evaluate(node => node === document.activeElement);
   const keepsArrowVisible = async () => {
-    const [controls, ink, tip] = await Promise.all([panel.boundingBox(), shaft.boundingBox(), head.boundingBox()]);
+    // WebKit's automation bounds can include Bézier control points outside the curve.
+    const pathBounds = path => path.evaluate(element => element.getBoundingClientRect().toJSON());
+    const [controls, ink, tip] = await Promise.all([panel.boundingBox(), pathBounds(shaft), pathBounds(head)]);
     return [ink, tip].every(path => controls.x + controls.width <= path.x || path.x + path.width <= controls.x ||
       controls.y + controls.height <= path.y || path.y + path.height <= controls.y);
   };
