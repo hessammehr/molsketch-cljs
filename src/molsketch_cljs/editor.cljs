@@ -207,7 +207,7 @@
                 :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
                 :structure-search :similar-selection :chemistry-issue :chemistry-check :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?
                 :pending-arrow)
-        (update :selection #(m/expand-selection document (reduce disj % (remove items %))))
+        (update :selection #(m/expand-selection document (selection/retain-items % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-bookmarks (seq (:future history)) (not (identical? history updated)))
           (assoc :drawing-bookmarks (into (sorted-map) (subseq drawing-bookmarks <= (count (:past history)))))))))
@@ -5633,8 +5633,7 @@
       (assoc :selection items :hover nil :tool (if (= :lasso (:tool state)) :lasso :select) :message message)))
 
 (defn select-item [state item]
-  (let [groups (:groups (document state))
-        items (if (some #(contains? % item) (vals groups)) (groups/select-member item) #{item})]
+  (let [items (groups/item-selection (:groups (document state)) item)]
     (choose-chemical-items (assoc state :tool :select) items nil)))
 
 (defn ring-selection-scopes [document face]

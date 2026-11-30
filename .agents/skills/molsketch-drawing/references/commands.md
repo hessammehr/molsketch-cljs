@@ -19,13 +19,13 @@ Coordinates and style dimensions are points; positive y goes down. Angles use de
 
 New documents follow the supplied reference's style (14.3984pt bonds and 10pt Helvetica labels), independently of ChemDraw's bundled presets. Imported documents retain their own styles. Read the snapshot's actual style before planning geometry; rings and chains use its bond length. Reusable fragment geometry should inherit the target drawing's style.
 
-`items` is an array of `["nodes"|"bonds"|"objects"|"groups", numericIdOrAlias]`, or `"all"`. Without it, target operations use the current selection. Selecting a group member selects the whole outer group. Selecting bonds includes their endpoints for transforms and export. `select` with `[]` clears selection. The base revision includes selection as well as the full drawing.
+`items` is an array of `["nodes"|"bonds"|"objects"|"groups", numericIdOrAlias]`, or `"all"`. An explicit list normally expands items to their outer groups. Omit `items` to use the current selection. When it includes a member picked with **Select this…**, the snapshot reports that item as `selected-member`. To target a grouped item by ID or alias, first use `{"op":"select","scope":"member","items":[["bonds",42]]}`, then omit `items` on the editing command. Bond selections include their endpoints for transforms and export. The base revision includes the drawing and the scope of the selection.
 
 Pass `--properties` to the headless CLI to add `molecular-properties` to the snapshot, with formula, charge, exact and average masses in daltons, and component count. An explicit `select` in a plan measures each complete molecule touched by the selection. With no selection the result combines all molecules in the drawing.
 
 | Operation | Fields |
 | --- | --- |
-| `select` | `items` |
+| `select` | `items`. Use `[]` to clear selection. Default `scope: "group"` expands to whole groups. Use `scope: "member"` with one atom, bond or object to pick it on its own. |
 | `invert-selection` | Select everything outside the current selection. A selected bond protects both endpoints. Bonds touching a protected endpoint stay out of the result, and groups stay together. |
 | `select-matching` | `item` such as `["nodes", "oxygen"]` or `["bonds", 42]`. Match the same element or the same bond order and stroke type. Use `scope: "selection"` to filter the current selection. The default scope is the drawing. |
 | `select-ring` | `at:[x,y]` inside a ring selects its face. Use `scope:"system"` to select fused, spiro and bridged rings, excluding their side chains and bonds to separate rings. A system can also be selected by `atom` ID or alias in place of `at`. Use `add:true` to keep the current selection as well. |

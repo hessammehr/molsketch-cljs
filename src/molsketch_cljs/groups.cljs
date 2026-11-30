@@ -20,6 +20,11 @@
   ;; An explicit member pick can coexist with other selected groups.
   (with-meta #{item} {::member item}))
 
+(defn item-selection [groups item]
+  (if (some #(contains? % item) (vals groups))
+    (select-member item)
+    #{item}))
+
 (defn selected-member [items]
   (let [member (::member (meta items))]
     (when (and member (contains? items member)) member)))

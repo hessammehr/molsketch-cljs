@@ -19,6 +19,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formula-text :as formula-text]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.math-formula :as math-formula]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
             [molsketch-cljs.model :as m]
@@ -49,10 +50,16 @@
         (sequential? value) (mapv canonical value)
         :else value))
 
+(defn selection-context [document selection]
+  ;; Sets compare equal even when an explicit member pick changes their scope.
+  (if-let [member (groups/selected-member selection)]
+    [document selection member]
+    [document selection]))
+
 (defn revision [document selection]
   ;; Include opaque source data and selection: a plan must never silently target
   ;; a changed drawing, even when only an unsupported source object changed.
-  (let [text (pr-str (canonical [document selection]))]
+  (let [text (pr-str (canonical (selection-context document selection)))]
     (loop [i 0 hash 2166136261]
       (if (= i (count text)) (str "v1-" (.toString (unsigned-bit-shift-right hash 0) 16) "-" (count text))
         (recur (inc i) (js/Math.imul (bit-xor hash (.charCodeAt text i)) 16777619))))))
@@ -70,7 +77,8 @@
                   (assoc (select-keys dot [:symbol :electron-id :pos]) :inline? true)))))
 
 (defn inspect [document selection]
-  (let [descriptors (seq (cip/descriptors document))
+  (let [member (groups/selected-member selection)
+        descriptors (seq (cip/descriptors document))
         records (filter #(map? (:properties %)) (m/drawing-records document))
         snapshot
         {:version 1 :revision (revision document selection) :selection (vec (sort selection))
@@ -103,6 +111,7 @@
          :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
          :warnings (into [] (comp (keep :message) (distinct)) (:warnings document))}]
     (cond-> snapshot
+      member (assoc :selected-member member)
       (seq records) (assoc :sdf-records (mapv (fn [{:keys [nodes name properties]}]
                                               {:atoms (vec (sort nodes)) :title (or name "")
                                                :fields (mapv vec (sort-by key properties))}) records))
@@ -370,7 +379,7 @@
               {:item [:bonds id] :fraction fraction}))))
 
 (def command-keys
-  {"select" [:items] "invert-selection" [] "select-matching" [:item :scope]
+  {"select" [:items :scope] "invert-selection" [] "select-matching" [:item :scope]
    "select-ring" [:at :atom :scope :add]
    "select-reaction" [:arrow :scope] "find-structure" [:smiles :items :match]
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
@@ -457,7 +466,15 @@
     (require! (contains? command-keys op) (str "Unknown operation: " op))
     (known-keys! command (conj (get command-keys op) :op))
     (case op
-      "select" (assoc context :selection (items context (:items command)))
+      "select" (let [scope (choice (:scope command "group") #{:group :member} "selection scope")
+                     requested (:items command)]
+                 (assoc context :selection
+                        (if (= :member scope)
+                          (do (require! (and (vector? requested) (= 1 (count requested))) "Select one atom, bond or object")
+                              (let [item (item-reference context (first requested))]
+                                (require! (not= :groups (first item)) "Select one atom, bond or object")
+                                (groups/item-selection (:groups document) item)))
+                          (items context requested))))
       "invert-selection" (assoc context :selection (selection/invert-items document (:selection context)))
       "select-matching" (let [target (item-reference context (:item command))
                               scope (choice (:scope command "drawing") #{:drawing :selection} "matching scope")
@@ -1283,7 +1300,7 @@
       ("remove-repeat-unit" "delete")
       (let [remove-items (if (= op "remove-repeat-unit") repeat-units/remove-unit construction/delete-items)
             document (remove-items document (targets context command))]
-        (assoc context :document document :selection (set/intersection (:selection context) (m/all-items document))))
+        (-> context (assoc :document document) (update :selection selection/retain-items (m/all-items document))))
       "insert" (let [text (:text command)]
                  (require! (and (string? text) (not (str/blank? text))) "Insert needs chemical text")
                  (when (contains? command :match-style)
@@ -1325,7 +1342,7 @@
                     (-> (chemistry/change-hydrogens document selection mode)
                         (.then (fn [{:keys [document]}]
                                  (-> context (assoc :document document)
-                                     (update :selection set/intersection (m/all-items document)))))))
+                                     (update :selection selection/retain-items (m/all-items document)))))))
       (throw (ex-info (str "Unknown operation: " op) {})))))
 
 (defn apply-plan [document selection plan]

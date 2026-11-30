@@ -6,7 +6,7 @@
             [reagent.core :as r]))
 
 (defn- context [state]
-  [(get-in state [:history :present]) (:selection state)])
+  (agent/selection-context (get-in state [:history :present]) (:selection state)))
 
 (defn- capture [state & [draft]]
   (let [[document selection :as context] (context state)

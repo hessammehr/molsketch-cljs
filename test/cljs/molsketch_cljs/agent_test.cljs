@@ -60,6 +60,31 @@
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 
+(deftest commands-can-edit-one-nested-member-and-keep-the-selection-scope
+  (let [caption (fn [text x] {:kind :text :text text :pos [x 20]})
+        item [:objects 1]
+        document (assoc m/blank
+                        :objects {1 (caption "Target" 10) 2 (caption "Inner neighbour" 100)
+                                  3 (caption "Outer neighbour" 200) 6 (caption "Delete" 300)
+                                  7 (caption "Delete" 400) 8 (caption "Delete" 500)}
+                        :groups {4 #{item [:objects 2]} 5 #{[:groups 4] [:objects 3]}
+                                 9 #{[:objects 6] [:objects 7] [:objects 8]}})
+        context {:document document :selection #{}}
+        select {:op "select" :items [["objects" 1]]}
+        picked (agent/execute context (assoc select :scope "member"))
+        styled (agent/execute picked {:op "style" :properties {:color "#21773F"}})
+        multi (update picked :selection into (get-in document [:groups 9]))
+        removed (agent/execute multi {:op "delete" :items [["groups" 9]]})
+        snapshot #(agent/inspect (:document %) (:selection %))]
+    (is (= #{item [:objects 2] [:objects 3]} (:selection (agent/execute context select))))
+    (is (= (:selection (editor/select-item (editor/create document) item)) (:selection picked) #{item}))
+    (is (= item (:selected-member (snapshot picked)) (:selected-member (snapshot removed))))
+    (is (= (assoc-in document [:objects 1 :style :color] "#21773F") (:document styled)))
+    (is (= #{1 2 3} (set (keys (:objects (:document removed))))))
+    (is (= #{item} (:selection removed)))
+    (is (thrown-with-msg? js/Error #"Select one atom, bond or object"
+                          (agent/execute context (assoc select :scope "member" :items [["groups" 4]]))))))
+
 (deftest exact-artwork-size-preserves-a-grouped-reflected-frame
   (let [[artwork] (svg-artwork/from-source
                     "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10'/></svg>")
@@ -1423,7 +1448,20 @@
     (is (= [[:nodes 1]] (:selection snapshot)))
     (is (= (:revision snapshot) (agent/revision (into {} (reverse ethanol)) #{[:nodes 1]})))
     (is (not= (:revision snapshot) (agent/revision ethanol #{}))))
-  (is (not= (agent/revision ethanol #{}) (agent/revision (assoc ethanol :opaque-source {:value 2}) #{}))))
+  (is (not= (agent/revision ethanol #{}) (agent/revision (assoc ethanol :opaque-source {:value 2}) #{})))
+  (let [item [:objects 6]
+        document (-> ethanol
+                     (assoc-in item {:kind :text :pos [0 30] :text "Singleton"})
+                     (assoc-in [:groups 7] #{item}))
+        state (editor/select-item (editor/create document) item)
+        plain #{item}
+        picked (:selection state)]
+    (is (= plain picked))
+    (is (not= (agent/selection-context document plain) (agent/selection-context document picked)))
+    (is (not= (agent/revision document plain) (agent/revision document picked)))
+    (is (thrown-with-msg? js/Error #"The drawing or selection changed after preview"
+                          (agent/apply-result state (agent/revision document plain)
+                                              {:document document :selection plain})))))
 
 (deftest construction-preview-and-one-undo-boundary
   (async done

@@ -18123,6 +18123,7 @@ test("co-edit shape appearance with drawing commands and continue on the canvas"
   await page.mouse.down();
   await page.mouse.move(x + 34, y - 24, { steps: 4 });
   await page.mouse.up();
+  await frame.and(canvas.locator(`[d]:not([d="${outline}"])`)).waitFor({ state: "attached" });
   const dragged = await frame.getAttribute("d");
   assert.notEqual(dragged, outline);
   await canvas.press("ControlOrMeta+z");
@@ -22154,6 +22155,46 @@ test("select, edit and transfer one member of a grouped chemical figure", async 
   let svg = await exported();
   assert.equal(svg.match(/data-bond=/g)?.length, 1);
   assert.ok(!svg.includes("data-svg-artwork"));
+
+  const commands = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const command = name => commands.getByRole("button", { name, exact: true });
+  const snapshot = name => commands.getByRole("textbox", { name, exact: true }).inputValue().then(JSON.parse);
+  const ink = "#21773F";
+  await canvas.press("ControlOrMeta+Shift+k");
+  const before = await snapshot("Drawing snapshot");
+  assert.equal(before.selection.length, 1);
+  assert.equal(before.selection[0][0], "bonds");
+  assert.deepEqual(before["selected-member"], before.selection[0]);
+  const bondId = before.selection[0][1];
+  const coloured = canvas.locator(`[data-bond="${bondId}"]`)
+    .locator(`[stroke="${ink}" i], [fill="${ink}" i]`).first();
+  await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision, commands: [{ op: "style", properties: { color: ink } }],
+  }));
+  await command("Preview commands").click();
+  const comparison = commands.getByRole("img", { name: "After commands", exact: true });
+  await comparison.waitFor();
+  await command("Whole drawing").waitFor();
+  await screenshot(page, "grouped-bond-command-preview.png");
+  await commands.getByText("Preview snapshot", { exact: true }).click();
+  const after = await snapshot("Preview snapshot");
+  assert.deepEqual(after["selected-member"], before["selected-member"]);
+  assert.deepEqual(after.bonds.filter(entry => entry.style?.color === ink).map(entry => entry.id), [bondId]);
+  assert.deepEqual(after.objects, before.objects);
+  assert.equal(await coloured.count(), 0);
+  await command("Apply commands").click();
+  await status.getByText(/Applied 1 command/).waitFor();
+  assert.deepEqual((await snapshot("Drawing snapshot"))["selected-member"], before["selected-member"]);
+  await coloured.waitFor({ state: "attached" });
+  await command("Close drawing commands").click();
+  await canvas.press("ControlOrMeta+z");
+  await coloured.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await coloured.waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+z");
+  await coloured.waitFor({ state: "detached" });
+  await selectionAction(page, "Bond formatting").waitFor();
+
   await canvas.press("2");
   await bond.locator("line").nth(1).waitFor();
   assert.equal(await selectionAction(page, "Bond formatting").innerText(), "Bond");

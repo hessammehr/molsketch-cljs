@@ -1,6 +1,7 @@
 (ns molsketch-cljs.agent-preview
   (:require [clojure.set :as set]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]))
 
 (defn- changed-keys [before after]
@@ -33,7 +34,8 @@
 
 (defn- local-bounds [document items]
   (let [items (into #{} (mapcat (fn [[kind ids]] (map #(vector kind %) ids))) (dissoc items :steps))
-        selection (set/intersection (m/all-items document) (m/expand-selection document items))
+        selection (into #{} (comp (mapcat (partial groups/leaves (:groups document)))
+                                  (filter #(get-in document %))) items)
         atoms (m/selection-nodes document selection)
         context (into atoms (mapcat #(m/neighbours document %)) atoms)
         objects (keep (fn [[kind id]] (when (= kind :objects) id)) selection)]
