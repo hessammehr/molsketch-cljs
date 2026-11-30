@@ -4256,17 +4256,16 @@
                          (set! (.-open branch) false)))))}]
     (finally (clear-file-hover! hover))))
 
-(def ^:private arrangement-options
-  [[["Fit selection" :fit nil "Shift-F"] ["Duplicate" :duplicate nil "⌘/Ctrl-D"]
-    ["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]]
+(def ^:private selection-options
+  [[["Duplicate" :duplicate nil "⌘/Ctrl-D"] ["Delete selection" :delete nil "Delete"]
+    ["Fit selection" :fit nil "Shift-F"] ["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]]
    [["Transform…" :transform nil "Shift-D"] ["Align to artwork…" :align-to nil]]
    [["Align left" :align :left] ["Align centres" :align :center] ["Align right" :align :right]
     ["Align top" :align :top] ["Align middles" :align :middle] ["Align bottom" :align :bottom]]
    [["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]
    [["Flip horizontally" :reflect :x "X"] ["Flip vertically" :reflect :y "Y"]
     ["Scale up 10%" :scale 1.1 ">"] ["Scale down" :scale (/ 1 1.1) "<"]]
-   [["Bring to front" :layer :front] ["Send to back" :layer :back]]
-   [["Delete selection" :delete nil "Delete"]]])
+   [["Bring to front" :layer :front] ["Send to back" :layer :back]]])
 
 (defn- molecule-commands [{:keys [app-state] :as session} document selection atoms]
   (let [record-atom (sdf-data/selected-record-atom document atoms)]
@@ -4292,8 +4291,8 @@
                           (events/focus-canvas! @svg-element))}
      (if glyph (tool-icons/icon glyph) name)]))
 
-(defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection style
-                    {:keys [inspection-atoms text-counts]}]
+(defn- selection-options-menu [{:keys [app-state svg-element] :as session} document selection style
+                               {:keys [inspection-atoms text-counts]}]
   (let [layout? (arrange/spacing-available? document selection)
         eligible? (fn [[_ operation]]
                     (case operation
@@ -4304,12 +4303,11 @@
                       true))]
     [command-menu/menu
      {:class "toolbox-menu selection-arrange-menu"
-      :label (if (or inspection-atoms text-counts) "Selection options" "Arrange selection")
-      :trigger (if (or inspection-atoms text-counts) (tool-icons/icon :more)
-                   [:<> (tool-icons/icon :space-x) [:span.selection-action-label "Arrange"]])
+      :label "Selection options"
+      :trigger [:<> (tool-icons/icon :more) [:span.selection-action-label "Options"]]
       :nested? true
       :panel {:class "toolbox-popover arrange-commands" :style style :on-mouse-down focus-pressed-button!}}
-     (for [[index options] (map-indexed vector arrangement-options)]
+     (for [[index options] (map-indexed vector selection-options)]
        (when-let [available (seq (filter eligible? options))]
          ^{:key (ffirst options)}
          [:<>
@@ -5858,7 +5856,7 @@
              (when bracket-ids
                [bracket-mark-menu session document bracket-ids (menu-style 106 44 short?)])
              [selection-colour-menu session state document (menu-style (if compact? 100 224) 173 compact?)]
-             [arrange-menu session document selected
+             [selection-options-menu session document selected
               (menu-style (if compact? 104 258) 310 compact?)
               {:inspection-atoms shared-inspection :text-counts (when (and compact? typography?) text-counts)}]
              (when (and (seq inspection-atoms) (nil? shared-inspection))

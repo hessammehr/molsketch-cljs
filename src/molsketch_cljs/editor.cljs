@@ -5692,7 +5692,9 @@
   ([state items]
    (if (and (seq items) (nil? (:gesture state)))
      (let [doc (document state)]
-       (-> state (commit (construction/delete-items doc (m/expand-selection doc items) {:prune-carbons? true}))
+       (-> state
+           (assoc :message (if (seq (:selection state)) "Selection deleted" "Artwork deleted"))
+           (commit (construction/delete-items doc (m/expand-selection doc items) {:prune-carbons? true}))
            (assoc :selection #{} :hover nil)))
      state)))
 

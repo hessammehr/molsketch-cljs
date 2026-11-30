@@ -55,8 +55,8 @@ async function chooseReactionAction(trigger, label) {
 
 async function chooseArrangement(page, label, action = "click") {
   const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
-  const trigger = actions.getByRole("button", { name: /^(Arrange selection|Selection options)$/ });
-  const menu = actions.getByRole("menu", { name: /^(Arrange selection|Selection options)$/ });
+  const trigger = actions.getByRole("button", { name: "Selection options", exact: true });
+  const menu = actions.getByRole("menu", { name: "Selection options", exact: true });
   if (!await menu.isVisible()) await trigger[action]();
   await menu.getByRole("menuitem", { name: label, exact: true })[action]();
 }
@@ -291,7 +291,7 @@ test("fit the filled-ring toolbar to its controls at desktop and narrow widths",
   const fill = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
   await fill.getByRole("button", { name: "#F5E7DE", exact: true }).click();
   await fill.getByRole("button", { name: "Apply", exact: true }).click();
-  const arrange = toolbar.getByRole("button", { name: "Arrange selection", exact: true });
+  const arrange = toolbar.getByRole("button", { name: "Selection options", exact: true });
   await arrange.waitFor();
   const assertFit = async () => {
     const fit = await toolbar.evaluate(bar => {
@@ -308,24 +308,23 @@ test("fit the filled-ring toolbar to its controls at desktop and narrow widths",
   await assertFit();
   await screenshot(page, "benzene-toolbar-after.png");
   await arrange.press("ArrowDown");
-  const menu = toolbar.getByRole("menu", { name: "Arrange selection", exact: true });
+  const menu = toolbar.getByRole("menu", { name: "Selection options", exact: true });
   await menu.getByRole("menuitem", { name: "Fit selection", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
 
   await page.setViewportSize({ width: 280, height: 375 });
-  const compact = toolbar.getByRole("button", { name: "Selection options", exact: true });
-  await compact.waitFor();
+  await page.locator('.molsketch-editor[data-pane-size="[280 375]"]').waitFor();
   await assertFit();
   await screenshot(page, "benzene-toolbar-narrow.png");
-  await compact.click();
+  await arrange.click();
   await toolbar.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
   const properties = page.getByRole("region", { name: "Molecular properties", exact: true });
   await properties.getByText("C₆H₆", { exact: true }).waitFor();
   await properties.getByRole("button", { name: "Close molecular properties" }).click();
 
   await page.setViewportSize({ width: 1000, height: 625 });
-  await arrange.waitFor();
+  await page.locator('.molsketch-editor[data-pane-size="[1000 625]"]').waitFor();
   await assertFit();
   assert.equal(await canvas.locator("[data-bond]").count(), 6);
   assert.equal(await canvas.locator("[data-ring-fill]").getAttribute("fill"), "#F5E7DE");
@@ -359,7 +358,7 @@ test("keep every action on a mixed selection reachable without scrolling the too
   for (const [width, height] of [[900, 650], [390, 290], [320, 240], [280, 184], [220, 180]]) {
     await page.setViewportSize({ width, height });
     await page.locator(`.molsketch-editor[data-pane-size="[${width} ${height}]"]`).waitFor();
-    const arrangement = toolbar.getByRole("button", { name: /^(Arrange selection|Selection options)$/ });
+    const arrangement = toolbar.getByRole("button", { name: "Selection options", exact: true });
     await arrangement.waitFor();
     await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
     const layout = await toolbar.evaluate(async bar => {
@@ -10590,7 +10589,7 @@ test("keep open selection menus clear of a tightly fitted ecdysteroid", async t 
   const bounds = await canvas.boundingBox();
   const view = await canvasMatrix(canvas);
   const geometry = await lineGeometry(canvas);
-  for (const [name, role] of [["Stereo", "menu"], ["Selection colour", "group"], ["Arrange selection", "menu"]]) {
+  for (const [name, role] of [["Stereo", "menu"], ["Selection colour", "group"], ["Selection options", "menu"]]) {
     const trigger = actions.locator(`summary[aria-label="${name}"]`);
     const panel = actions.getByRole(role, { name, exact: true });
     await trigger.click();
@@ -22579,7 +22578,7 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await selectedReaction(page).waitFor();
   assert.equal(await selectionActions.getByRole("button", { name: "Arrange reaction", exact: true }).count(), 0);
   assert.match(await addCondition.getAttribute("title"), /^Add condition/);
-  const arrangeArtwork = selectionActions.getByRole("button", { name: "Arrange selection", exact: true });
+  const arrangeArtwork = selectionActions.getByRole("button", { name: "Selection options", exact: true });
   const bar = await selectionActions.boundingBox();
   const last = await arrangeArtwork.boundingBox();
   assert.ok(last.y + last.height <= bar.y + bar.height, "the last selection action is fully visible");
@@ -31296,7 +31295,7 @@ test("keep a spaced reaction preview and its gap guides visible as the pane shri
   }
 });
 
-test("fit and duplicate a ring from Arrange by touch in a short pane", async t => {
+test("fit, duplicate and delete a ring by touch in a short pane", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, {
     viewport: { width: 280, height: 184 }, hasTouch: true, isMobile: true,
   });
@@ -31336,15 +31335,46 @@ test("fit and duplicate a ring from Arrange by touch in a short pane", async t =
   await properties.getByRole("button", { name: "Close molecular properties" }).tap();
   await chooseArrangement(page, "Duplicate", "tap");
   await countBonds(12);
-  assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
+  const duplicated = await lineGeometry(canvas);
+  assert.deepEqual(duplicated.slice(0, original.length), original);
+  await trigger.tap();
+  const remove = menu.getByRole("menuitem", { name: "Delete selection", exact: true });
+  await remove.waitFor();
+  assert.ok(await remove.evaluate(element => {
+    const button = element.getBoundingClientRect();
+    const drawer = element.closest('[role="menu"]').getBoundingClientRect();
+    return button.top >= drawer.top && button.bottom <= drawer.bottom &&
+      element.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2));
+  }), "Delete selection is visible on opening the menu");
+  await screenshot(page, "delete-selection-short-pane.png");
+  await remove.tap();
+  await page.getByRole("status").getByText("Selection deleted", { exact: true }).waitFor();
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  const history = async name => {
+    await tools.getByLabel("Tools", { exact: true }).tap();
+    await tools.getByRole("button", { name, exact: true }).tap();
+  };
+  await history("Undo");
+  await countBonds(12);
+  assert.deepEqual(await lineGeometry(canvas), duplicated);
+  await history("Redo");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  const saved = await saveChainFixture(page, tools, "ring-after-deletion", "svg");
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText("Opened " + saved.name, { exact: false }).waitFor();
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), original);
 });
 
 test("browse arrangement commands before applying them explicitly", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   page.setDefaultTimeout(10000);
   const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
-  const trigger = actions.getByRole("button", { name: "Arrange selection", exact: true });
-  const menu = actions.getByRole("menu", { name: "Arrange selection", exact: true });
+  const trigger = actions.getByRole("button", { name: "Selection options", exact: true });
+  const menu = actions.getByRole("menu", { name: "Selection options", exact: true });
   const action = name => menu.getByRole("menuitem", { name, exact: true });
   const focusIs = async control => assert.ok(await control.evaluate(element => element === document.activeElement));
   const status = page.getByRole("status");
@@ -31352,7 +31382,7 @@ test("browse arrangement commands before applying them explicitly", async t => {
   const open = async () => {
     await trigger.press("ArrowDown");
     await menu.waitFor();
-    await focusIs(action("Fit selection"));
+    await focusIs(action("Duplicate"));
   };
 
   assert.equal(await trigger.count(), 0);
@@ -31381,16 +31411,16 @@ test("browse arrangement commands before applying them explicitly", async t => {
   assert.deepEqual(await lineGeometry(canvas), original);
   await open();
   await page.keyboard.press("End");
-  await focusIs(action("Delete selection"));
+  await focusIs(action("Scale down"));
   assert.equal(await action("Ungroup").count(), 0);
   assert.equal(await action("Send to back").count(), 0);
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowDown");
-  await focusIs(action("Duplicate"));
+  await focusIs(action("Delete selection"));
   await page.keyboard.press("d");
   assert.deepEqual(await lineGeometry(canvas), original);
   const [drawer, item] = await Promise.all([
-    menu.boundingBox(), action("Duplicate").boundingBox(),
+    menu.boundingBox(), action("Delete selection").boundingBox(),
   ]);
   assert.ok(drawer.x >= 0 && drawer.x + drawer.width <= 360 && drawer.y + drawer.height <= 300);
   assert.ok(item.y >= drawer.y && item.y + item.height <= drawer.y + drawer.height);
@@ -31402,7 +31432,7 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await focusIs(trigger);
   await page.keyboard.press("ArrowUp");
   await menu.waitFor();
-  await focusIs(action("Delete selection"));
+  await focusIs(action("Scale down"));
   await page.keyboard.press("ArrowLeft");
   await menu.waitFor({ state: "hidden" });
   await focusIs(trigger);
@@ -31422,8 +31452,6 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await page.waitForFunction(() =>
     document.querySelector(".molsketch-editor")?.getAttribute("data-pane-size") === "[1280 850]");
   await open();
-  await page.keyboard.press("ArrowDown");
-  await focusIs(action("Duplicate"));
   await page.keyboard.press("Enter");
   await status.getByText("Selection duplicated", { exact: true }).waitFor();
   await countBonds(42);
@@ -31461,7 +31489,8 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await action("Ungroup").click();
   await status.getByText("Selection ungrouped", { exact: true }).waitFor({ timeout: 10000 });
   await action("Delete selection").waitFor({ timeout: 10000, state: "hidden" });
-  await trigger.press("ArrowUp");
+  await open();
+  await page.keyboard.press("ArrowDown");
   await action("Delete selection").waitFor({ timeout: 10000 });
   await focusIs(action("Delete selection"));
   await page.keyboard.press("Enter");
@@ -43215,7 +43244,7 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   assert.equal(await smiles(), full);
 
   await canvas.press("ControlOrMeta+a");
-  await selectionAction(page, "Arrange selection").waitFor();
+  await selectionAction(page, "Selection options").waitFor();
   assert.equal(await selectionAction(page, "Condense fragment…").count(), 0);
   await canvas.press("Escape");
   await drag([345, 241], [439, 342]);

@@ -443,7 +443,7 @@
 :where(.molsketch-editor) .compact-placement-tools .tool-compact { display: inline-flex; }
 :where(.molsketch-editor) .selection-toolbar:has(details[open]) { overflow: visible; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
-:where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }
+:where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; -webkit-tap-highlight-color: transparent; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary::after { content: none; }
 :where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] { padding: 2px 4px; gap: 1px; }
 :where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] button { min-height: 24px; padding-block: 2px; }
