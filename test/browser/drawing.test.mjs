@@ -40312,6 +40312,7 @@ test("adjust one hashed wedge in the floating bond editor", async t => {
 test("draw and reverse a hollow wedge, then reopen the chiral structure", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const wedge = canvas.locator('[data-bond] polygon[fill="none"]');
+  const adjacentJoin = canvas.locator("path[data-stereo-junction]");
   const file = tools.getByLabel("File", { exact: true });
   const chooseHollow = async () => {
     await tools.getByLabel("Bond options", { exact: true }).click();
@@ -40346,6 +40347,9 @@ test("draw and reverse a hollow wedge, then reopen the chiral structure", async 
   await tool("Bromine (Br)");
   await click(416, 204);
   await canvas.getByText("Br", { exact: true }).waitFor();
+  await adjacentJoin.waitFor();
+  assert.equal((await adjacentJoin.getAttribute("data-stereo-junction")).split(" ").length, 2);
+  const ringOutline = await adjacentJoin.getAttribute("d");
 
   assert.equal(await display(), "HollowWedgeBegin");
   const original = await wedge.getAttribute("points");
@@ -40361,10 +40365,12 @@ test("draw and reverse a hollow wedge, then reopen the chiral structure", async 
   await preview.waitFor();
   const flipped = await wedge.getAttribute("points");
   assert.notEqual(flipped, original);
+  assert.equal(await adjacentJoin.getAttribute("d"), ringOutline);
   await screenshot(page, "hollow-wedge-reversal-preview.png");
   await page.mouse.click(...hit);
   await preview.waitFor({ state: "detached" });
   assert.equal(await wedge.getAttribute("points"), flipped);
+  assert.equal(await adjacentJoin.getAttribute("d"), ringOutline);
   assert.equal(await display(), "HollowWedgeEnd");
   await canvas.press("ControlOrMeta+z");
   assert.equal(await display(), "HollowWedgeBegin");
@@ -40392,6 +40398,7 @@ test("draw and reverse a hollow wedge, then reopen the chiral structure", async 
     await tools.locator("input[type=file]").setInputFiles(input);
     await countBonds(6);
     await wedge.waitFor();
+    await adjacentJoin.waitFor();
     await canvas.getByText("Br", { exact: true }).waitFor();
     assert.equal(await display(), "HollowWedgeBegin");
     assert.equal((await save("smiles")).toString().trim(), identity);

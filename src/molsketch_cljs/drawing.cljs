@@ -845,6 +845,7 @@
 
 (def ^:private filled-wedges #{:wedge :wedge-end})
 (def ^:private hashed-wedges #{:hash :hash-end})
+(def ^:private hollow-wedges #{:hollow :hollow-end})
 
 (defn- wedge-widths [{:keys [bold-width line-width]}]
   (let [outer (* 0.75 bold-width)]
@@ -1043,7 +1044,9 @@
   (cached-geometry bond-junction-cache document atom
     #(let [incident (m/incident-bonds document atom)
            painted (remove :hidden? incident)
-           stereo? (some (comp (some-fn filled-wedges hashed-wedges) :display) painted)
+           ;; Open wedges leave their hollow outline separate, while the
+           ;; neighbouring filled strokes still share their corner.
+           stereo? (some (comp (some-fn filled-wedges hashed-wedges hollow-wedges) :display) painted)
            mixed-axial? (mixed-axial-junction? document painted)
            axial-branch? (and (not stereo?) (not mixed-axial?) (<= 3 (count painted))
                               (not-any? m/crossed-double? painted))
@@ -1249,7 +1252,7 @@
   (let [[a b] (m/ends bond)
         display (:display bond)
         [narrow wide p q] (if (m/reversed-wedge? bond) [b a q p] [a b p q])
-        ink (if (#{:hollow :hollow-end} display) attrs {:fill (:color s)})
+        ink (if (hollow-wedges display) attrs {:fill (:color s)})
         joins (when (filled-wedges display)
                 (filterv (fn [[end other]] (get-in (bond-junction document end) [:caps other]))
                          [[a b] [b a]]))]

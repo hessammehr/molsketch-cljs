@@ -461,6 +461,31 @@
     (doseq [[id _ error] matches]
       (is (< error 0.05) (str "Bond " id " perimeter error " error " pt")))))
 
+(deftest straight-bonds-beside-hollow-wedges-reach-the-native-corners
+  (let [name "ecdysteroid-hollow-wedges"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (mapcat identity (native-polygons (str "test/fixtures/native/" name ".svg")
+                                 #(= "#000000" (.getAttribute % "fill"))))
+        position #(get-in document [:nodes % :pos])]
+    (doseq [atom [1 6 13 31 54]
+            :let [adjacent (for [[id bond] (:bonds document)
+                                 :when (and ((:nodes bond) atom) (m/plain-single-bond? bond))]
+                             [id (first (disj (:nodes bond) atom))])
+                  origin (position atom)
+                  axes (map (fn [[_ other]] (v/normalize (v/displacement origin (position other)) 1)) adjacent)
+                  outward (v/invert (reduce v/translate axes))
+                  extent #(crossings/projection origin outward %)
+                  reference (apply max-key extent (filter #(< (v/distance origin %) 1.25) native))
+                  actual (for [[id] adjacent
+                               primitive (drawing/bond-primitives (drawing/bond document id))
+                               [_ outline] (crossings/ink primitive true)
+                               point outline
+                               :when (< (v/distance origin point) 1.25)]
+                           point)]]
+      (is (= 2 (count adjacent)))
+      (is (< (v/distance reference (apply max-key extent actual)) 0.002)
+          (str "Outside corner at atom " atom)))))
+
 (deftest hollow-wedge-stroke-leaves-its-interior-and-crossing-clear
   (let [base (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14.3984375 0]}
                                        3 {:pos [8 -7.2]} 4 {:pos [8 7.2]}})
