@@ -4879,10 +4879,12 @@
     [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step
      {:icon :follow-molecules :title (if following? "Switch to manual arrow placement" "Refit the arrow and follow its molecules")}]))
 
-(defn- reaction-steps-control [session disabled?]
-  [:button {:type "button" :title "Reaction steps (R)" :aria-label "Reaction steps…" :aria-keyshortcuts "R"
-            :on-click #(begin-reaction! session true) :disabled disabled?}
-   (adaptive-label "Reaction steps…" (tool-icons/icon :reaction-steps))])
+(defn- reaction-steps-control [session disabled? & [link?]]
+  (let [label (if link? "Link reaction step…" "Reaction steps…")]
+    [:button {:type "button" :title (if link? "Review suggested molecules and conditions (R)" "Reaction steps (R)")
+              :aria-label label :aria-keyshortcuts "R"
+              :on-click #(begin-reaction! session true) :disabled disabled?}
+     (adaptive-label label (tool-icons/icon :reaction-steps))]))
 
 (defn- connect-participant-control [session {:keys [selection] :as state}]
   (when-let [[kind id] (when (= 1 (count selection)) (first selection))]
@@ -5041,15 +5043,15 @@
     (:arrow :plus)
     (let [document (editor/document state)
           curved? (editor/curved-arrow-tool? state)
-          show-steps? (or (not curved?)
-                          (some #(reactions/linked-step document %)
-                                (reaction-edit/selected-arrows document (:selection state))))]
+          [arrow & others :as arrows] (when curved? (reaction-edit/selected-arrows document (:selection state)))
+          linked? (some #(reactions/linked-step document %) arrows)
+          link? (and arrow (empty? others) (not linked?) (reaction-edit/linkable-arrow? document arrow))]
       [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
        [toolbar-button session "Plus sign" nil (= :plus (:tool state))
         #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
         {:icon :formal-plus}]
-       (when show-steps?
-         [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects document)))])
+       (when (or (not curved?) linked? link?)
+         [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects document))) link?])
        (when (editor/reversible-arrow state)
          [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
        [fishhook-controls session state]

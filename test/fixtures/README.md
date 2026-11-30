@@ -62,6 +62,8 @@ The moved-condition fixture compares the standalone CDXML export with a ChemDraw
 
 The curved-toolbar reaction is a ChemDraw 18 CDXML re-save of two arcs drawn from blank. The walkthrough adds Heat to the second step from the Arrow controls, then draws another curve with the same preset. The saved route retains both curves, the shared intermediate and the ordered reaction SMILES.
 
+The free-curve toolbar route is a ChemDraw 18 CDXML re-save from the walkthrough that joins two schemes. It keeps Wash inside the middle curve and the independent mechanism arrow on its original bond. The walkthrough also checks keeping the schemes separate, Undo and the link control at 320 px.
+
 The authored R-group fixture comes from a blank-canvas pointer walkthrough. A phenyl query links to fluoro and methoxy alternatives, with a numbered attachment site on each. The walkthrough checks live preview, cancellation, history, and CDX, CDXML and editable SVG reopens.
 
 The ranked R-group fixture pairs a two-bond query with two detached alternatives. The query ranks reverse bond creation order, and the second alternative reverses its own end order. The browser walkthrough checks the previews, an incomplete choice, cancellation, Undo and Redo, and both native formats plus editable SVG. Both ChemDraw re-saves preserve the ordered bonds, both pairs of external connection points, and their reference links. The native expanded control contains `CCN` and `COCN`, matching the products ChemDraw generates from either file.

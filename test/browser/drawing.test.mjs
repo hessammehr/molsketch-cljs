@@ -56136,11 +56136,13 @@ test("choose a destination for an already drawn reaction at a shared intermediat
 });
 
 test("link an already drawn curved arrow between two reaction schemes", async t => {
-  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const file = tools.getByLabel("File", { exact: true });
   const panel = page.getByRole("dialog", { name: "Drawing commands" });
   const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const arrowOptions = page.getByRole("group", { name: "Arrow drawing options" });
+  const link = arrowOptions.getByRole("button", { name: "Link reaction step…", exact: true });
   const save = (format, name = "joined-authored-curve") => saveChainFixture(page, tools, name, format);
   const read = async () => {
     await canvas.press("ControlOrMeta+Shift+k");
@@ -56169,6 +56171,20 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
     const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [point.x, point.y];
   });
+  await link.waitFor();
+  const bondPoint = await canvas.locator("[data-bond] line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...bondPoint);
+  await canvas.locator('[data-curve-start="bond"]').waitFor();
+  await page.mouse.down();
+  await page.mouse.move(...await point([82, 155]), { steps: 6 });
+  await page.mouse.up();
+  await shafts.nth(3).waitFor();
+  const stepActions = arrowOptions.getByRole("button", { name: /^(Link reaction step|Reaction steps)…$/ });
+  assert.equal(await stepActions.count(), 0, "a curve attached to a bond keeps its mechanism controls");
+
   const [x, py] = await midpoint();
   await tool("Text");
   await page.keyboard.down("Alt");
@@ -56181,13 +56197,15 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
   await tool("Select");
   const original = await read();
   assert.equal(original.schemes.length, 2);
+  const mechanism = original.objects.find(item => item.anchors?.from);
+  assert.equal(mechanism?.anchors.from.item[0], "bonds");
   const before = (await save("cdx", "before-linking-authored-curve")).buffer;
   const ink = () => shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d")));
   const originalInk = await ink();
   const open = async () => {
-    await page.mouse.click(...await midpoint(), { button: "right" });
-    await page.getByRole("menu", { name: "Arrow options" })
-      .getByRole("menuitem", { name: "Link reaction step…", exact: true }).click();
+    await arrowStyle(tools, "Curved arrow");
+    await page.mouse.click(...await midpoint());
+    await link.click();
     await scheme.getByRole("button", { name: "Join both schemes", exact: true }).waitFor();
     await canvas.locator("[data-reaction-scheme-active]").nth(1).waitFor();
     assert.deepEqual(await ink(), originalInk);
@@ -56204,14 +56222,26 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
   assert.deepEqual((await save("cdx")).buffer, before);
 
   await open();
+  await scheme.getByRole("button", { name: "Join both schemes", exact: true }).click();
+  await status.getByText("Reaction schemes joined", { exact: true }).waitFor();
+  await arrowOptions.getByRole("button", { name: "Reaction steps…", exact: true }).waitFor();
+  assert.deepEqual(await ink(), originalInk);
+  assert.equal((await read()).schemes.length, 1);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before);
+
+  await open();
   await chooseReactionAction(scheme.getByRole("button", { name: "Reaction step actions", exact: true }), "Keep schemes separate");
   await scheme.waitFor({ state: "detached" });
   assert.equal((await read()).schemes.length, 3);
+  await arrowOptions.getByRole("button", { name: "Reaction steps…", exact: true }).waitFor();
   assert.deepEqual(await ink(), originalInk);
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.deepEqual((await save("cdx")).buffer, before);
 
+  await tool("Select");
   await click(1150, 520);
   await click(xs[1], y);
   await page.keyboard.down("Shift");
@@ -56247,6 +56277,7 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
   assert.deepEqual(bridge.below, []);
   assert.deepEqual(joined.nodes, original.nodes);
   assert.deepEqual(joined.bonds, original.bonds);
+  assert.deepEqual(joined.objects.find(item => item.id === mechanism.id).anchors, mechanism.anchors);
   for (const object of original.objects) {
     const edited = joined.objects.find(item => item.id === object.id);
     for (const field of ["from", "to", "pos", "arc", "beziers", "text"]) assert.deepEqual(edited[field], object[field]);
@@ -56257,7 +56288,10 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
   await canvas.press("ControlOrMeta+Shift+z");
   await status.getByText("Redone", { exact: true }).waitFor();
   const identity = (await save("smiles")).buffer.toString();
-  const exported = [await save("svg"), await save("cdx"), await save("cdxml")];
+  const nativeName = "free-curve-toolbar-route.cdxml";
+  const nativeSave = { name: nativeName, mimeType: "application/xml",
+    buffer: await readFile(new URL(`../fixtures/native/${nativeName}`, import.meta.url)) };
+  const exported = [await save("svg"), await save("cdx"), await save("cdxml"), nativeSave];
   for (const copy of exported) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(copy);
@@ -56272,7 +56306,26 @@ test("link an already drawn curved arrow between two reaction schemes", async t 
     assert.deepEqual(reopenedBridge.above.map(item => objects.get(item.object)?.text), ["Wash"]);
     assert.deepEqual(reopenedBridge.below, []);
     near(objects.get(reopenedBridge.arrows[0]).arc.angle, joined.objects.find(object => object.id === bridge.arrows[0]).arc.angle, 0.01);
+    const reopenedAnchor = reopened.objects.find(item => item.anchors?.from?.item[0] === "bonds")?.anchors.from;
+    assert.deepEqual(reopenedAnchor?.item, mechanism.anchors.from.item);
+    const expectedFraction = copy === nativeSave ? 0.5 : mechanism.anchors.from.fraction;
+    near(reopenedAnchor.fraction, expectedFraction, 0.0003);
   }
+
+  const unlinked = "unlinked-curved-route.cdx";
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name: unlinked, mimeType: "application/octet-stream", buffer: before });
+  await status.getByText(`Opened ${unlinked}`, { exact: false }).waitFor();
+  await canvas.press("f");
+  await arrowStyle(tools, "Curved arrow");
+  await page.mouse.click(...await midpoint());
+  await link.waitFor();
+  const bounds = await link.boundingBox();
+  assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 320 && bounds.width >= 24 && bounds.height >= 32);
+  await link.click();
+  await scheme.getByRole("button", { name: "Join both schemes", exact: true }).waitFor();
+  await canvas.press("Escape");
+  await arrowOptions.waitFor();
 });
 
 test("join two existing reaction schemes with a drawn arrow or an open tip", async t => {

@@ -896,7 +896,7 @@
         selected-steps (if merge-schemes (get-in document [:schemes (first merge-schemes)]) steps)
         document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
         mark-count (count marks)
-        resume-arrow? (and (:scheme draft) (= :arrow (:return-tool draft)))
+        resume-arrow? (= :arrow (:return-tool draft))
         current-arrows (when resume-arrow? (seq (:arrows (reaction-edit/current-step draft))))
         selection (if current-arrows (into #{} (map #(vector :objects %)) current-arrows)
                       (reactions/scoped-items document selected-steps))]
