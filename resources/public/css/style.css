@@ -17,7 +17,9 @@
 :where(.molsketch-editor) .toolbox-split > button { border-radius: 4px 0 0 4px; }
 :where(.molsketch-editor) .toolbox-split > .toolbox-menu { position: static; }
 :where(.molsketch-editor) .toolbox-split > .template-library-toggle { min-width: 24px; padding-inline: 0; border-radius: 0 4px 4px 0; }
-:where(.molsketch-editor) .template-library-toggle::after { content: '\25be'; font-size: 10px; }
+:where(.molsketch-editor) .template-library-toggle .tool-icon { width: 14px; height: 14px; }
+:where(.molsketch-editor) .template-brush-preview [stroke]:not([stroke="none"]) { vector-effect: non-scaling-stroke; stroke-width: .85px; }
+:where(.molsketch-editor) .active > .template-brush-preview { filter: brightness(0) invert(1); }
 :where(.molsketch-editor) .tool-variants > summary { justify-content: center; min-width: 24px; padding-inline: 5px; border-radius: 0 4px 4px 0; }
 :where(.molsketch-editor) .toolbox-menu { position: relative; }
 :where(.molsketch-editor) .toolbox-menu > summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; }
@@ -159,21 +161,22 @@
   :where(.molsketch-editor) .toolbox-row :is(.toolbox-group > button, .toolbox-split > button) { width: 24px; min-width: 24px; padding-inline: 1px; }
   :where(.molsketch-editor) .toolbox-row .toolbox-split > button .arrow-preview { width: 20px; height: 15px; }
   :where(.molsketch-editor) .toolbox-row .tool-variants > summary { min-width: 18px; padding-inline: 4px; }
+  :where(.molsketch-editor) .toolbox-row .toolbox-split > .template-library-toggle { min-width: 18px; width: 18px; }
   :where(.molsketch-editor) .drawing-colour-menu > summary { justify-content: center; width: 24px; }
   :where(.molsketch-editor) .drawing-colour-menu > summary::after { content: none; }
 }
 @container (max-width: 359px) {
   :where(.molsketch-editor) .file-menu > summary { width: 24px; min-width: 24px; justify-content: center; padding-inline: 1px; }
   :where(.molsketch-editor) .toolbox-row .tool-variants > summary { min-width: 16px; padding-inline: 2px; }
-  :where(.molsketch-editor) .shortcuts-menu > summary { display: none; }
-  :where(.molsketch-editor) .shortcuts-menu { position: absolute; inset: 0; pointer-events: none; }
-  :where(.molsketch-editor) .shortcuts-list { pointer-events: auto; }
 }
 @container (max-width: 329px) {
   :where(.molsketch-editor) .toolbox-row:first-child .tool-variants > summary { min-width: 14px; }
 }
 @container (max-width: 383px) {
   :where(.molsketch-editor) .toolbox .tools-menu > summary { justify-content: center; width: 24px; min-width: 24px; padding-inline: 1px; }
+  :where(.molsketch-editor) .shortcuts-menu > summary { display: none; }
+  :where(.molsketch-editor) .shortcuts-menu { position: absolute; inset: 0; pointer-events: none; }
+  :where(.molsketch-editor) .shortcuts-list { pointer-events: auto; }
 }
 :where(.molsketch-editor) .shortcuts-menu .shortcuts-overlay { top: 4px; max-height: var(--shortcut-guide-height); padding: 8px; gap: 6px; }
 :where(.molsketch-editor) .toolbox-narrow { padding: 3px 2px; }
@@ -423,9 +426,10 @@
 @media (hover: none) {
   :where(.molsketch-editor) .import-placement-tools .touch-place-import { display: inline-flex; }
 }
-:where(.molsketch-editor) .compact-import-placement .tool-controls button { width: 24px; padding: 2px; justify-content: center; }
-:where(.molsketch-editor) .compact-import-placement :is(.tool-label, kbd) { display: none; }
-:where(.molsketch-editor) .compact-import-placement .tool-compact { display: inline-flex; }
+:where(.molsketch-editor) .compact-placement-tools .tool-controls { gap: 2px; }
+:where(.molsketch-editor) .compact-placement-tools .tool-controls button { width: 24px; min-height: 27px; padding: 2px; justify-content: center; }
+:where(.molsketch-editor) .compact-placement-tools :is(.tool-label, kbd) { display: none; }
+:where(.molsketch-editor) .compact-placement-tools .tool-compact { display: inline-flex; }
 :where(.molsketch-editor) .selection-toolbar:has(details[open]) { overflow: visible; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }

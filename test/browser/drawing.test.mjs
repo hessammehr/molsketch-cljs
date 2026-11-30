@@ -19296,8 +19296,9 @@ test("find and use contextual drawing shortcuts at a narrow viewport", async t =
   await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(3);
 
-  const trigger = tools.locator(".shortcuts-menu > summary");
+  const trigger = tools.getByLabel("Tools", { exact: true });
   await trigger.click();
+  await tools.getByRole("button", { name: "Keyboard shortcuts…", exact: true }).click();
   await search.waitFor();
   assert.equal(await search.inputValue(), "");
   await page.keyboard.press("Escape");
@@ -19375,7 +19376,9 @@ test("keep drawer tools ready from their toolbar buttons", async t => {
 });
 
 test("reuse a template directly after switching tools", async t => {
-  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 360, height: 700 } });
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 700 }, hasTouch: true,
+  });
   const library = page.getByRole("dialog", { name: "Drawing templates", exact: true });
   const browse = tools.getByRole("button", { name: "Templates…", exact: true });
   const repeat = tools.getByRole("button", { name: "Use Decalin", exact: true });
@@ -19391,6 +19394,8 @@ test("reuse a template directly after switching tools", async t => {
   await click(100, 156);
   await status.getByText("Placed Decalin", { exact: true }).waitFor();
   await countBonds(11);
+  await browse.waitFor();
+  assert.equal(await repeat.locator("svg.tool-icon").count(), 1);
   await tool("Ring");
   await click(205, 333);
   await countBonds(17);
@@ -19419,6 +19424,10 @@ test("reuse a template directly after switching tools", async t => {
   await library.getByRole("searchbox").waitFor();
   await page.keyboard.press("Escape");
   await library.waitFor({ state: "detached" });
+  await repeat.click({ button: "right" });
+  await library.getByRole("searchbox").waitFor();
+  await page.keyboard.press("Escape");
+  await library.waitFor({ state: "detached" });
   await screenshot(page, "repeat-template.png");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const payload = await save(format);
@@ -19429,6 +19438,20 @@ test("reuse a template directly after switching tools", async t => {
     assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), identity);
     await repeat.waitFor();
   }
+
+  await browse.tap();
+  const search = library.getByRole("searchbox", { name: "Search templates" });
+  await search.fill("Pyrrole");
+  await library.getByRole("button", { name: "Pyrrole", exact: true }).tap();
+  await library.waitFor({ state: "detached" });
+  await tools.getByRole("button", { name: "Use Pyrrole", exact: true, pressed: true }).waitFor();
+  await page.touchscreen.tap(...await point([120, 430]));
+  await status.getByText("Placed Pyrrole", { exact: true }).waitFor();
+  await countBonds(32);
+  await browse.waitFor();
+  assert.ok((await tools.boundingBox()).height <= toolbarHeight);
+  const updated = (await save("smiles")).buffer.toString().trim().split(".").sort();
+  assert.deepEqual(updated, [...identity, "c1cc[nH]c1"].sort());
 });
 
 test("find and reuse a scaffold from Ring options in a 280 by 184 pane", async t => {
@@ -21524,7 +21547,7 @@ test("reach reaction drawing tools and selection exports inside a short embedded
 });
 
 test("read and use shortcuts in a 280 by 184 editor pane", async t => {
-  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t, { viewport: { width: 360, height: 460 } });
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t, { viewport: { width: 390, height: 460 } });
   const guide = tools.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
   const search = guide.getByRole("searchbox", { name: "Find a shortcut" });
   const results = guide.getByRole("region", { name: "Matching shortcuts" });
@@ -21675,9 +21698,10 @@ test("open, draw and map a reaction in a 280 by 184 editor pane", async t => {
   await tools.getByRole("button", { name: "New drawing", exact: true }).click();
   await countBonds(0);
   await tools.getByLabel("Tools", { exact: true }).click();
-  for (const action of ["Chain", "Chain with fixed count and elements", "Templates…"]) {
+  for (const action of ["Chain", "Chain with fixed count and elements"]) {
     await tools.getByRole("button", { name: action, exact: true }).waitFor();
   }
+  assert.equal(await tools.getByRole("button", { name: "Templates…", exact: true }).count(), 0);
   await tools.getByRole("button", { name: "Chain", exact: true }).click();
   await status.getByText(/Drag to draw a chain/).waitFor();
   await tools.getByLabel("More elements", { exact: true }).click();
@@ -21890,13 +21914,16 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await page.setViewportSize({ width: 320, height: 700 });
   await checkToolbar(320, 73);
   const rowPositions = new Set();
-  for (const name of primaryTools) {
+  for (const name of primaryTools.filter(name => name !== "Templates…")) {
     const box = await tools.getByRole("button", { name, exact: true }).boundingBox();
     assert.ok(box && box.width >= 24 && box.height >= 32 && box.x >= 0 && box.x + box.width <= 320,
       `${name} is directly clickable at 320px`);
     rowPositions.add(box.y);
   }
   assert.equal(rowPositions.size, 2);
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("button", { name: "Templates…", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
   const arrowStyles = tools.locator('summary[aria-label="Arrow styles"]');
   await arrowStyles.click();
   const arrowDrawer = tools.locator(".arrow-picker");
@@ -33411,9 +33438,13 @@ test("save and reuse selected artwork from the visible template controls in a sh
     return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
   });
 
+  const ring = tools.getByLabel("Ring options", { exact: true });
   const open = tools.getByRole("button", { name: "Templates…", exact: true });
-  if (!await open.isVisible()) await tools.getByLabel("Tools", { exact: true }).click();
-  await open.click();
+  async function openLibrary() {
+    await ring.click();
+    await open.click();
+  }
+  await openLibrary();
   await search.waitFor();
   assert.equal(await name.count(), 0);
   await search.press("Escape");
@@ -33463,20 +33494,20 @@ test("save and reuse selected artwork from the visible template controls in a sh
   await search.press("Escape");
   const identity = (await saveChainFixture(page, tools, "saved-template-reuse", "smiles")).buffer.toString().trim();
   assert.equal(identity, "c1ccccc1.c1ccccc1");
-  await open.click();
+  await openLibrary();
   await saved.click();
   await library.waitFor({ state: "detached" });
-  await tools.getByRole("button", { name: "Use Benzene control", exact: true }).click({ button: "right" });
-  await library.waitFor();
-  await search.press("Escape");
-  await tools.getByLabel("Tools", { exact: true }).click();
+  await ring.click();
+  await tools.getByRole("button", { name: "Use Benzene control", exact: true, pressed: true }).waitFor();
   await open.click();
   await library.getByRole("button", { name: "Remove Benzene control", exact: true }).click();
   await library.getByRole("status").getByText("Removed Benzene control", { exact: true }).waitFor();
   await search.press("Escape");
   await library.waitFor({ state: "detached" });
   await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
+  await ring.click();
   await open.waitFor();
+  assert.equal(await tools.getByRole("button", { name: "Use Benzene control", exact: true }).count(), 0);
   await countBonds(12);
 });
 

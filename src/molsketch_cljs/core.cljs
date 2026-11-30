@@ -4382,7 +4382,7 @@
             {:aria-label "Templates…" :title "Templates (Shift+T)" :dialog? true}]
            (when-let [label (template-use-label state)]
              [menu-action session [template-panel/thumbnail (get-in state [:template-preset :fragment])
-                                   {:class "tool-icon"}]
+                                   {:class "tool-icon template-brush-preview"}]
               #(swap! app-state editor/reuse-template)
               {:aria-label label :title label
                :pressed (and (= :template (:tool state)) (boolean (get-in state [:template :library-preset?])))}])])]
@@ -4397,7 +4397,7 @@
         [["auto" "Automatic"] ["share" "Share atom"] ["link" "Attach by bond"]]
         #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]
        [ring-template-options session template]]
-      {:aria-label "Ring options" :title "Ring options (↓)"
+      {:aria-label "Ring options" :title (if compact? "Ring sizes and templates (↓)" "Ring options (↓)")
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
 (def arrow-presets
@@ -4603,30 +4603,25 @@
       {:aria-label "Charges, radicals and lone pairs" :title "Charges, radicals and lone pairs (↓)"
        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}]]))
 
-(defn- compact-template-tool? [{:keys [pane-size size]}]
-  (<= (first (or pane-size size)) 490))
-
 (defn- template-tool [{:keys [app-state svg-element]} state]
   (let [use-label (template-use-label state)
         open-library! #(template-panel/open! app-state)
         active? (and (= :template (:tool state)) (get-in state [:template :library-preset?]))
-        compact? (compact-template-tool? state)
         browse {:type "button" :aria-label "Templates…" :title "Templates (Shift+T)"
-                :aria-haspopup "dialog" :on-click open-library!}
-        reuse [:button {:type "button" :aria-label use-label :title (str use-label " · ↓ or right-click opens Templates")
-                        :class (when active? "active") :aria-pressed (boolean active?)
-                        :on-click #(do (swap! app-state editor/reuse-template) (some-> @svg-element .focus))
-                        :on-context-menu (fn [event] (.preventDefault event) (open-library!))
-                        :on-key-down (fn [event]
-                                       (when (= "ArrowDown" (.-key event))
-                                         (.preventDefault event)
-                                         (.stopPropagation event)
-                                         (open-library!)))}
-               [tool-icons/icon :templates]]]
+                :aria-haspopup "dialog" :on-click open-library!}]
     (if use-label
-      (if compact? reuse
-        [:div.toolbox-split {:role "group" :aria-label "Template tool"}
-         reuse [:button (assoc browse :class "template-library-toggle")]])
+      [:div.toolbox-split {:role "group" :aria-label "Template tool"}
+       [:button {:type "button" :aria-label use-label :title (str use-label " · ↓ opens Templates")
+                 :class (when active? "active") :aria-pressed (boolean active?)
+                 :on-click #(do (swap! app-state editor/reuse-template) (some-> @svg-element .focus))
+                 :on-context-menu (fn [event] (.preventDefault event) (open-library!))
+                 :on-key-down (fn [event]
+                                (when (= "ArrowDown" (.-key event))
+                                  (.preventDefault event)
+                                  (.stopPropagation event)
+                                  (open-library!)))}
+        [template-panel/thumbnail (get-in state [:template-preset :fragment]) {:class "tool-icon template-brush-preview"}]]
+       [:button (assoc browse :class "template-library-toggle") [tool-icons/icon :expand]]]
       [:button browse [tool-icons/icon :templates]])))
 
 (defn tools-menu [{:keys [app-state] :as session} state document compact? narrow-toolbar?]
@@ -4668,11 +4663,7 @@
          [:<>
           [menu-action session "Chain" #(swap! app-state editor/arm-chain) {:title "Carbon chain (J)"}]
           [menu-action session "Chain with fixed count and elements" #(swap! app-state editor/arm-bridge)
-           {:title "Fixed count and elements (Shift+B)"}]
-          (when-let [label (template-use-label state)]
-            [menu-action session label #(swap! app-state editor/reuse-template)])])
-       (when (or narrow-toolbar? (and (template-use-label state) (compact-template-tool? state)))
-         [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Templates (Shift+T)" :dialog? true}])
+           {:title "Fixed count and elements (Shift+B)"}]])
        [:div.toolbox-rule]
        [:h3 "Reactions"]
        [menu-action session "Reaction steps…" #(begin-reaction! session) {:title "R"}]]
@@ -4855,7 +4846,9 @@
    (tool-icons/icon :clean-geometry)])
 
 (defn toolbox [session {:keys [size pane-size selection] :as state} document inert? narrow-toolbar? & [docked-controls]]
-  [:nav.toolbox {:aria-label "Drawing tools"
+  (let [pane-width (first (or pane-size size))
+        templates-in-ring? (< pane-width 340)]
+    [:nav.toolbox {:aria-label "Drawing tools"
                  :on-key-down toolbox-key-down!
                  ;; React 18 and 19 treat the inert attribute differently.
                  :ref #(when % (set! (.-inert %) (boolean inert?)))
@@ -4886,22 +4879,22 @@
    (or docked-controls
       [:div.toolbox-row
       [:div.toolbox-group {:role "group" :aria-label "Rings"}
-       [ring-drawer session state narrow-toolbar?]
+       [ring-drawer session state templates-in-ring?]
        [ring-tool session state [tool-icons/icon :benzene] 6 true {:description "Benzene"}]
        [ring-fill-tool session state]
-       (when-not narrow-toolbar? [template-tool session state])]
+       (when-not templates-in-ring? [template-tool session state])]
       [:div.toolbox-group {:role "group" :aria-label "Arrows, shapes and text"}
        [arrow-tool session state]
        [shape-tool session state]
        [text-tool session state]]
-      (let [compact? (<= (first (or pane-size size)) 400)
+      (let [compact? (<= pane-width 383)
             pane-height (second pane-size)]
         [:div.toolbox-group.toolbox-more
          ^{:key "colour"} [drawing-colour-menu session state document]
          (when-not narrow-toolbar? ^{:key "clean"} [clean-geometry-button session state document])
          ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]
          ^{:key "shortcuts"} [shortcuts-menu session (when (and pane-height (< (second size) 180))
-                                                     (max 0 (- pane-height 8)))]])])])
+                                                     (max 0 (- pane-height 8)))]])])]))
 
 (defn alternative-controls [{:keys [app-state svg-element] :as session} {:keys [name query valence order counts]}]
   [:section.reaction-panel.reaction-row {:aria-label "Define R-group"}
@@ -5282,7 +5275,7 @@
         preview (:template-preview state)
         join? (and snap? (not (:condition-drop preview)))
         [canvas-width canvas-height] (:size state)
-        compact? (and importing? (< canvas-width 400) (< canvas-height 132))
+        compact? (and (not branch) (< canvas-width 400) (< canvas-height 132))
         width (cond (and compact? snap?) 86 compact? 58 snap? 330 :else 192)
         height (if (or compact? (> width (- canvas-width 12))) 66 36)
         style (when placement-bounds
@@ -5291,7 +5284,7 @@
                        :max-width (min width (- canvas-width 12))))]
     (when (or importing? join?)
       [:div.inline-text-tools.canvas-options
-       {:class (when importing? (str "import-placement-tools" (when compact? " compact-import-placement")))
+       {:class (str (when importing? "import-placement-tools") (when compact? " compact-placement-tools"))
         :role "toolbar" :aria-label "Placement options" :style style
         :on-key-down inline-toolbar-navigation!
         :on-mouse-down (when importing? focus-pressed-button!)}

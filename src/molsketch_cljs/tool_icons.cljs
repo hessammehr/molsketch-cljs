@@ -82,6 +82,7 @@
    :search "M10.2 10.2 14 14m-1.9-7.2a4.6 4.6 0 1 1-9.2 0 4.6 4.6 0 0 1 9.2 0Z"
    :previous "m10 3.5-4.5 4.5 4.5 4.5"
    :next "m6 3.5 4.5 4.5-4.5 4.5"
+   :expand "m4 6 4 4 4-4"
    :formal-plus "M3.5 8h9M8 3.5v9"
    :formal-minus "M3.5 8h9"
    :circle-plus "M5 8h6M8 5v6M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0Z"
