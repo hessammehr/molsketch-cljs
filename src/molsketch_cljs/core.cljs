@@ -5792,12 +5792,23 @@
             icon-candidate (when (and (not narrow?) (nil? (:max-width position))
                                       (<= icon-width (- canvas-width 12)))
                              (floating-tools-style state bounds icon-width icon-height true obstacles (if face-centre 2 compact-gap)))
+            ;; Use the canvas edge when a full row fits in the remaining
+            ;; space only without the usual clearance around it.
+            tight-icon-height 28
+            tight-icon-position (when (and short? icon-candidate (nil? (:max-width icon-candidate)))
+                                  (let [radius (/ editor/arrow-touch-handle-radius zoom)
+                                        touch-targets (map (fn [{:keys [point]}] (v/segment-box [point point] radius))
+                                                           equilibrium-grips)
+                                        candidate (floating-tools-style state bounds icon-width tight-icon-height true
+                                                                        (into obstacles touch-targets) 0)]
+                                    (when (:max-width candidate) candidate)))
             ;; If both layouts touch the drawing, a single row leaves more of
             ;; a shallow pane visible. Keep the dedicated ring and arrow layouts.
             short-row? (and short? (next selected) (not face-centre)
                             (empty? equilibrium-boxes) (> icon-width compact-width))
-            icon-position (when (or (:max-width icon-candidate) short-row? (and measured-height (not compact-pane?)))
-                            icon-candidate)
+            icon-position (or tight-icon-position
+                              (when (or (:max-width icon-candidate) short-row? (and measured-height (not compact-pane?)))
+                                icon-candidate))
             ;; When the ink cannot all be cleared, keep the adjacent ring faces
             ;; and the visible parts of the frame handles available to the pointer.
             face-height (if shallow? compact-height 64)
@@ -5811,10 +5822,12 @@
                               (when (:max-width candidate) candidate)))
             icon-row? (some? icon-position)
             compact? (or compact-pane? narrow? icon-row?)
+            shallow? (or shallow? (some? tight-icon-position))
             shared-inspection (when (and (or compact-pane? icon-row?) (seq inspection-atoms)) inspection-atoms)
             stacked? (and stacked-position (not icon-row?))
             position (or icon-position stacked-position face-position (if narrow? narrow-position position))
-            height (cond stacked? stack-height icon-row? icon-height face-position face-height narrow? compact-height :else height)
+            height (cond stacked? stack-height tight-icon-position tight-icon-height icon-row? icon-height
+                         face-position face-height narrow? compact-height :else height)
             width (cond stacked? stack-width icon-row? icon-width compact? (min compact-width width)
                         :else (:max-width position width))
             {:keys [left top]} position

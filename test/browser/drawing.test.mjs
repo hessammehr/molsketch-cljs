@@ -4714,6 +4714,28 @@ test("leave a pending formula and select a bond with the same tap in a short pan
   assert.equal(await formula.getAttribute("aria-label"), tex);
   await highlight.waitFor({ state: "attached" });
   assert.deepEqual(await lineGeometry(canvas), geometry);
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const clearance = await toolbar.evaluate(bar => {
+    const svg = bar.parentElement.querySelector("svg.canvas");
+    const drawing = svg.getBoundingClientRect();
+    const box = bar.getBoundingClientRect();
+    const ink = svg.querySelector("[data-math-formula]").getBoundingClientRect();
+    const controls = [...bar.firstElementChild.children];
+    return {
+      box: box.toJSON(), ink: ink.toJSON(),
+      overlap: Math.min(box.right, ink.right) > Math.max(box.left, ink.left) &&
+        Math.min(box.bottom, ink.bottom) > Math.max(box.top, ink.top),
+      unreachable: controls.filter(control => {
+        const { left, top, width, height } = control.getBoundingClientRect();
+        return height > 0 && (!control.contains(document.elementFromPoint(left + width / 2, top + height / 2)) ||
+          left < box.left || left + width > box.right || top < box.top || top + height > box.bottom);
+      }).map(control => control.getAttribute("aria-label")),
+      clipped: box.top < drawing.top || box.bottom > drawing.bottom,
+    };
+  });
+  assert.equal(clearance.overlap, false, JSON.stringify(clearance));
+  assert.equal(clearance.clipped, false, JSON.stringify(clearance));
+  assert.deepEqual(clearance.unreachable, [], JSON.stringify(clearance));
   await screenshot(page, "formula-tap-away.png");
 
   const saved = await saveChainFixture(page, tools, "formula-tap-away", "svg");

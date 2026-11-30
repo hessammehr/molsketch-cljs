@@ -2517,10 +2517,12 @@
   (into (arrows/handles object)
         (arrows/equilibrium-handles object (drawing/style document object) zoom)))
 
+(def arrow-touch-handle-radius 15)
+
 (defn handle-at [state point & [touch?]]
   (when (and point (#{:select :lasso :arrow} (:tool state)))
     (let [zoom (get-in state [:view :zoom])
-          radius (/ (if touch? 15 7) zoom)
+          radius (/ (if touch? arrow-touch-handle-radius 7) zoom)
           doc (document state)
           candidates (sort-by first
                        (for [[kind id] (:selection state) :when (= kind :objects)
