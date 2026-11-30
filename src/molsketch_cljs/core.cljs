@@ -3814,27 +3814,57 @@
                                     (swap! app-state #(-> % (editor/set-drawing-colour colour)
                                                           (remember-colour colour custom?))))}]))
 
-(defn- selection-popover-style [[canvas-width canvas-height] {:keys [left top]} toolbar-height width preferred-height dock?]
-  (let [width (min width (- canvas-width 12))
-        room-below (- canvas-height top toolbar-height 11)
-        room-above (- top 11)]
-    (merge {:width width :left (min 0 (- canvas-width left width 6)) :right "auto"}
-           (cond
-             (or dock? (< (max room-above room-below) 85))
-             {:top (- 6 top) :max-height (- canvas-height 12)}
-             (or (>= room-below preferred-height) (>= room-below room-above))
-             {:max-height room-below}
-             :else {:top "auto" :bottom "calc(100% + 5px)" :max-height room-above}))))
+(defn- selection-popover-style [[canvas-width canvas-height :as size] [left top _ bottom :as toolbar]
+                                artwork ink width preferred-height dock?]
+  (let [width (max 0 (min width (- canvas-width 12)))
+        height (max 0 (min preferred-height (- canvas-height 12)))
+        room-below (- canvas-height bottom 11)
+        room-above (- top 11)
+        below? (or (>= room-below height) (>= room-below room-above))
+        left-edge (min left (- canvas-width width 6))
+        preferred-top (if below? (+ bottom 5) (- top height 5))
+        preferred {:left left-edge :top (max 6 (min preferred-top (- canvas-height height 6))) :max-height height}
+        locate (fn [boxes]
+                 (let [position (clear-inline-controls size preferred [width height] toolbar boxes
+                                                       {:minimum-height 72 :top-positioned? true})]
+                   (when (:max-width position) position)))
+        clear (locate @artwork)
+        position (if (and clear (>= (:max-height clear) height))
+                   clear
+                   (or (locate @ink) clear))]
+    (merge {:width width :left (- (if position (:left position) left-edge) left) :right "auto"}
+           (if position
+             {:top (- (:top position) top) :max-height (min height (:max-height position))}
+             (cond
+               (or dock? (< (max room-above room-below) 85))
+               {:top (- 6 top) :max-height height}
+               below? {:max-height (min height room-below)}
+               :else {:top "auto" :bottom "calc(100% + 5px)" :max-height (min height room-above)})))))
 
-(defn- selection-colour-menu [{:keys [app-state] :as session} state document position toolbar-height compact?]
+(defonce ^:private selection-popover-cache (js/WeakMap.))
+
+(defn- selection-popover-styles [{:keys [size view]} document toolbar obstacles grips]
+  ;; Hover changes neither the placement nor the artwork the menus need to clear.
+  (let [layout [size view toolbar grips]
+        [previous styles] (.get selection-popover-cache document)]
+    (if (= layout previous)
+      styles
+      (let [screen (partial screen-ink-box view)
+            artwork (delay (mapv screen obstacles))
+            ink (delay (let [fills (map (comp v/points-box :points) (ring-fills/layers document))]
+                         (mapv screen (concat (formatting-ink document) fills grips))))
+            styles (memoize (partial selection-popover-style size toolbar artwork ink))]
+        (.set selection-popover-cache document [layout styles])
+        styles))))
+
+(defn- selection-colour-menu [{:keys [app-state] :as session} state document panel-style]
   (let [selected (:selection state)
         items (selection-colour-items document selected)
         palette (artwork-colours document)
         foreground (first palette)
         colours (into #{} (map #(str/upper-case (or (get-in document (into % [:style :color])) foreground))) items)
         current (when (= 1 (count colours)) (first colours))
-        chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))
-        panel-style (selection-popover-style (:size state) position toolbar-height (if compact? 100 224) 173 compact?)]
+        chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))]
     [colour-menu session {:label "Selection colour" :class "selection-colour-menu" :scope "Selected artwork"
                           :trigger [:<> chip [:span.selection-action-label "Colour"]]
                           :colours palette :current current :panel-style panel-style
@@ -5342,9 +5372,8 @@
             height (if (> estimated-width width) 68 38)
             grip-radius (/ (+ editor/transform-grip-half-size 2) (get-in state [:view :zoom]))
             grip-box [(- grip-radius) (- grip-radius) grip-radius grip-radius]
-            obstacles (into (vec (inline-control-boxes document nil))
-                            (map #(v/offset-box grip-box (:point %)))
-                            (:handles (editor/selection-frame state)))
+            grips (mapv #(v/offset-box grip-box (:point %)) (:handles (editor/selection-frame state)))
+            obstacles (into (inline-control-boxes document nil) grips)
             position (floating-tools-style state bounds width height short? obstacles)
             ;; A narrow bar can fit between molecules or beside a grip when the labelled row cannot.
             narrow-position (when (and arrange? (not short?) (nil? (:max-width position)))
@@ -5352,11 +5381,15 @@
             narrow? (some? (:max-width narrow-position))
             compact? (or short? narrow?)
             position (if narrow? narrow-position position)
-            height (if narrow? 68 height)]
+            height (if narrow? 68 height)
+            width (if compact? (min 88 width) (:max-width position width))
+            {:keys [left top]} position
+            toolbar [left top (+ left width) (+ top height)]
+            menu-style (selection-popover-styles state document toolbar obstacles grips)]
         [:div.inline-text-tools.canvas-options.selection-toolbar
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
           :class (when compact? "compact-selection-toolbar")
-          :style (cond-> position compact? (assoc :max-width (min 88 width) :max-height height))}
+          :style (cond-> position compact? (assoc :max-width width :max-height height))}
          [:div.caption-controls
           (for [[label text icon action shortcut] edits]
             ^{:key label} [selection-edit session label text icon action shortcut])
@@ -5365,14 +5398,14 @@
             [:<>
              (when stereo
                [stereo-menu session document stereo
-                (selection-popover-style (:size state) position height 228 153 short?)])
+                (menu-style (cond short? 124 compact? 158 :else 228)
+                            (if compact? 174 153) short?)])
              (when abbreviation-ids
                [abbreviation-menu session document abbreviation-ids abbreviation-target
-                (selection-popover-style (:size state) position height 178 110 short?)])
-             [selection-colour-menu session state document position height compact?]
+                (menu-style 178 110 short?)])
+             [selection-colour-menu session state document (menu-style (if compact? 100 224) 173 compact?)]
              [arrange-menu session document selected
-              (update (selection-popover-style (:size state) position height (if compact? 104 258) 310 compact?)
-                      :max-height min 310)]])
+              (menu-style (if compact? 104 258) 310 compact?)]])
           [charge-notation-control session document charge-ids]
           (when symbol
             [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)

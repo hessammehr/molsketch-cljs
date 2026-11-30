@@ -9948,6 +9948,34 @@ test("rotate a branch using the floating icons in a narrow canvas", async t => {
   }
 });
 
+function drawingInkUnder(canvas, controls) {
+  return canvas.locator("[data-bond] :is(line, polygon, path), text").evaluateAll((nodes, controls) =>
+    nodes.filter(node => {
+      const bounds = node.getBoundingClientRect();
+      const style = getComputedStyle(node);
+      const frame = node.getScreenCTM();
+      const stroked = style.stroke !== "none";
+      const margin = stroked ? parseFloat(style.strokeWidth) * frame.a / 2 : 0;
+      const left = Math.max(bounds.left - margin, controls.x);
+      const right = Math.min(bounds.right + margin, controls.x + controls.width);
+      const top = Math.max(bounds.top - margin, controls.y);
+      const bottom = Math.min(bounds.bottom + margin, controls.y + controls.height);
+      if (left >= right || top >= bottom) return false;
+      if (node.matches("text")) return true;
+      // A joined outline can span several bonds with clear space between them.
+      const inverse = frame.inverse();
+      for (let y = top; y < bottom; y += 0.5) {
+        for (let x = left; x < right; x += 0.5) {
+          const point = new DOMPoint(x, y).matrixTransform(inverse);
+          if ((style.fill !== "none" && node.isPointInFill(point)) ||
+              (stroked && node.isPointInStroke(point))) return true;
+        }
+      }
+      return false;
+    }).map(node => node.getAttribute("data-stereo-junction") ??
+      node.closest("[data-bond]")?.getAttribute("data-bond") ?? node.textContent), controls);
+}
+
 test("keep a tightly fitted ecdysteroid visible while rotating its tail", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 480, height: 420 } });
   const file = tools.getByLabel("File", { exact: true });
@@ -9980,37 +10008,72 @@ test("keep a tightly fitted ecdysteroid visible while rotating its tail", async 
   await toolbar.getByRole("button", { name: "Rotate clockwise", exact: true }).click();
   await page.getByRole("button", { name: "Apply", exact: true, disabled: false }).waitFor();
   const controls = await toolbar.locator("..").boundingBox();
-  const covered = await canvas.locator("[data-bond] :is(line, polygon, path), text").evaluateAll((nodes, controls) =>
-    nodes.filter(node => {
-      const bounds = node.getBoundingClientRect();
-      const style = getComputedStyle(node);
-      const frame = node.getScreenCTM();
-      const stroked = style.stroke !== "none";
-      const margin = stroked ? parseFloat(style.strokeWidth) * frame.a / 2 : 0;
-      const left = Math.max(bounds.left - margin, controls.x);
-      const right = Math.min(bounds.right + margin, controls.x + controls.width);
-      const top = Math.max(bounds.top - margin, controls.y);
-      const bottom = Math.min(bounds.bottom + margin, controls.y + controls.height);
-      if (left >= right || top >= bottom) return false;
-      if (node.matches("text")) return true;
-      // A joined outline can span several bonds with clear space between them.
-      const inverse = frame.inverse();
-      for (let y = top; y < bottom; y += 0.5) {
-        for (let x = left; x < right; x += 0.5) {
-          const point = new DOMPoint(x, y).matrixTransform(inverse);
-          if ((style.fill !== "none" && node.isPointInFill(point)) ||
-              (stroked && node.isPointInStroke(point))) return true;
-        }
-      }
-      return false;
-    }).map(node => node.getAttribute("data-stereo-junction") ??
-      node.closest("[data-bond]")?.getAttribute("data-bond") ?? node.textContent), controls);
+  const covered = await drawingInkUnder(canvas, controls);
   assert.deepEqual(covered, [], "the toolbar clears bonds and labels");
   await screenshot(page, "ecdysteroid-branch-toolbar.png");
   await apply.click();
   await toolbar.waitFor({ state: "detached" });
   await countBonds(37);
   assert.equal((await save("smiles")).buffer.toString(), original);
+});
+
+test("keep open selection menus clear of a tightly fitted ecdysteroid", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 480, height: 420 } });
+  const source = resolve(import.meta.dirname, "../fixtures/transfer/standalone-ecdysteroid.cdxml");
+  const status = page.getByRole("status");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(source);
+  await status.getByText("Opened standalone-ecdysteroid.cdxml", { exact: false }).waitFor();
+  await countBonds(37);
+  await canvas.press("f");
+  const xml = new DOMParser().parseFromString(await readFile(source, "utf8"), "application/xml");
+  const centre = xml.getElementById("54").getAttribute("p").split(" ").map(Number);
+  const point = await canvas.locator("[data-canvas-layer]").evaluate((layer, xy) => {
+    const p = new DOMPoint(...xy).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, centre);
+  await page.mouse.click(...point);
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  await actions.waitFor();
+  const toolbar = await actions.boundingBox();
+  const bounds = await canvas.boundingBox();
+  const view = await canvasMatrix(canvas);
+  const geometry = await lineGeometry(canvas);
+  for (const [name, role] of [["Stereo", "menu"], ["Selection colour", "group"], ["Arrange selection", "menu"]]) {
+    const trigger = actions.locator(`summary[aria-label="${name}"]`);
+    const panel = actions.getByRole(role, { name, exact: true });
+    await trigger.click();
+    await panel.waitFor();
+    const box = await panel.boundingBox();
+    assert.ok(box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width);
+    assert.ok(box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height);
+    const gapX = Math.max(0, toolbar.x - box.x - box.width, box.x - toolbar.x - toolbar.width);
+    const gapY = Math.max(0, toolbar.y - box.y - box.height, box.y - toolbar.y - toolbar.height);
+    assert.ok(Math.hypot(gapX, gapY) <= 36, `${name} opens beside its toolbar`);
+    await screenshot(page, `ecdysteroid-open-${name.toLowerCase().replaceAll(" ", "-")}.png`);
+    assert.deepEqual(await drawingInkUnder(canvas, box), [], `${name} leaves the bond strokes and labels visible`);
+    await trigger.press("Escape");
+    await panel.waitFor({ state: "hidden" });
+    assert.ok(await trigger.evaluate(node => node === document.activeElement));
+  }
+  assert.deepEqual(await canvasMatrix(canvas), view);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  const stereo = actions.getByRole("button", { name: "Stereo", exact: true });
+  const menu = actions.getByRole("menu", { name: "Stereo", exact: true });
+  const command = menu.getByRole("menuitem", { name: "Invert stereocentre…", exact: true });
+  await stereo.press("ArrowDown");
+  await command.waitFor();
+  await page.setViewportSize({ width: 520, height: 430 });
+  await page.locator('.molsketch-editor[data-pane-size="[520 430]"]').waitFor();
+  assert.ok(await command.evaluate(node => node === document.activeElement));
+  const [panel, resized] = await Promise.all([menu.boundingBox(), canvas.boundingBox()]);
+  assert.ok(panel.x >= resized.x && panel.x + panel.width <= resized.x + resized.width);
+  assert.ok(panel.y >= resized.y && panel.y + panel.height <= resized.y + resized.height);
+  assert.deepEqual(await drawingInkUnder(canvas, panel), []);
+  await command.press("Escape");
+  await menu.waitFor({ state: "hidden" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
 test("preview and apply a side-chain command plan to a live ecdysteroid", async t => {
