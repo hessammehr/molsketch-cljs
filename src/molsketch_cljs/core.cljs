@@ -1,5 +1,6 @@
 (ns molsketch-cljs.core
-  (:require ["react-dom" :refer [flushSync]]
+  (:require ["react" :refer [useLayoutEffect]]
+            ["react-dom" :refer [flushSync]]
             [clojure.string :as str]
             [reagent.core :as r]
             [molsketch-cljs.abbreviations :as abbreviations]
@@ -171,6 +172,18 @@
            (update-viewport state svg (update view :y + (/ shift (:zoom view))) measured-size true)
            :else state))
        (if fit-bounds (fit state size) state)))))
+
+(defn- sync-compact-viewport [{:keys [app-state svg-element]} compact?]
+  (useLayoutEffect
+   (fn []
+     ;; The toolbar can change the SVG origin during this commit, before the resize callback.
+     (when (not= compact? (get-in @app-state [:canvas-layout :compact?] false))
+       (when-let [svg @svg-element]
+         (swap! app-state measure-viewport svg)
+         (r/flush)))
+     js/undefined)
+   #js [compact?])
+  nil)
 
 (defn new-drawing! [{:keys [app-state svg-element]}]
   (swap! app-state #(-> (measure-viewport % @svg-element)
@@ -2335,15 +2348,22 @@
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
                           {:keys [prefer-above? control-height control-width rotated-caption
                                   avoid-ink wrapped-ink compact? text-zoom reserve-controls? caption wrap-to-view?
-                                  control-obstacles compact-control-widths entry-clears-artwork? caption-ink]}]
+                                  control-obstacles compact-control-widths entry-clears-artwork? caption-ink fixed-left?]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         text-zoom (or text-zoom zoom)
         control-height (or control-height 165)
         reserve (when reserve-controls? (caption-control-reserve canvas-width canvas-height control-height))
-        width-limit (max 26 (- canvas-width 12))
+        canvas-room (max 26 (- canvas-width 12))
         height-limit (max 26 (- canvas-height (if reserve (+ 20 reserve) 12)))
         font-size (* text-zoom (:font-size style))
+        screen-point #(v/scale (v/displacement [(:x view) (:y view)] %) zoom)
+        [screen-x screen-y] (screen-point [anchor-x anchor-y])
+        ;; Reserve the field's full starting footprint when it has to move away from the edge.
+        room (min canvas-room (max min-width (min (* 10 font-size) (* 0.75 canvas-room))))
+        fixed-left (when fixed-left? (max 6 (min (- screen-x 5) (- canvas-width room 6))))
+        min-width (if (and fixed-left (< fixed-left (- screen-x 5))) room min-width)
+        width-limit (if fixed-left (max 26 (- canvas-width fixed-left 6)) canvas-room)
         runs (if (string? content) [{:text content}] content)
         natural (typography/layout style runs caption)
         [[ink-left _] [ink-right _]] (:box natural [[0 0] [0 0]])
@@ -2379,11 +2399,9 @@
                            (+ (* text-zoom (- ink-bottom ink-top)) (* 0.4 font-size))))
         desired-height (if compact? (max 30 (+ 10 (* text-zoom (- ink-bottom ink-top)))) (+ 10 text-height))
         height (min height-limit desired-height)
-        screen-point #(v/scale (v/displacement [(:x view) (:y view)] %) zoom)
         caption-box (when caption-ink (into [] (mapcat screen-point) caption-ink))
-        [screen-x screen-y] (screen-point [anchor-x anchor-y])
         align-offset (case alignment :center (/ width 2) :right (- width 5) 5)
-        left (- screen-x align-offset)
+        left (or fixed-left (- screen-x align-offset))
         top (- screen-y (if compact? (/ height 2) (+ 4 extra-top)))
         box [left top (+ left width) (+ top height)]
         angle (:rotation rotated-caption)
@@ -2657,7 +2675,7 @@
 (defn- screen-ink-box [{:keys [x y zoom]} box]
   (into [] (mapcat #(v/scale (v/displacement [x y] %) zoom)) (partition 2 box)))
 
-(defn- caption-input-layout [state {:keys [runs initial-runs caption anchor existing? positioned condition
+(defn- caption-input-layout [state {:keys [runs initial-runs caption anchor existing? positioned condition condition-caption?
                                           base id preview remove? settings?]}
                              compact?]
   (let [value (captions/text runs)
@@ -2696,6 +2714,8 @@
                                     :control-obstacles (inline-control-boxes base id)
                                     :compact-control-widths (when settings? [246 218 172 132 104])
                                     :entry-clears-artwork? true
+                                    :fixed-left? (and (= alignment :left) (not condition-caption?) (not rotated-caption)
+                                                      (not (or (:wrap-width positioned) (seq (:wrap-breaks positioned)))))
                                     :caption-ink caption-ink
                                     :reserve-controls? true
                                     :wrap-to-view? true
@@ -6677,6 +6697,7 @@
                                        (when (.-relatedTarget %) (dismiss-menus! (.-currentTarget %) nil))
                                        (leave-editor! app-state (some? (.-relatedTarget %)) @rendered-area))
                            :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
+     [:f> sync-compact-viewport session (boolean (and compact-inline? (or (nil? reaction) destination-choice)))]
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        (:similar-selection state) [similar-selection-controls session (:similar-selection state)]

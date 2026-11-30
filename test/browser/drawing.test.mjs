@@ -11207,6 +11207,138 @@ test("resize angled caption type from a canvas corner", async t => {
   }
 });
 
+test("keep a caption field anchored while naming a sprouted ether near the pane edge", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 250 },
+  });
+  const bonds = () => canvas.locator("[data-canvas-layer] [data-bond] line");
+  const rightmost = () => bonds().evaluateAll(lines => lines.flatMap(line => {
+    const matrix = line.getScreenCTM();
+    return [[line.x1.baseVal.value, line.y1.baseVal.value], [line.x2.baseVal.value, line.y2.baseVal.value]]
+      .map(([x, y]) => new DOMPoint(x, y).matrixTransform(matrix)).map(({ x, y }) => [x, y]);
+  }).sort((a, b) => b[0] - a[0])[0]);
+  await tool("Ring");
+  await click(194, 48);
+  await countBonds(6);
+  await tool("Bond");
+  await page.mouse.click(...await rightmost());
+  await countBonds(7);
+  await tool("Oxygen (O)");
+  await page.mouse.click(...await rightmost());
+  const hydroxyl = canvas.getByText(/^(OH|HO)$/).first();
+  await hydroxyl.waitFor();
+  const hydrogen = await hydroxyl.evaluate(label => {
+    const glyph = [...label.querySelectorAll("tspan")].find(run => run.textContent === "H") || label;
+    const rect = glyph.getBoundingClientRect();
+    return [rect.x + rect.width / 2, rect.y + rect.height / 2];
+  });
+  await tool("Bond");
+  await page.mouse.move(...hydrogen);
+  const proposed = canvas.locator("[data-bond-hover-preview] line");
+  await proposed.waitFor();
+  const preview = await proposed.evaluate(line =>
+    ["x1", "y1", "x2", "y2"].map(key => line[key].baseVal.value));
+  await page.mouse.click(...hydrogen);
+  await countBonds(8);
+  const ether = await lineGeometry(canvas);
+  assert.deepEqual(ether.at(-1), preview);
+
+  await tool("Text");
+  const placement = await point([281, 108]);
+  await page.mouse.click(...placement);
+  const dialog = page.getByRole("dialog", { name: "Place caption", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  const actions = dialog.getByRole("group", { name: "Text formatting", exact: true });
+  const start = await field.boundingBox();
+  const initialActions = await actions.boundingBox();
+  const name = "Methoxycyclohexane";
+  for (const glyph of name) {
+    await page.keyboard.type(glyph);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const entry = await field.boundingBox();
+    near(entry.x, start.x, 1);
+    near(entry.y, start.y, 1);
+    const bar = await actions.boundingBox();
+    near(bar.x, initialActions.x, 1);
+    near(bar.y, initialActions.y, 1);
+  }
+  assert.equal(await field.textContent(), name);
+  await screenshot(page, "ether-caption-typing.png");
+  await dialog.getByRole("button", { name: "Place", exact: true }).click();
+  const label = canvas.getByText(name, { exact: true });
+  await label.waitFor();
+  const baseline = await label.evaluate(text => {
+    const position = new DOMPoint(Number(text.getAttribute("x")), Number(text.getAttribute("y")));
+    const screen = position.matrixTransform(text.getScreenCTM());
+    return [screen.x, screen.y];
+  });
+  baseline.forEach((value, axis) => near(value, placement[axis], 0.05));
+  assert.deepEqual(await lineGeometry(canvas), ether);
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label.waitFor();
+
+  const save = format => saveChainFixture(page, tools, "named-ether", format);
+  const file = tools.getByLabel("File", { exact: true });
+  // A native save can translate the whole figure onto a ChemDraw page.
+  const captionAnchor = async () => {
+    const position = await label.evaluate(text => ["x", "y"].map(key => Number(text.getAttribute(key))));
+    const [reference] = await lineGeometry(canvas);
+    return position.map((value, axis) => value - reference[axis]);
+  };
+  const anchor = await captionAnchor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const output = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await page.getByRole("status").getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(8);
+    await label.waitFor();
+    (await captionAnchor()).forEach((value, axis) => near(value, anchor[axis], 0.05));
+    assert.equal((await save("smiles")).buffer.toString().trim(), "COC1CCCCC1");
+  }
+});
+
+test("keep drawing coordinates steady when a compact caption opens and closes", async t => {
+  const { page, canvas, tool, click, countBonds } = await drawing(t, { viewport: { width: 280, height: 184 } });
+  await tool("Ring");
+  await click(86, 47);
+  await countBonds(6);
+  await tool("Text");
+  const original = await canvasMatrix(canvas);
+  async function watchLayout(compact) {
+    await canvas.evaluate((svg, compact) => {
+      const samples = [];
+      window.captionLayoutFrames = samples;
+      function sample() {
+        if (svg.closest(".molsketch-editor").hasAttribute("data-compact-inline-edit") === compact) {
+          const m = svg.querySelector("[data-canvas-layer]").getScreenCTM();
+          samples.push([m.a, m.b, m.c, m.d, m.e, m.f]);
+        }
+        if (samples.length < 3) requestAnimationFrame(sample);
+      }
+      requestAnimationFrame(sample);
+    }, compact);
+  }
+  async function compareFrames() {
+    await page.waitForFunction(() => window.captionLayoutFrames?.length === 3);
+    const frames = await page.evaluate(() => window.captionLayoutFrames);
+    for (const matrix of frames) matrix.forEach((value, i) => near(value, original[i], 0.02));
+  }
+  await watchLayout(true);
+  await click(207, 73);
+  const dialog = page.getByRole("dialog", { name: "Place caption", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  await field.fill("Sample");
+  await compareFrames();
+  await watchLayout(false);
+  await dialog.getByRole("button", { name: "Place", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  await compareFrames();
+  await canvas.getByText("Sample", { exact: true }).waitFor();
+});
+
 test("keep the controls and caret reachable when editing a long caption in a narrow window", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
     viewport: { width: 370, height: 535 },
