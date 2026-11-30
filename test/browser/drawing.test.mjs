@@ -13839,7 +13839,33 @@ test("keep a linked condition editable in a shallow pane with the drawing statio
   assert.equal(await canvas.getByText("Discard this draft", { exact: true }).count(), 0);
   await page.mouse.click(...at);
   const text = ["EtOH, H2O", "CaCO3", "23 °C", "Reflux for 12 h", "Cool to 5 °C", "Filter", "Rinse with MeOH", "Dry under vacuum"].join("\n");
-  await field.fill(text);
+  await field.evaluate((input, value) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", value);
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  }, text);
+  const visibleCaretOffset = () => field.evaluate(input => {
+    const selection = input.ownerDocument.getSelection();
+    if (!selection?.isCollapsed || !input.contains(selection.focusNode)) return null;
+    const caret = selection.getRangeAt(0).getBoundingClientRect();
+    const box = input.getBoundingClientRect();
+    if (!caret.height || caret.top < box.top || caret.bottom > box.bottom + 1) return null;
+    const prefix = input.ownerDocument.createRange();
+    prefix.selectNodeContents(input);
+    prefix.setEnd(selection.focusNode, selection.focusOffset);
+    return prefix.toString().length;
+  });
+  const waitForDraft = value => page.waitForFunction(value =>
+    document.querySelector(".caption-input")?.textContent === value, value);
+  await waitForDraft(text);
+  await page.locator("[data-compact-inline-edit]").waitFor();
+  assert.equal(await visibleCaretOffset(), text.length, "pasting the full condition reveals its final caret");
+  await field.press("ControlOrMeta+z");
+  await waitForDraft("");
+  await field.press("ControlOrMeta+Shift+z");
+  await waitForDraft(text);
+  assert.equal(await visibleCaretOffset(), text.length, "redo reveals the restored caret");
+  await screenshot(page, "short-pane-condition-pasted.png");
   await page.waitForFunction(() => {
     const button = document.querySelector('.caption-editor button[type="submit"]');
     if (!button || button.disabled) return false;
@@ -13947,6 +13973,14 @@ test("reach formula settings and atom properties in a shallow pane", async t => 
         .every(([x, y]) => node.contains(document.elementFromPoint(x, y)));
     }, await control.elementHandle());
   }
+  async function resizeInlinePane(size) {
+    await page.setViewportSize(size);
+    await page.waitForFunction(({ width, height }) => {
+      const canvas = document.querySelector("svg.canvas");
+      const status = document.querySelector(".editor-status").offsetHeight;
+      return canvas.clientWidth === width && status > 0 && canvas.clientHeight + status === height;
+    }, size);
+  }
 
   await tools.getByLabel("More text tools").click();
   await tool("Math formula");
@@ -13969,14 +14003,12 @@ test("reach formula settings and atom properties in a shallow pane", async t => 
   await checkControl(size);
   await checkControl(place);
   await tools.waitFor({ state: "hidden" });
-  await page.setViewportSize({ width: 430, height: 128 });
-  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight === 128);
+  await resizeInlinePane({ width: 430, height: 128 });
   await checkControl(size);
   await size.click();
   await size.fill("12");
   await screenshot(page, "short-pane-math-edit.png");
-  await page.setViewportSize(shallow);
-  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight === 180);
+  await resizeInlinePane(shallow);
   await place.click();
   await math.waitFor({ state: "detached" });
   await tools.waitFor();
@@ -14015,8 +14047,7 @@ test("reach formula settings and atom properties in a shallow pane", async t => 
   assert.equal(await isotope.evaluate(text => getComputedStyle(text).opacity), "1");
   await checkControl(apply);
   await screenshot(page, "short-pane-atom-properties.png");
-  await page.setViewportSize(shallow);
-  await page.waitForFunction(() => document.querySelector("svg.canvas").clientHeight === 180);
+  await resizeInlinePane(shallow);
   await apply.click();
   await atom.waitFor({ state: "detached" });
   await waitForOrigin(origin);

@@ -53,6 +53,23 @@
         [focus-node focus-index] (text-point input focus)]
     (.setBaseAndExtent (.getSelection (.-ownerDocument input)) anchor-node anchor-index focus-node focus-index)))
 
+(defn- reveal-caret! [input]
+  (let [document (.-ownerDocument input)
+        height (.-clientHeight input)]
+    (when (and (identical? input (.-activeElement document))
+               (< height (.-scrollHeight input))
+               (str/blank? (.. input -style -transform)))
+      (let [selection (.getSelection document)]
+        (when (and (.-isCollapsed selection) (.contains input (.-focusNode selection)))
+          (let [caret (.getBoundingClientRect (.getRangeAt selection 0))
+                top (+ (.-top (.getBoundingClientRect input)) (.-clientTop input))
+                bottom (+ top height)
+                distance (cond
+                           (< (.-top caret) top) (- (.-top caret) top)
+                           (> (.-bottom caret) bottom) (- (.-bottom caret) bottom))]
+            (when (and distance (pos? (.-height caret)))
+              (set! (.-scrollTop input) (+ (.-scrollTop input) distance)))))))))
+
 (defn- span [document style zoom run]
   (let [span (.createElement document "span")
         {:keys [family bold? italic?]} (typography/font style run)
@@ -194,7 +211,8 @@
                (set! (.-current pending) nil)
                (set! (.-current restored) restore-range)
                (set! (.-current painted) signature)
-               (paint! input runs style zoom range protect-temperatures?)))))
+               (paint! input runs style zoom range protect-temperatures?)
+               (reveal-caret! input)))))
        js/undefined)
      #js [runs style zoom element restore-range protect-temperatures?])
     (react/createElement
