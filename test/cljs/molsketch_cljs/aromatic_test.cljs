@@ -305,9 +305,35 @@
       (is (empty? (native-circles (chemdraw/write edited))))
       (is (= (set (keys (:bonds benzene)))
              (set (keys (circular/marked-bond-presentations (cdxml/read (cdxml/write edited))))))))
-    (let [retained (native-circles (chemdraw/write imported))]
-      (is (= 1 (count retained)))
-      (is (= (geometry before) (geometry (first retained)))))))
+    (let [[host copy :as retained] (sort-by #(first (circular/native-point3 % 0x20d))
+                                           (native-circles (chemdraw/write imported)))]
+      (is (= 2 (count retained)))
+      (is (= (geometry before) (geometry host)))
+      (doseq [tag [0x20d 0x20e 0x20f]]
+        (is (= (v/translate [68 27] (circular/native-point3 before tag))
+               (circular/native-point3 copy tag)))))))
+
+(deftest joined-aromatic-circle-survives-native-resaves
+  (async done
+    (let [file "test/fixtures/native/joined-aromatic-circle"
+          documents [(chemdraw/read (cdx/read (fs/readFileSync (str file ".cdx"))))
+                     (cdxml/read (fs/readFileSync (str file ".cdxml") "utf8"))]]
+      (doseq [document documents
+              :let [tree (get-in document [:cdx-source :tree])
+                    fragments (filter #(= 0x8003 (:tag %)) (source/objects tree))
+                    [circle :as circles] (native-circles tree)
+                    [_ attrs] (printed-mark document)]]
+        (is (= [1 12 13 1] [(count fragments) (count (:nodes document)) (count (:bonds document)) (count circles)]))
+        (is (= [196 89] (circular/native-point3 circle 0x20d)))
+        (is (= [196 89 6.8600006103515625 1.25] (mapv attrs [:cx :cy :r :stroke-width])))
+        (is (= {128 6 1 7}
+               (into {} (frequencies (for [b (:children (first fragments)) :when (= 0x8005 (:tag b))]
+                                       (chemdraw/number-prop b 0x600 1)))))))
+      (-> (js/Promise.all (to-array (map chemistry/write-smiles documents)))
+          (.then (fn [smiles]
+                   (is (= ["c1ccc(C2CCCCC2)cc1" "c1ccc(C2CCCCC2)cc1"] (vec smiles)))
+                   (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
 
 (deftest native-resaves-retain-the-ink-and-orders-of-edited-circles
   (let [base "test/fixtures/native/native-aromatic-ink"

@@ -4,6 +4,8 @@ cases.json describes the permanent synthetic corpus. Every case has a checked-in
 
 The styled atom nickname controls are ChemDraw 18 re-saves. The CDX sheet covers zero through four attachments and checks the original elements, isotopes, charges, hydrogen counts and coordinates. The CDXML comes from the standalone label edit in the gallery. It checks all three styled text runs, the native text offset and the bonded nitrogen.
 
+The joined aromatic circle controls are ChemDraw 18 re-saves of the standalone copy-and-join walkthrough. Both check one connection table for cyclohexylbenzene, with six native aromatic orders and the original radius and line width of the benzene circle.
+
 Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge, radical and explicit-H labels; Helvetica/Arial typography; styled and multiline captions; bond orders and stereo displays; E/Z isomers; aromatic, fused, spiro and bridged rings; crowded polyols and a steroid framework; disconnected ions; compact and large styles; and several arrow families.
 
 The cyclohexanone oxime fixture starts with one previewed bond on blank canvas. The walkthrough attaches the ring, copies the whole molecule twice, edits the products and links the arrows. Its expected render records the shared ketone and the two condition sides. The browser checks the 22 bonds and both reaction SMILES after editable SVG, CDX and CDXML reopens.

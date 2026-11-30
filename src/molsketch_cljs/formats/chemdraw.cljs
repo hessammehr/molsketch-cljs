@@ -1963,9 +1963,10 @@
 
 (def ^:private fragment-styles (into #{0x301 0x302} (vals geometry-styles)))
 
-(defn plain-connection-table? [{:keys [properties children xml]}]
+(defn- editable-connection-table? [{:keys [properties children xml]} circles]
   (and (every? (into fragment-styles [0xa 0x204 0x501]) (keys properties))
-       (every? #(#{0x8004 0x8005} (:tag %)) children)
+       (every? (fn [{:keys [tag id]}]
+                 (or (#{0x8004 0x8005} tag) (and (= 0x8007 tag) (contains? circles id)))) children)
        (every? #{"id" "Z" "BoundingBox" "Absolute" "color" "bgcolor" "BondLength" "BondSpacing" "BondSpacingAbs"
                  "LineWidth" "BoldWidth" "MarginWidth" "HashSpacing"} (keys (:attrs xml)))
        (not-any? #(and (map? %) (not (contains? % :object))) (:children xml))))
@@ -1996,7 +1997,7 @@
                       (when (= 0x8003 (:tag fragment)) (:id fragment)))))))
         (:bonds baseline)))
 
-(defn- split-cut-fragments [tree document baseline cut-ids reaction-steps]
+(defn- split-cut-fragments [tree document baseline cut-ids reaction-steps circles]
   (if (empty? cut-ids) tree
     (let [index (fn [components] (into {} (for [ids components, :let [head (apply min ids)], id ids] [id head])))
           before (index (m/components baseline))
@@ -2011,18 +2012,23 @@
                            (source/objects tree))
           last-id (volatile! (max (m/next-id document) (source/maximum-id tree)))
           skipped (volatile! #{})
-          part (fn [{:keys [tag id]}]
-                 (after (case tag
-                          0x8004 id
-                          0x8005 (first (m/ends (get-in document [:bonds id])))
-                          nil)))]
+          bond-part (fn [id] (after (first (m/ends (get-in document [:bonds id])))))
+          part (fn [first-part {:keys [tag id]}]
+                 (case tag
+                   0x8004 (after id)
+                   0x8005 (bond-part id)
+                   ;; Keep the ring's source artwork available to the circle
+                   ;; writer, which removes it if the ring no longer survives.
+                   0x8007 (when-let [ring (circles id)]
+                            (or (some bond-part (sort ring)) first-part))
+                   nil))]
       (letfn [(split [fragment]
                 (let [atoms (keep #(when (= 0x8004 (:tag %)) (:id %)) (:children fragment))
                       original (set (keep before atoms))
                       parts (set (keep after atoms))]
                   (if (and (= 1 (count original)) (< 1 (count parts)))
-                    (let [tables (group-by part (:children fragment))]
-                      (if (and (plain-connection-table? fragment) (not (referenced (:id fragment)))
+                    (let [tables (group-by (partial part (apply min parts)) (:children fragment))]
+                      (if (and (editable-connection-table? fragment circles) (not (referenced (:id fragment)))
                                (= parts (set (keys tables))))
                         (let [fragment (clear-fragment-bounds fragment)]
                           (map-indexed (fn [index [_ children]]
@@ -2055,7 +2061,7 @@
                                source-children))))
             tags)))
 
-(defn coalesce-joined-fragments [tree document baseline targets]
+(defn coalesce-joined-fragments [tree document baseline targets circles]
   (reduce
    (fn [tree component]
      (if-let [target (first (sort (filter targets component)))]
@@ -2066,7 +2072,7 @@
          (cond
            (< (count paths) 2) tree
            (and host (every? #(= (pop host) (pop %)) paths)
-                (every? #(and (plain-connection-table? %)
+                (every? #(and (editable-connection-table? % circles)
                               (redundant-fragment-styles? % different baseline)) fragments))
            (let [incoming (mapv #(get-in tree %) (sort (disj paths host)))
                  remove-ids (set (map :id incoming))
@@ -2294,8 +2300,6 @@
   ;; ChemDraw can re-interpret the written label on open. Its spelling must
   ;; agree with the element-list property, including the inclusion/exclusion flag.
   (let [document (-> document drawing/with-literal-query-labels m/retain-tetrahedral-orders show-linear-double-centres)
-        ;; The merged baseline includes copies at their new positions.
-        circle-baseline (get-in document [:cdx-source :baseline])
         document (cond-> document
                    (get-in document [:cdx-source :tree]) (update-in [:cdx-source :tree] stereo/normalize-tree))
         document (cond-> (imported-sources document) binary? project-binary-captions)
@@ -2309,6 +2313,7 @@
                          :projected-arrows (or projected-arrows #{}))
         tree (:tree resources)
         baseline (or baseline m/blank)
+        circles (set/map-invert aromatic-graphics)
         cut-ids (cut-fragment-ids tree document baseline)
         tree (cond-> (patch-geometry-style tree (:style baseline) (:style document))
                (not= (get-in baseline [:style :color]) (get-in document [:style :color]))
@@ -2364,11 +2369,11 @@
         tree (source/restrict-tree tree baseline present partial? retained-steps)
         tree (alternatives/write-frames tree baseline document)
         tree (move-bracket-graphics tree baseline document)
-        tree (split-cut-fragments tree document baseline cut-ids modelled-steps)
-        tree (if (seq joined) (coalesce-joined-fragments tree document baseline joined) tree)]
+        tree (split-cut-fragments tree document baseline cut-ids modelled-steps circles)
+        tree (if (seq joined) (coalesce-joined-fragments tree document baseline joined circles) tree)]
     (-> (reactions/write-schemes (alternatives/write-definitions tree document) document (:schemes baseline)
                                  #(layout/write-groups % (:groups baseline) (:groups document) present))
-        (circular/write-circles document #(color-id resources %) aromatic-graphics circle-baseline)
+        (circular/write-circles document #(color-id resources %) aromatic-graphics baseline)
         (stereo/write-memberships document)
         (write-stereo-labels document annotations resources)
         (write-cip-labels document baseline descriptors resources)

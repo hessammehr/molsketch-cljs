@@ -178,15 +178,17 @@
            (< 6.95 r 7.05)
            (> (apply min clearances) (* 0.995 (apply max clearances)))))))
 
-(defn- source-geometry? [document baseline {:keys [boundary shape]} original]
-  ;; ChemDraw can reinterpret these bonds after even a small geometry change.
-  (and original baseline
-       (= (m/aromatic-signature baseline boundary) (m/aromatic-signature document boundary))
-       (let [points (positions document boundary)]
-         (when (= points (positions baseline boundary))
-           (when-let [radius (match-circle {:points points} original)]
-             (and (< (abs (- radius (:r shape))) 0.01)
-                  (< (v/distance (native-point3 original 0x20d) [(:cx shape) (:cy shape)]) 0.01)))))))
+(defn- source-geometry? [document baseline {:keys [boundary bonds shape]} original]
+  ;; Only compare the unchanged aromatic ring. An external single bond
+  ;; may have been added or removed after the source circle was recorded.
+  (when (and original baseline)
+    (let [signature #(m/aromatic-signature (update % :bonds select-keys bonds) boundary)
+          points (positions document boundary)]
+      (when (and (= points (positions baseline boundary))
+                 (= (signature baseline) (signature document)))
+        (when-let [radius (match-circle {:points points} original)]
+          (and (< (abs (- radius (:r shape))) 0.01)
+               (< (v/distance (native-point3 original 0x20d) [(:cx shape) (:cy shape)]) 0.01)))))))
 
 (defn- circle-object [id attrs color-id original retain-geometry?]
   (let [{:keys [cx cy r stroke stroke-width]} attrs

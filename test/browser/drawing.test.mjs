@@ -30628,6 +30628,109 @@ test("join two native molecules with one bond and save one editable connection t
   assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), ["C1CCCCC1", "c1ccccc1"]);
 });
 
+test("copy, join and split a native molecule with an aromatic circle", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const parse = input => new DOMParser().parseFromString(input.toString(), "application/xml");
+  const save = (name, format, selection = false) => saveChainFixture(page, tools, name, format, selection);
+  const ring = canvas.locator("circle[data-delocalized]");
+  const open = async (input, count) => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(count);
+  };
+  const source = parse(await readFile(new URL("../fixtures/native/native-aromatic-ink.cdxml", import.meta.url)));
+  const sourcePage = source.getElementsByTagName("page")[0];
+  const nativeBenzene = sourcePage.getElementsByTagName("fragment")[0];
+  for (const child of [...sourcePage.childNodes]) sourcePage.removeChild(child);
+  sourcePage.appendChild(nativeBenzene);
+  await open({ name: "native-benzene-circle.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from(new XMLSerializer().serializeToString(source)) }, 6);
+  await ring.waitFor({ state: "attached" });
+  const [radius, width, colour] = await ring.evaluate(mark =>
+    [mark.r.baseVal.value, Number(mark.getAttribute("stroke-width")), mark.getAttribute("stroke")]);
+  await canvas.press("ControlOrMeta+a");
+  const selected = await save("copied-native-benzene-circle", "cdxml", true);
+  assert.equal(parse(selected.buffer).getElementsByTagName("graphic").length, 1);
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await tool("Ring");
+  await click(685, 310);
+  await countBonds(6);
+  await open(await save("circle-join-host", "cdxml"), 6);
+  const [clientX, clientY] = await point([350, 310]);
+  await canvas.evaluate((element, { content, clientX, clientY }) => {
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File([content], "copied-native-benzene-circle.cdxml", { type: "application/xml" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true, clientX, clientY }));
+  }, { content: selected.buffer.toString(), clientX, clientY });
+  await countBonds(12);
+  await ring.waitFor({ state: "attached" });
+  const split = parse((await save("separate-native-circle", "cdxml")).buffer);
+  const tables = [...split.getElementsByTagName("fragment")];
+  assert.equal(tables.length, 2);
+  const points = fragment => Array.from(fragment.getElementsByTagName("n"), n => n.getAttribute("p").split(/\s+/).map(Number))
+    .sort(([x], [y]) => x - y);
+  const [left, right] = tables.map(points).sort((a, b) => a[0][0] - b[0][0]);
+  const ends = [left.at(-1), right[0]];
+  const screen = ([x, y]) => canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+    return [p.x, p.y];
+  }, [x, y]);
+  await tool("Bond");
+  await page.mouse.move(...await screen(ends[0]));
+  await page.mouse.down();
+  await page.mouse.move(...await screen(ends[1]), { steps: 5 });
+  await page.mouse.up();
+  await countBonds(13);
+  const checked = async (count, fragmentCount) => {
+    const saved = await save(fragmentCount === 1 ? "joined-native-circle" : "split-native-circle", "cdxml");
+    const xml = parse(saved.buffer);
+    const fragments = [...xml.getElementsByTagName("fragment")];
+    assert.equal(fragments.length, fragmentCount, "Each molecule should have one native connection table");
+    assert.equal(xml.getElementsByTagName("b").length, count);
+    for (const fragment of fragments) {
+      const ids = new Set(Array.from(fragment.getElementsByTagName("n"), n => n.getAttribute("id")));
+      for (const b of fragment.getElementsByTagName("b")) assert.ok(ids.has(b.getAttribute("B")) && ids.has(b.getAttribute("E")));
+    }
+    const circles = [...xml.getElementsByTagName("graphic")].filter(oval => oval.getAttribute("OvalType") === "Circle");
+    assert.equal(circles.length, 1);
+    const aromaticBonds = [...circles[0].parentNode.getElementsByTagName("b")].filter(b => b.getAttribute("Order") === "1.5");
+    assert.equal(aromaticBonds.length, 6);
+    const [r, w, stroke] = await ring.evaluate(mark =>
+      [mark.r.baseVal.value, Number(mark.getAttribute("stroke-width")), mark.getAttribute("stroke")]);
+    near(r, radius, 0.0002);
+    near(w, width, 0.0002);
+    assert.equal(stroke, colour);
+    return saved;
+  };
+  const joined = await checked(13, 1);
+  const identity = "c1ccc(C2CCCCC2)cc1";
+  assert.equal((await save("joined-native-circle", "smiles")).buffer.toString().trim(), identity);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+  await checked(12, 2);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(13);
+  await screenshot(page, "joined-native-circle.png");
+  for (const output of [joined, await save("joined-native-circle", "cdx"), await save("joined-native-circle", "svg")]) {
+    await open(output, 13);
+    await checked(13, 1);
+    assert.equal((await save("joined-native-circle", "smiles")).buffer.toString().trim(), identity);
+  }
+  await tool("Select");
+  const middle = ends[0].map((value, i) => (value + ends[1][i]) / 2);
+  await page.mouse.move(...await screen(middle));
+  await canvas.press("Delete");
+  await countBonds(12);
+  await checked(12, 2);
+  assert.equal((await save("split-native-circle", "smiles")).buffer.toString().trim(), "C1CCCCC1.c1ccccc1");
+});
+
 test("join molecules dropped from differently styled ChemDraw drawings", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
