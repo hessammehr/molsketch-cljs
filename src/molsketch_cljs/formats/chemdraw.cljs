@@ -23,6 +23,7 @@
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
+            [molsketch-cljs.formats.cdx-literal-labels :as literal-labels]
             [molsketch-cljs.formats.cdx-mol-data :as mol-data]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reaction-routes :as routes]
@@ -764,12 +765,14 @@
       :message (str "The source contains " description ". CDX/CDXML retain it; MOL/SMILES conversion is not yet supported.")})))
 
 (defn read [tree]
-  (let [tree (circular-artwork/restore tree (color-table tree)
+  (let [native-id (source/maximum-id tree)
+        tree (literal-labels/restore tree)
+        tree (circular-artwork/restore tree (color-table tree)
                                       (coord-prop tree 0x807 (:line-width m/reference-style)))
         {:keys [tree aliases]} (chords/restore tree)
         tree (bold-stroke/recognize (stereo/normalize-tree (reactions/redirect-arrows tree aliases)))
         fonts (font-table tree) colors (color-table tree)
-        source-id (atom (reduce max 0 (map :id (tree-seq #(seq (:children %)) :children tree))))
+        source-id (atom (max native-id (source/maximum-id tree)))
         fresh-id #(swap! source-id inc)
         style (document-style tree fonts colors)
         bracket-lips (bracket-format/read-lips tree)
@@ -1735,12 +1738,14 @@
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
                       (seq (spacing/point-bonds document)) (seq (near-chemistry-ovals document))
                       (label-margins/custom? document)
+                      (seq (literal-labels/candidates document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
                (write-for-transfer document nil circles?))]
     (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
                          (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
-                         (mol-annotation-warnings document) (labels/warnings document) (curve-warnings document)
+                         (mol-annotation-warnings document) (labels/warnings document) (literal-labels/warnings document tree)
+                         (curve-warnings document)
                          (source/definition-warnings tree) (drawing/artwork-placeholder-notice document)))
       (:rebased-page? tree) (conj page-origin-notice)
       (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
@@ -2680,6 +2685,7 @@
                  (project-arrow-curves document curves)
                  (project-reaction-chords document)
                  (label-margins/project document)
+                 (literal-labels/project document)
                  (fit-transfer-page document))
         tree (if (and (:xml-original tree) (identical? tree (get-in document [:cdx-source :tree])))
                tree

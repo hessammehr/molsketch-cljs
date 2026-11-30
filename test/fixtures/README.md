@@ -2,6 +2,8 @@
 
 cases.json describes the permanent synthetic corpus. Every case has a checked-in SVG in expected/. The tests compare the complete rendered artwork, check finite geometry, and exercise editable SVG and CDX structure-count round trips. SMILES cases also check stereochemical identity. These run under **npm test**, including CI, without installed fonts or a browser.
 
+The styled atom nickname controls are ChemDraw 18 re-saves. The CDX sheet covers zero through four attachments and checks the original elements, isotopes, charges, hydrogen counts and coordinates. The CDXML comes from the standalone label edit in the gallery. It checks all three styled text runs, the native text offset and the bonded nitrogen.
+
 Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge, radical and explicit-H labels; Helvetica/Arial typography; styled and multiline captions; bond orders and stereo displays; E/Z isomers; aromatic, fused, spiro and bridged rings; crowded polyols and a steroid framework; disconnected ions; compact and large styles; and several arrow families.
 
 The cyclohexanone oxime fixture starts with one previewed bond on blank canvas. The walkthrough attaches the ring, copies the whole molecule twice, edits the products and links the arrows. Its expected render records the shared ketone and the two condition sides. The browser checks the 22 bonds and both reaction SMILES after editable SVG, CDX and CDXML reopens.

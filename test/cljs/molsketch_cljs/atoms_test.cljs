@@ -7,6 +7,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.molfile :as molfile]
@@ -16,6 +17,66 @@
             ["fs" :as fs]))
 
 (defn text-of [document id] (apply str (map :text (drawing/atom-runs document id))))
+
+(deftest literal-atom-nicknames-keep-the-atom-and-reopen-as-a-normal-label
+  (let [pos [140 120]
+        peers [[120 120] [140 95] [165 120] [140 145]]
+        runs [{:text "Marker" :face 2 :font "Helvetica" :size 10}
+              {:text "2" :face 32 :font "Helvetica" :size 10}
+              {:text "-B" :face 1 :font "Arial" :size 12 :color "#3B7D87"}]
+        chemistry #(select-keys % atoms/chemical-keys)]
+    (doseq [degree (range 5)
+            :let [node {:pos pos :elem :N :charge 1 :isotope 15 :hydrogen-count (- 4 degree)
+                        :label "Marker2-B" :label-runs runs :label-pos [136 123.6] :label-anchor :start}
+                  nodes (into {1 node} (map-indexed (fn [i p] [(+ i 2) {:pos p :elem :C}])) (take degree peers))
+                  source (reduce #(m/connect %1 1 %2) (assoc m/blank :nodes nodes) (range 2 (+ 2 degree)))
+                  binary (-> source chemdraw/write-binary cdx/read)
+                  nickname (first (filter #(and (= 1 (:id %)) (= 0x8004 (:tag %))) (source/objects binary)))
+                  fragment (first (filter #(= 0x8003 (:tag %)) (:children nickname)))
+                  attachments (filter #(= 12 (chemdraw/number-prop % 0x400 0)) (:children fragment))]]
+      (is (= 4 (chemdraw/number-prop nickname 0x400 0)))
+      (is (= degree (count attachments)))
+      (doseq [reopened [(chemdraw/read binary) (-> source cdxml/write-for-transfer cdxml/read)]
+              :let [atom (get-in reopened [:nodes 1])]]
+        (is (= (chemistry node) (chemistry atom)))
+        (is (= pos (:pos atom)))
+        (is (nil? (:abbreviation atom)))
+        (is (= "Marker2-B" (:label atom)))
+        (is (= (mapv :face runs) (mapv :face (:label-runs atom))))
+        (is (= degree (count (:bonds reopened))))
+        (is (> (m/next-id reopened) (source/maximum-id binary))))
+      (when (= 1 degree)
+        (let [without-marker (update nickname :children #(filterv (fn [child] (not= 0x8011 (:tag child))) %))
+              ordinary (chemdraw/read (update-in binary [:children 0 :children 0 :children]
+                                                  #(mapv (fn [child] (if (= 1 (:id child)) without-marker child)) %)))]
+          (is (some? (get-in ordinary [:nodes 1 :abbreviation])) "An ordinary native nickname remains an abbreviation"))))))
+
+(deftest chemdraw-resaved-literal-atom-nicknames
+  (let [file "test/fixtures/native/styled-atom-nicknames.cdx"
+        {:keys [nodes bonds]} (chemdraw/read (cdx/read (fs/readFileSync file)))
+        controls [[21 "Free2-B" :O 18 nil [130 100] 2]
+                  [41 "One2-B" :N 15 1 [295 100] 3]
+                  [61 "Two2-B" :N 15 1 [130 205] 2]
+                  [81 "Three2-B" :N 15 1 [295 205] 1]
+                  [101 "Four2-B" :N 15 1 [130 310] 0]]]
+    (is (= 15 (count nodes)))
+    (is (= 10 (count bonds)))
+    (doseq [[degree [id label elem isotope charge pos h]] (map-indexed vector controls)
+            :let [node (nodes id)]]
+      (is (= [label elem isotope charge pos h nil]
+             ((juxt :label :elem :isotope :charge :pos :hydrogen-count :abbreviation) node)))
+      (is (= (set (range (inc id) (+ id 1 degree)))
+             (into #{} (comp (map :nodes) (filter #(contains? % id)) (map #(first (disj % id)))) (vals bonds))))))
+  (let [file "test/fixtures/native/edited-styled-atom-nickname.cdxml"
+        {:keys [nodes bonds]} (cdxml/read (fs/readFileSync file "utf8"))
+        atom (nodes 4)]
+    (is (= [2 1] [(count nodes) (count bonds)]))
+    (is (= ["Marker2-B" :N 2 nil [118 50]]
+           ((juxt :label :elem :hydrogen-count :abbreviation :pos) atom)))
+    (is (= [["Marker" "Helvetica" 2 10] ["2" "Helvetica" 32 10] ["-B" "Arial" 1 12]]
+           (mapv (juxt :text :font :face :size) (:label-runs atom))))
+    (is (= "#3a7c86" (get-in atom [:label-runs 2 :color])))
+    (is (= [113.83 54.29] (mapv #(/ (js/Math.round (* % 100)) 100) (:label-pos atom))))))
 
 (deftest number-atoms-retains-chemistry-and-uses-the-supplied-order
   (let [[document a] (m/add-atom m/blank [30 30] {:elem :O :isotope 18 :atom-map 7 :atom-number-hidden? true})

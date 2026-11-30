@@ -1,6 +1,5 @@
 (ns molsketch-cljs.formats.cdx-label-alignment
   (:require [clojure.string :as str]
-            [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.model :as m]
@@ -130,11 +129,8 @@
     (visit tree)))
 
 (defn warnings [document]
-  (cond-> []
-    (some (partial alignment document) (keys (:nodes document)))
-    (conj "ChemDraw can reflow stacked atom labels. Molsketch restores the saved orientation when the formula and bond directions match. SVG keeps the displayed layout.")
-    (some atoms/literal-label-runs (vals (:nodes document)))
-    (conj "ChemDraw can discard an atom's identity behind a custom label and move its text. Editable SVG keeps the atom and label.")))
+  (when (some (partial alignment document) (keys (:nodes document)))
+    ["ChemDraw can reflow stacked atom labels. Molsketch restores the saved orientation when the formula and bond directions match. SVG keeps the displayed layout."]))
 
 (defn centre-warning [document]
   (let [nodes (:nodes document)]

@@ -43240,12 +43240,15 @@ test("edit a styled imported atom label without losing its runs or element", asy
   assert.ok(original[1].y > original[0].y, "The imported 2 is a subscript");
   assert.notDeepEqual(original[0].type, original[2].type);
   const save = format => saveChainFixture(page, tools, "edited-styled-site", format);
-  const chemdrawNotice = status.getByText(/ChemDraw can discard an atom's identity behind a custom label/);
+  const chemdrawNotice = status.getByText(/Custom atom labels use editable ChemDraw nicknames/);
   const checkNitrogen = async () => {
     const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
     const atom = [...xml.getElementsByTagName("n")].find(node => /^(Probe|Marker)/.test(node.textContent.trim()));
     assert.ok(atom, "The atom still has its custom label");
-    assert.deepEqual([atom.getAttribute("Element"), atom.getAttribute("NumHydrogens")], ["7", "2"]);
+    assert.equal(atom.getAttribute("NodeType"), "Nickname");
+    const fragment = atom.getElementsByTagName("fragment")[0];
+    const embeddedAtom = [...fragment.getElementsByTagName("n")].find(node => node.getAttribute("Element") === "7");
+    assert.equal(embeddedAtom?.getAttribute("NumHydrogens"), "2");
     assert.deepEqual(atom.getAttribute("p").split(/\s+/).map(Number), [118, 50]);
     const origin = atom.getElementsByTagName("t")[0].getAttribute("p").split(/\s+/).map(Number);
     near(origin[0], 115, 0.001);
@@ -45026,7 +45029,7 @@ test("edit an existing isotope formula directly and keep atom properties in sync
   assert.equal(await entry.inputValue(), "17OH");
   await entry.press("ControlOrMeta+a");
   await page.keyboard.insertText("¹⁷OH");
-  assert.equal(await entry.inputValue(), "¹⁷OH");
+  await page.waitForFunction(() => document.activeElement.value === "¹⁷OH");
   await dialog.getByRole("button", { name: "Atom properties", exact: true }).click();
   const mass = dialog.getByRole("textbox", { name: "Isotope mass", exact: true });
   await mass.fill("17.5");

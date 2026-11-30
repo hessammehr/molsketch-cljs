@@ -15,6 +15,7 @@
             [molsketch-cljs.formats.cdx-double-position :as double-position]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
+            [molsketch-cljs.formats.cdx-literal-labels :as literal-labels]
             [molsketch-cljs.formats.cdx-mol-data :as mol-data]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reactions :as reactions]
@@ -141,6 +142,7 @@
                                                                       (double-position/tag-name? value)
                                                                       (bracket-format/tag-name? value)
                                                                       (labels/tag-name? value)
+                                                                      (literal-labels/tag-name? value)
                                                                       (label-margins/tag-name? value)
                                                                       (spacing/tag-name? value)
                                                                       (chords/tag-name? value)
@@ -288,6 +290,7 @@
                                                          (double-position/tag-bytes? data)
                                                          (bracket-format/tag-bytes? data)
                                                          (labels/tag-bytes? data)
+                                                         (literal-labels/tag-bytes? data)
                                                          (label-margins/tag-bytes? data)
                                                          (spacing/tag-bytes? data)
                                                          (chords/tag-bytes? data)
@@ -382,7 +385,8 @@
     (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document) (chemdraw/radical-warnings document)
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings document tree)
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
-                         (chemdraw/mol-annotation-warnings document) (labels/warnings document) (chemdraw/curve-warnings document)
+                         (chemdraw/mol-annotation-warnings document) (labels/warnings document)
+                         (literal-labels/warnings document tree) (chemdraw/curve-warnings document)
                          (source-tree/definition-warnings tree) (drawing/artwork-placeholder-notice document)))
       (:rebased-page? tree) (conj chemdraw/page-origin-notice)
       (some changed-run-metadata? objects)
