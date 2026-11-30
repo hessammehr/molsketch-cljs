@@ -14,6 +14,8 @@ Drag the **SVG** row under **Save** or **Save selection** to an editor that acce
 
 Shift-click individual bonds to transfer just those strokes and their endpoints. The transform frame keeps those strokes highlighted. A marquee around atoms includes the bonds between the enclosed atoms.
 
+Copying or saving a selection from a ChemDraw drawing keeps metadata attached to the selected artwork. Source-document and page names, author fields and comments are carried by the whole drawing. [ChemDraw document properties](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/Document.htm)
+
 Choose **PDF**, then **Print / PDF** for the drawing or **Print selection / PDF** for selected artwork. **⌘/Ctrl-P** prints the selection or the whole drawing when nothing is selected. Choose **Save as PDF** in the browser’s print dialog.
 
 ## Place artwork in other apps

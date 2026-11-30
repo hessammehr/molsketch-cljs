@@ -21092,6 +21092,60 @@ test("navigate File and save a ring selection using only menu keys", async t => 
   assert.equal((await saveChainFixture(page, tools, "keyboard-selected-benzene", "smiles")).buffer.toString().trim(), "c1ccccc1");
 });
 
+test("transfer selected native chemistry with just its own annotations", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const input = tools.locator("input[type=file]");
+  const name = "annotated-drawing.cdxml";
+  const source = `<?xml version="1.0" encoding="UTF-8"?>
+    <!--source-context-note-->
+    <CDXML CreationUserName="source-author" Comment="source-document-note">
+      <page id="10" Name="source-page">
+        <fragment id="20" Comment="selected-fragment-note">
+          <n id="21" p="30 45"/><n id="22" p="54 45" Element="8"/>
+          <b id="23" B="21" E="22" Order="1"/>
+        </fragment>
+        <fragment id="30" Comment="other-fragment-note">
+          <n id="31" p="108 45"/><n id="32" p="132 45"/>
+          <b id="33" B="31" E="32" Order="1"/>
+        </fragment>
+      </page>
+    </CDXML>`;
+  const excluded = ["source-context-note", "source-author", "source-document-note", "source-page", "other-fragment-note"];
+  await file.click();
+  await input.setInputFiles({ name, mimeType: "application/xml", buffer: Buffer.from(source) });
+  await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+  await countBonds(2);
+  const whole = await saveChainFixture(page, tools, "annotated-drawing", "cdxml");
+  for (const marker of excluded) assert.ok(whole.buffer.toString().includes(marker), marker);
+  const bond = canvas.locator("[data-bond] line").first();
+  const midpoint = await bond.evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...midpoint, { button: "right" });
+  await page.getByRole("menuitem", { name: "Select molecule", exact: true }).click();
+  const permissions = browser.browserType().name() === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
+  await page.context().grantPermissions(permissions);
+  await file.click();
+  await tools.getByLabel("Copy selection", { exact: true }).hover();
+  await tools.getByRole("button", { name: "ChemDraw", exact: true }).click();
+  await status.getByText(/^CDXML copied\./).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  const saved = await saveChainFixture(page, tools, "annotated-selection", "svg", true);
+  for (const payload of [copied, saved.buffer.toString()]) {
+    assert.ok(payload.includes("selected-fragment-note"));
+    for (const marker of excluded) assert.ok(!payload.includes(marker), marker);
+  }
+  await file.click();
+  await input.setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(1);
+  assert.equal((await saveChainFixture(page, tools, "annotated-selection", "smiles")).buffer.toString().trim(), "CO");
+});
+
 test("take a diagonal pointer path to copy and save a selected reaction route", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, countBonds } = session;

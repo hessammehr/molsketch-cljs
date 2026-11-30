@@ -870,6 +870,40 @@
     (is (= #{4 5} (set (map :id (tagged tree 0x8004)))))
     (is (no-dangling-references? tree))))
 
+(deftest native-selection-keeps-object-metadata-without-source-document-provenance
+  (let [original (str "<!--before-source--><?source-meta after-prolog?>"
+                      (-> complex-source
+                          (str/replace "<CDXML" "<CDXML CreationUserName='source-author' Comment='source-comment'")
+                          (str/replace "<page id='100'" "<page id='100' Name='source-page' Comment='page-comment'")
+                          (str/replace "<fragment id='20'" "<fragment id='20' Comment='selected-fragment'"))
+                      "<!--after-source-->")
+        document (cdxml/read original)
+        selection #{[:nodes 4] [:nodes 5]}
+        full-save (-> document (m/style-items #{[:bonds 6]} {:line-width 1.2}) cdxml/write)
+        source-markers ["before-source" "after-prolog" "source-author" "source-comment"
+                        "source-page" "page-comment" "after-source" "unselected-payload"]]
+    (is (= original (cdxml/write document)))
+    (is (every? #(str/includes? full-save %) source-markers))
+    (doseq [items [selection (m/all-items document)]]
+      (let [selected (m/copy-document document items)
+            outputs [(cdxml/write-for-transfer selected) (native/write selected) (svg/write selected)]]
+        (doseq [output outputs]
+          (is (str/includes? output "selected-fragment"))
+          (is (not-any? #(str/includes? output %) source-markers)))))
+    (let [original-tree (get-in document [:cdx-source :tree])
+          author (into [0 0] (text/utf8 "binary-author"))
+          binary (-> (assoc-in original-tree [:properties 0x1] author)
+                     cdx/write cdx/read chemdraw/read)
+          kept (-> binary (m/copy-document selection) chemdraw/write-binary cdx/read)
+          restored (chemdraw/read kept)]
+      (is (= author (get-in (chemdraw/write binary) [:properties 0x1])))
+      (is (not-any? (:properties kept) [0x1 0x9]))
+      (is (not-any? (:properties (first (tagged kept 0x8001))) [0x8 0x9]))
+      (is (= (into [0 0] (text/utf8 "selected-fragment")) (get-in (first (tagged kept 0x8003)) [:properties 0x9])))
+      (is (= #{4 5} (set (keys (:nodes restored)))))
+      (is (= #{6} (set (keys (:bonds restored)))))
+      (is (= (:style document) (:style restored))))))
+
 (deftest local-reference-composition
   (when-let [path (.-MOLSKETCH_REFERENCE_CDX js/process.env)]
     (let [document (-> (fs/readFileSync path) cdx/read chemdraw/read)

@@ -107,6 +107,21 @@
        (#{0 1} (cdx/integer (get properties 0x400 [0]) false))
        (= 7 (cdx/integer (get properties 0x430 [0]) false))))
 
+(def ^:private provenance-fields
+  {0x1 "CreationUserName" 0x2 "CreationDate" 0x3 "CreationProgram"
+   0x4 "ModificationUserName" 0x5 "ModificationDate" 0x6 "ModificationProgram"
+   0x8 "Name" 0x9 "Comment"})
+
+(defn- without-document-provenance [object]
+  (cond-> (-> object
+              (dissoc :xml-original :xml-surrounding)
+              (update :properties #(apply dissoc % (keys provenance-fields))))
+    (:xml object)
+    (update :xml (fn [xml]
+                   (-> xml
+                       (update :attrs #(apply dissoc % (vals provenance-fields)))
+                       (update :properties #(apply dissoc % (keys provenance-fields))))))))
+
 (defn restrict-tree
   "Select visible source paths and their owned subtrees. Retain complete source
   contexts and referenced metadata. Modelled steps can have their roles patched."
@@ -135,7 +150,8 @@
                 (let [descendants (below path) item (get paths path)
                       complete? (and (seq descendants) (set/subset? descendants kept))
                       retained? (seq (set/intersection descendants kept))
-                      linked-graphic? (and (bracket-graphic? object) (linked-graphics (:id object)))]
+                      linked-graphic? (and (bracket-graphic? object) (linked-graphics (:id object)))
+                      scoped-wrapper? (and partial? (#{0x8000 0x8001} (:tag object)))]
                   (when (and partial? retained? (not complete?))
                     (vswap! incomplete conj (:id object)))
                   (cond
@@ -145,8 +161,10 @@
                         (and (not partial?) (empty? descendants)))
                     (cond-> (update object :children
                                     #(vec (keep-indexed (fn [i child] (slice child (conj path :children i) (or complete? full?))) %)))
-                      (and (:xml object) partial? (not full?) (not complete?)
-                           (not linked-graphic?) (not (bracket-parts (:tag object))))
+                      scoped-wrapper? without-document-provenance
+                      (and (:xml object) partial?
+                           (or scoped-wrapper?
+                               (and (not full?) (not complete?) (not linked-graphic?) (not (bracket-parts (:tag object))))))
                       (update-in [:xml :children]
                                  #(filterv (fn [child] (or (contains? child :object)
                                                           (#{"fonttable" "colortable"} (:name child))))
