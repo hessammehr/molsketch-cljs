@@ -350,25 +350,28 @@
                           (choose (fn [] (swap! app-state editor/add-branches atom (.-altKey event))) false))}
      "Add branches"]))
 
+(defn- selection-preview-attrs [app-state items]
+  (let [preview! (fn [items]
+                   (swap! app-state #(cond-> % (:item-menu %) (assoc-in [:item-menu :selection-preview] items))))]
+    {:on-pointer-enter #(preview! items) :on-focus #(preview! items)
+     :on-pointer-leave #(preview! nil) :on-blur #(preview! nil)}))
+
 (defn- chemical-match-actions [{:keys [app-state] :as session} document target selected]
   (when-let [matches (selection/chemical-matches document target)]
     (let [scoped (when (next selected) (selection/chemical-matches document target selected))
           atom? (= :nodes (first target))
           noun (if atom? "atoms" "bonds")
-          criterion (if atom? (str "element " (name (get-in document (conj target :elem) :C))) "order and bond type")
-          preview! (fn [items]
-                     (swap! app-state #(if (:item-menu %) (assoc-in % [:item-menu :matching-preview] items) %)))]
+          criterion (if atom? (str "element " (name (get-in document (conj target :elem) :C))) "order and bond type")]
       [:<>
        (for [[items in-selection? label scope] [[matches false (str "Select matching " noun) "in the drawing"]
                                                [scoped true (str "Keep matching " noun " in selection") "in the selection"]]
              :when (and (seq items) (not= items selected)
                         (if in-selection? (and (items target) (not= matches scoped)) (next matches)))]
          ^{:key label}
-         [:button {:type "button" :role "menuitem"
-                   :title (str (count items) " with the same " criterion " " scope)
-                   :on-pointer-enter #(preview! items) :on-focus #(preview! items)
-                   :on-pointer-leave #(preview! nil) :on-blur #(preview! nil)
-                   :on-click #(choose! session nil (fn [] (swap! app-state editor/select-matching-chemistry target in-selection?)) false)}
+         [:button (assoc (selection-preview-attrs app-state items)
+                         :type "button" :role "menuitem"
+                         :title (str (count items) " with the same " criterion " " scope)
+                         :on-click #(choose! session nil (fn [] (swap! app-state editor/select-matching-chemistry target in-selection?)) false))
           label])])))
 
 (defn- molecule-actions [{:keys [app-state] :as session} document target clean! properties! & [autofocus?]]
@@ -740,6 +743,11 @@
               [:button {:type "button" :role "menuitem" :title "Enter over the ring"
                         :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-ring-fill-edit ring)) true)}
                "Edit ring fill…"]
+              (when-let [items (editor/ring-selection document ring)]
+                [:button (assoc (selection-preview-attrs app-state items)
+                                :type "button" :role "menuitem" :title "Select the atoms and bonds of this ring"
+                                :on-click #(choose! session nil (fn [] (swap! app-state editor/select-ring items)) false))
+                 "Select ring"])
               [molecule-actions session document [:nodes (first ring)] clean! properties!
                (not (or chair-bond aromatic-option?))]]
        :bracket [bracket-actions session target repeat? (not multiple?)]

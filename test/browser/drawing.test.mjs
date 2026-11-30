@@ -23949,6 +23949,102 @@ test("select and move a fused molecule from an unfilled ring interior", async t 
   }
 });
 
+test("pick just one painted face of a hand-drawn fused ring from its menu", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const benzene = [400, 350], pentagon = [400, 293], blank = [630, 400];
+  await tool("Benzene");
+  await click(...benzene);
+  await tool("5-ring");
+  await drag([410, 319], [410, 286]);
+  await countBonds(10);
+  const before = await lineGeometry(canvas);
+  await tool("Ring fill");
+  await fillColour(tools, "#EAE5F2");
+  await click(...pentagon);
+  const fill = canvas.locator("[data-ring-fill]");
+  await fill.waitFor();
+  await tool("Select");
+  await click(...blank);
+
+  const menu = page.getByRole("menu", { name: "Ring options", exact: true });
+  const ring = menu.getByRole("menuitem", { name: "Select ring", exact: true });
+  await page.mouse.click(...await point(pentagon), { button: "right" });
+  const outline = canvas.locator("[data-selection-preview] [data-bond-highlight]");
+  await ring.hover();
+  await outline.nth(4).waitFor({ state: "attached" });
+  assert.equal(await outline.count(), 5);
+  const previewedBonds = await outline.evaluateAll(items => items.map(item => item.dataset.bondHighlight).sort());
+  await screenshot(page, "select-fused-face-preview.png");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  const status = page.getByRole("status");
+  await page.mouse.click(...await point(pentagon), { button: "right" });
+  await ring.click();
+  await status.getByText("Ring selected", { exact: true }).waitFor();
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await click(...blank);
+  await page.mouse.move(...await point(pentagon));
+  await canvas.press("Shift+F10");
+  await ring.focus();
+  await outline.nth(4).waitFor({ state: "attached" });
+  await ring.press("Enter");
+  await status.getByText("Ring selected", { exact: true }).waitFor();
+  await canvas.locator("[data-transform-frame]").waitFor();
+
+  const save = (name, format, selection = false) => saveChainFixture(page, tools, name, format, selection);
+  const selected = await save("pentagon-face", "cdxml", true);
+  const selectionDoc = new DOMParser().parseFromString(selected.buffer.toString(), "application/xml");
+  assert.equal(selectionDoc.getElementsByTagName("n").length, 5);
+  assert.equal(selectionDoc.getElementsByTagName("b").length, 5);
+
+  const blue = ':is([stroke="#355CAB" i],[fill="#355CAB" i])';
+  const painted = () => canvas.evaluate((svg, colour) =>
+    [...new Set([...svg.querySelectorAll(`[data-bond] ${colour}`)].flatMap(stroke =>
+      stroke.dataset.stereoJunction?.split(" ") ?? [stroke.closest("[data-bond]").dataset.bond]))].sort(), blue);
+  const palette = await openColours(tools, "Selection colour");
+  await palette.getByRole("button", { name: "#355CAB", exact: true }).click();
+  await status.getByText("Colour applied to selection", { exact: true }).waitFor();
+  assert.deepEqual(await painted(), previewedBonds);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await painted(), []);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await painted(), previewedBonds);
+  await screenshot(page, "recoloured-fused-face.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const exported = await save("fused-face", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    assert.equal((await fill.getAttribute("fill")).toUpperCase(), "#EAE5F2");
+    assert.deepEqual(await painted(), previewedBonds);
+    const identity = await save("fused-identity", "smiles");
+    assert.equal(identity.buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+  }
+
+  await page.setViewportSize({ width: 360, height: 480 });
+  await canvas.press("ControlOrMeta+0");
+  await page.waitForFunction(() => {
+    const bounds = document.querySelector("svg.canvas [data-ring-fill]")?.getBoundingClientRect();
+    return bounds && bounds.left >= 0 && bounds.right <= innerWidth;
+  });
+  const inside = await fill.boundingBox();
+  await page.mouse.click(inside.x + inside.width / 2, inside.y + inside.height / 2, { button: "right" });
+  await ring.waitFor();
+  const { x, y, width, height } = await menu.boundingBox();
+  assert.ok(x >= 0 && x + width <= 360 && y >= 0 && y + height <= 480);
+  await ring.click();
+  await status.getByText("Ring selected", { exact: true }).waitFor();
+  await screenshot(page, "select-fused-face-compact.png");
+});
+
 test("drag only the selected lactone from inside its purple fill", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
@@ -46510,9 +46606,9 @@ test("match atoms and bond types in a selected reaction without changing the con
   await canvas.press("Shift+F10");
   const all = atomMenu.getByRole("menuitem", { name: "Select matching atoms", exact: true });
   await all.focus();
-  await canvas.locator("[data-matching-preview] [data-text-highlight]").nth(2).waitFor({ state: "attached" });
+  await canvas.locator("[data-selection-preview] [data-text-highlight]").nth(2).waitFor({ state: "attached" });
   await all.press("Escape");
-  await canvas.locator("[data-matching-preview]").waitFor({ state: "detached" });
+  await canvas.locator("[data-selection-preview]").waitFor({ state: "detached" });
   await page.mouse.click(...await svgGlyphPoint(oxygen.first()), { button: "right" });
   await all.click();
   await status.getByText("3 matching atoms selected", { exact: true }).waitFor();
@@ -46523,7 +46619,7 @@ test("match atoms and bond types in a selected reaction without changing the con
   await page.mouse.click(...await svgGlyphPoint(oxygen.first()), { button: "right" });
   const narrow = atomMenu.getByRole("menuitem", { name: "Keep matching atoms in selection", exact: true });
   await narrow.hover();
-  const shown = canvas.locator("[data-matching-preview] [data-text-highlight]");
+  const shown = canvas.locator("[data-selection-preview] [data-text-highlight]");
   await shown.nth(1).waitFor({ state: "attached" });
   assert.equal(await shown.count(), 2);
   await narrow.click();
@@ -46548,8 +46644,8 @@ test("match atoms and bond types in a selected reaction without changing the con
   const filter = page.getByRole("menu", { name: "Bond options" })
     .getByRole("menuitem", { name: "Keep matching bonds in selection", exact: true });
   await filter.hover();
-  await canvas.locator("[data-matching-preview] [data-bond-highlight]").nth(1).waitFor({ state: "attached" });
-  assert.equal(await canvas.locator("[data-matching-preview] [data-bond-highlight]").count(), 2);
+  await canvas.locator("[data-selection-preview] [data-bond-highlight]").nth(1).waitFor({ state: "attached" });
+  assert.equal(await canvas.locator("[data-selection-preview] [data-bond-highlight]").count(), 2);
   await screenshot(page, "filter-matching-reaction-bonds.png");
   await filter.click();
   await status.getByText("2 matching bonds selected", { exact: true }).waitFor();

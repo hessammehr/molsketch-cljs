@@ -5387,6 +5387,15 @@
       (dissoc :symbol-selection :symbol-hover)
       (assoc :selection items :hover nil :tool (if (= :lasso (:tool state)) :lasso :select) :message message)))
 
+(defn ring-selection [document face]
+  (let [items (m/expand-selection document (m/molecular-items document (set face)))
+        molecule (molecule-selection document (first face))]
+    (when (not= (m/selection-nodes document items) (m/selection-nodes document molecule))
+      items)))
+
+(defn select-ring [state items]
+  (assoc (choose-chemical-items state items "Ring selected") :tool :select))
+
 (defn select-matching-chemistry [state target in-selection?]
   (if-let [items (not-empty (selection/chemical-matches (document state) target (when in-selection? (:selection state))))]
     (let [amount (count items)
