@@ -1164,7 +1164,7 @@
           apply-edit (if comparison? editor/dismiss-structure-preview (editor/item-edit-appliers item))
           open-edit? (or apply-edit (:reaction-edit state))
           toolbox-menu? (some-> (.-target event)
-                                (.closest "nav.toolbox details.toolbox-menu[open], .selection-colour-menu[open]"))]
+                                (.closest "nav.toolbox details.toolbox-menu[open], .selection-toolbar details[open]"))]
       ;; Toolbar menus keep drawing shortcuts from reaching the canvas.
       (when (or open-edit? toolbox-menu? (:similar-selection state))
         (.preventDefault event)
@@ -1275,7 +1275,7 @@
             (and command (= lower "z"))
             (do (when-not (.-repeat event) (history! session (if (.-shiftKey event) editor/redo editor/undo))) true)
             (and command (= lower "y")) (do (when-not (.-repeat event) (history! session editor/redo)) true)
-            (and command (= lower "a")) (do (swap! app-state assoc :selection (m/all-items (current session))) true)
+            (and command (= lower "a")) (do (swap! app-state editor/select-all) true)
             (and command (.-shiftKey event) (not alt?) (= lower "i") (canvas-key? session event))
             (do (when-not (.-repeat event) (swap! app-state editor/invert-selection)) true)
             (and command (.-altKey event) (not (.-shiftKey event))
@@ -3813,8 +3813,19 @@
                                     (swap! app-state #(-> % (editor/set-drawing-colour colour)
                                                           (remember-colour colour custom?))))}]))
 
-(defn- selection-colour-menu [{:keys [app-state] :as session} state document
-                              {:keys [left top]} toolbar-height compact?]
+(defn- selection-popover-style [[canvas-width canvas-height] {:keys [left top]} toolbar-height width preferred-height dock?]
+  (let [width (min width (- canvas-width 12))
+        room-below (- canvas-height top toolbar-height 11)
+        room-above (- top 11)]
+    (merge {:width width :left (min 0 (- canvas-width left width 6)) :right "auto"}
+           (cond
+             (or dock? (< (max room-above room-below) 85))
+             {:top (- 6 top) :max-height (- canvas-height 12)}
+             (or (>= room-below preferred-height) (>= room-below room-above))
+             {:max-height room-below}
+             :else {:top "auto" :bottom "calc(100% + 5px)" :max-height room-above}))))
+
+(defn- selection-colour-menu [{:keys [app-state] :as session} state document position toolbar-height compact?]
   (let [selected (:selection state)
         items (selection-colour-items document selected)
         palette (artwork-colours document)
@@ -3822,16 +3833,7 @@
         colours (into #{} (map #(str/upper-case (or (get-in document (into % [:style :color])) foreground))) items)
         current (when (= 1 (count colours)) (first colours))
         chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))
-        [canvas-width canvas-height] (:size state)
-        width (min (if compact? 100 224) (- canvas-width 12))
-        room-below (- canvas-height top toolbar-height 11)
-        room-above (- top 11)
-        panel-style (merge {:width width :left (min 0 (- canvas-width left width 6)) :right "auto"}
-                           (cond
-                             (or compact? (< (max room-above room-below) 85))
-                             {:top (- 6 top) :max-height (- canvas-height 12)}
-                             (or (>= room-below 173) (>= room-below room-above)) {:max-height room-below}
-                             :else {:top "auto" :bottom "calc(100% + 5px)" :max-height room-above}))]
+        panel-style (selection-popover-style (:size state) position toolbar-height (if compact? 100 224) 173 compact?)]
     [colour-menu session {:label "Selection colour" :class "selection-colour-menu" :scope "Selected artwork"
                           :trigger [:<> chip [:span.selection-action-label "Colour"]]
                           :colours palette :current current :panel-style panel-style
@@ -4045,35 +4047,49 @@
     (finally (clear-file-hover! hover))))
 
 (def ^:private arrangement-options
-  [[["Transform…" :transform nil] ["Align to artwork…" :align-to nil]]
+  [[["Fit selection" :fit nil "Shift-F"] ["Duplicate" :duplicate nil "⌘/Ctrl-D"]
+    ["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]]
+   [["Transform…" :transform nil "Shift-D"] ["Align to artwork…" :align-to nil]]
    [["Align left" :align :left] ["Align centres" :align :center] ["Align right" :align :right]
-    ["Align top" :align :top] ["Align middles" :align :middle] ["Align bottom" :align :bottom]
-    ["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]
-   [["Flip horizontally" :reflect :x] ["Flip vertically" :reflect :y]
-    ["Scale up 10%" :scale 1.1] ["Scale down" :scale (/ 1 1.1)]]
-   [["Duplicate" :duplicate nil] ["Group" :group nil] ["Ungroup" :ungroup nil]
-    ["Bring to front" :layer :front] ["Send to back" :layer :back]]])
+    ["Align top" :align :top] ["Align middles" :align :middle] ["Align bottom" :align :bottom]]
+   [["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]
+   [["Flip horizontally" :reflect :x "X"] ["Flip vertically" :reflect :y "Y"]
+    ["Scale up 10%" :scale 1.1 ">"] ["Scale down" :scale (/ 1 1.1) "<"]]
+   [["Bring to front" :layer :front] ["Send to back" :layer :back]]
+   [["Delete selection" :delete nil "Delete"]]])
 
-(defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection]
-  (let [layerable? (m/artwork-layer-items document selection)]
+(defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection style]
+  (let [layout? (arrange/spacing-available? document selection)
+        eligible? (fn [[_ operation]]
+                    (case operation
+                      (:align :distribute) layout?
+                      :group (next (m/group-members document selection))
+                      :ungroup (some #(= :groups (first %)) (groups/roots (:groups document) selection))
+                      :layer (m/artwork-layer-items document selection)
+                      true))]
     [command-menu/menu
-     {:class "arrange-menu" :label "Arrange selection" :trigger "Arrange selection"
-      :nested? true :disabled? (empty? selection)
-      :panel {:class "arrange-commands" :on-mouse-down focus-pressed-button!}}
+     {:class "toolbox-menu selection-arrange-menu"
+      :label "Arrange selection"
+      :trigger [:<> (tool-icons/icon :space-x) [:span.selection-action-label "Arrange"]]
+      :nested? true
+      :panel {:class "toolbox-popover arrange-commands" :style style :on-mouse-down focus-pressed-button!}}
      (for [options arrangement-options]
-       ^{:key (ffirst options)}
-       [:div.arrange-command-group {:role "group"}
-        (for [[label operation argument] options]
-          ^{:key label}
-          [:button {:type "button" :role "menuitem" :tab-index -1
-                    :disabled (and (= :layer operation) (not layerable?))
-                    :on-click (fn [event]
-                                (let [button (.-currentTarget event)]
-                                  (set! (.-open (.closest button "details.arrange-menu")) false)
-                                  (command-menu/close! (.closest button "details.toolbox-menu")))
-                                (arrange! session operation argument)
-                                (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))}
-           label])])]))
+       (when-let [available (seq (filter eligible? options))]
+         ^{:key (ffirst options)}
+         [:div.arrange-command-group {:role "group"}
+          (for [[label operation argument shortcut] available]
+            ^{:key label}
+            [:button {:type "button" :role "menuitem" :tab-index -1
+                      :title (when shortcut (str (if (= :group operation) "Group complete molecules and selected artwork" label)
+                                                 " · " shortcut))
+                      :on-click (fn [event]
+                                  (command-menu/close! (.closest (.-currentTarget event) "details"))
+                                  (case operation
+                                    :fit (fit! session true)
+                                    :delete (swap! app-state editor/delete-items selection)
+                                    (arrange! session operation argument))
+                                  (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))}
+             label])]))]))
 
 (defn- edit-actions [{:keys [app-state] :as session} state document]
   (let [selected? (seq (:selection state))
@@ -4089,7 +4105,6 @@
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
       [menu-action session "Paste and place…" #(paste-and-place! session) {:title "⌘/Ctrl-Shift-V"}]
-      [menu-action session "Delete selection" #(swap! app-state editor/delete-items (:selection state)) {:disabled (not selected?) :title "Delete"}]
       [menu-action session "Molecular properties…" #(show-molecular-properties! session (:selection state))
        {:dialog? true :disabled (or (editor/editing? state) (if selected? (not atoms?) (empty? (:nodes document))))}]
       [:div.toolbox-rule]
@@ -4108,11 +4123,6 @@
          (when expandable?
            [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]))
 
-(defn- edit-menu-content [session state document]
-  [:<>
-   [arrange-menu session document (:selection state)]
-   [:div.edit-commands [edit-actions session state document]]])
-
 (defn- open-edit-menu! [event]
   (when (= "ArrowDown" (.-key event))
     (.preventDefault event)
@@ -4121,17 +4131,10 @@
       (some-> (.querySelector menu ".toolbox-popover :is(summary:not([aria-disabled='true']), button:not(:disabled))")
               .focus))))
 
-(defn- reset-arrange-menu! [event]
-  (let [menu (.-currentTarget event)]
-    (when-not (.-open menu)
-      (when-let [submenu (.querySelector menu "details.arrange-menu")]
-        (set! (.-open submenu) false)))))
-
 (defn edit-menu [session state document]
   [toolbox-menu [tool-icons/icon :edit] "edit-menu"
-   [:div.toolbox-popover [edit-menu-content session state document]]
-   {:aria-label "Edit" :title "Edit" :on-key-down open-edit-menu!}
-   {:on-toggle reset-arrange-menu!}])
+   [:div.toolbox-popover.edit-commands [edit-actions session state document]]
+   {:aria-label "Edit" :title "Edit" :on-key-down open-edit-menu!}])
 
 (def brush-options
   [["Single" {:order 1 :display :solid} "1"]
@@ -4523,7 +4526,7 @@
       (when compact?
         [:div.toolbox-section.compact-edit-actions
          [:h3 "Edit"]
-         [edit-menu-content session state document]])
+         [:div.edit-commands [edit-actions session state document]]])
       [:div.toolbox-section
        (when compact?
          [menu-action session "Keyboard shortcuts…" #(open-shortcuts! session)
@@ -4533,7 +4536,7 @@
         {:title "Select atoms of the same element or bonds of the same type"
          :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
        [:div.toolbox-pair
-        [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document))
+        [menu-action session "Select all" #(swap! app-state editor/select-all)
          {:title "⌘/Ctrl-A" :disabled (not items?)}]
         [menu-action session "Invert selection" #(swap! app-state editor/invert-selection)
          {:title "⌘/Ctrl-Shift-I" :disabled (not items?)}]]
@@ -4556,8 +4559,6 @@
          [menu-action session "Link selected reaction" #(swap! app-state editor/link-reaction) {:title "Shift-R"}])]
       [:div.toolbox-section
        [:h3 "Appearance"]
-       [menu-action session "Fit selection" #(fit! session true)
-        {:title "Shift+F" :disabled (empty? (:selection state))}]
        [:div.toolbox-pair
         [menu-action session "Zoom in" #(zoom-at! session nil 1.25) {:title "⌘/Ctrl-+"}]
         [menu-action session "Zoom out" #(zoom-at! session nil (/ 1 1.25)) {:title "⌘/Ctrl--"}]]
@@ -4591,8 +4592,7 @@
        [:div.toolbox-rule]
        [menu-action session "Commands…" #(agent-panel/open! app-state) {:title "⌘/Ctrl-Shift-K" :dialog? true}]]]
      {:aria-label "Tools" :title (if compact? "Edit, tools and shortcuts" "Tools")
-      :on-key-down (when compact? open-edit-menu!)}
-     {:on-toggle (when compact? reset-arrange-menu!)}]))
+      :on-key-down (when compact? open-edit-menu!)}]))
 
 (defn- similar-reference-label [document [kind :as reference]]
   (case kind
@@ -5241,7 +5241,7 @@
         formula (editor/math-id document target)
         graphic? (artwork/graphic? (get-in document target))
         repeat? (seq (:bracket-members (get-in document target)))
-        colour? (and selecting? (seq selected))
+        arrange? (and selecting? (seq selected))
         edits (cond-> []
                 (seq atoms)
                 (conj ["Atom label" (if (next atoms) (str (count atoms) " atoms") "Atom label") :edit
@@ -5273,29 +5273,42 @@
     (when (or symbol (and selecting? (seq selected)) (seq reaction-arrows) extend?)
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
-            compact? (and (< canvas-width 400) (< canvas-height 132))
-            estimated-width (+ 26 (* 82 (count edits)) (if colour? 76 0)
+            short? (and (< canvas-width 400) (< canvas-height 132))
+            estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0)
                                (cond symbol 36 (seq reaction-arrows) 200 :else 0))
-            width (min (if compact? 88 326) estimated-width (- canvas-width 12))
+            width (min (if short? 88 326) estimated-width (- canvas-width 12))
             height (if (> estimated-width width) 68 38)
-            position (floating-tools-style state bounds width height compact? (inline-control-boxes document nil))]
+            grip-radius (/ (+ editor/transform-grip-half-size 2) (get-in state [:view :zoom]))
+            grip-box [(- grip-radius) (- grip-radius) grip-radius grip-radius]
+            obstacles (into (vec (inline-control-boxes document nil))
+                            (map #(v/offset-box grip-box (:point %)))
+                            (:handles (editor/selection-frame state)))
+            position (floating-tools-style state bounds width height short? obstacles)
+            ;; A narrow bar can fit between molecules or beside a grip when the labelled row cannot.
+            narrow-position (when (and arrange? (not short?) (nil? (:max-width position)))
+                              (floating-tools-style state bounds 88 68 true obstacles))
+            narrow? (some? (:max-width narrow-position))
+            compact? (or short? narrow?)
+            position (if narrow? narrow-position position)
+            height (if narrow? 68 height)]
         [:div.inline-text-tools.canvas-options.selection-toolbar
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
           :class (when compact? "compact-selection-toolbar")
-          :style (cond-> position compact? (assoc :max-width width :max-height height))}
+          :style (cond-> position compact? (assoc :max-width (min 88 width) :max-height height))}
          [:div.caption-controls
           (for [[label text icon action] edits]
             ^{:key label} [selection-edit session label text icon action])
-          (when colour?
-            ^{:key (pr-str (sort selected))} [selection-colour-menu session state document position height compact?])
+          (when arrange?
+            ^{:key (pr-str (sort selected))}
+            [:<>
+             [selection-colour-menu session state document position height compact?]
+             [arrange-menu session document selected
+              (update (selection-popover-style (:size state) position height (if compact? 104 258) 310 compact?)
+                      :max-height min 310)]])
           [charge-notation-control session document charge-ids]
           (when symbol
             [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
              {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}])
-          (when (and selecting? (seq selected) (empty? edits))
-            [:button {:type "button" :aria-label "Fit selection" :title "Fit selection · Shift-F"
-                      :on-click #(fit! session true)}
-             (tool-icons/icon :fit-drawing)])
           (when (or (seq reaction-arrows) extend?)
             [:div.tool-controls.reaction-controls
              (when (editor/reversible-arrow state)
@@ -5995,7 +6008,14 @@
         layout-overlap? (or molecule-overlap artwork-overlap label-overlap?)
         overlap? (or layout-overlap? (seq obstacles) allow-overlap?)
         control-height (cond sizing? (if (< (first (:size state)) 240) 70 40) atom-id 40 :else 66)
-        issue (or error notice)
+        full-issue (or error notice)
+        issue (if (and docked? error)
+                (cond
+                  molecule-overlap "Molecules would overlap"
+                  artwork-overlap "Molecule behind artwork"
+                  label-overlap? "A label would cover a bond"
+                  :else error)
+                full-issue)
         height (+ control-height (if issue 48 0) (if overlap? 24 0))
         width (cond sizing? 264 atom-id 244 :else 296)
         document (or preview base)
@@ -6039,12 +6059,15 @@
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :title "Apply · Enter" :aria-label "Apply" :disabled (or blocked? (nil? preview))}
         (tool-icons/icon :apply)]]
-      (when issue [:p.atom-error {:role (when error "alert")} issue])
-      (when overlap?
-        [:label.transform-overlap {:on-mouse-down focus-checkbox!}
-         [:input {:type "checkbox" :checked (boolean allow-overlap?)
-                  :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
-         (if layout-overlap? "Allow overlap" "Allow arrow overlap")])]]))
+      (when (or issue overlap?)
+        [:div.exact-transform-feedback
+         (when issue [:p.atom-error {:role (when error "alert")
+                                     :title (when (not= full-issue issue) full-issue)} issue])
+         (when overlap?
+           [:label.transform-overlap {:on-mouse-down focus-checkbox!}
+            [:input {:type "checkbox" :checked (boolean allow-overlap?)
+                     :on-change #(swap! app-state editor/allow-transform-overlap (.. % -target -checked))}]
+            (if layout-overlap? "Allow overlap" "Allow arrow overlap")])])]]))
 
 (defn- geometry-preview-controls [{:keys [app-state] :as session}
                                   {:keys [base selection anchor-items title apply-label insertion removal preview before?

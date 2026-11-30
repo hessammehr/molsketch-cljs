@@ -53,14 +53,12 @@ async function chooseReactionAction(trigger, label) {
   await trigger.locator("..").getByRole("menuitem", { name: label, exact: true }).click();
 }
 
-async function chooseArrangement(tools, label) {
-  const edit = tools.getByLabel("Edit", { exact: true });
-  const trigger = tools.getByRole("button", { name: "Arrange selection", exact: true });
-  const menu = tools.getByRole("menu", { name: "Arrange selection", exact: true });
-  const parent = await edit.isVisible() ? edit : tools.getByLabel("Tools", { exact: true });
-  if (!await parent.evaluate(summary => summary.parentElement.open)) await parent.click();
-  if (!await menu.isVisible()) await trigger.click();
-  await menu.getByRole("menuitem", { name: label, exact: true }).click();
+async function chooseArrangement(page, label, action = "click") {
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const trigger = actions.getByRole("button", { name: "Arrange selection", exact: true });
+  const menu = actions.getByRole("menu", { name: "Arrange selection", exact: true });
+  if (!await menu.isVisible()) await trigger[action]();
+  await menu.getByRole("menuitem", { name: label, exact: true })[action]();
 }
 
 async function chooseDrawingTool(tools, name, action = "click") {
@@ -1509,7 +1507,8 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
     const menu = page.getByRole("menu", { name: "Drawing object options" });
     await menu.getByRole("menuitem", { name: label, exact: true }).click();
   };
-  await moveLayer("Send to back");
+  await click(499, 361);
+  await chooseArrangement(page, "Send to back");
   await checkLayer(true);
   await page.mouse.click(...junction, { button: "right" });
   const rearMenu = page.getByRole("menu", { name: "Atom options" });
@@ -24953,7 +24952,7 @@ test("Duplicate places a fused molecule clear of nearby artwork and inside the v
   await canvas.press("ControlOrMeta+z");
   await countBonds(17);
   const byMenu = await duplicate(async () => {
-    await chooseArrangement(tools, "Duplicate");
+    await chooseArrangement(page, "Duplicate");
   });
   assert.deepEqual(byMenu, byKey);
   await canvas.press("Escape");
@@ -25221,7 +25220,7 @@ test("a double bond keeps a straight backbone connected by default", async t => 
   await page.mouse.dblclick(...centre);
   await tools.getByLabel("Edit", { exact: true }).click();
   const originalSide = await stroke(1).getAttribute("y1");
-  await chooseArrangement(tools, "Flip vertically");
+  await chooseArrangement(page, "Flip vertically");
   await waitForSideChange(originalSide);
   near(Number(await stroke(1).getAttribute("y1")), 2 * original[1][0][1] - Number(originalSide));
   const oppositeSide = await stroke(1).getAttribute("y1");
@@ -27399,8 +27398,7 @@ test("change the alignment axis from a floating toolbar while keeping a stationa
   const shaftBefore = await shaft.getAttribute("d");
   async function open() {
     await click(...first);
-    await page.mouse.click(...await point(first), { button: "right" });
-    await page.getByRole("menuitem", { name: "Align to artwork…", exact: true }).click();
+    await chooseArrangement(page, "Align to artwork…");
     await bar.waitFor();
   }
   await open();
@@ -27510,8 +27508,7 @@ test("pick a stationary ring in a shallow pane with the alignment controls docke
   const originalBoxes = await boxes();
   async function begin() {
     await page.mouse.click(...await centre(0));
-    await page.mouse.click(...await centre(0), { button: "right" });
-    await page.getByRole("menuitem", { name: "Align to artwork…", exact: true }).click();
+    await chooseArrangement(page, "Align to artwork…");
     await bar.waitFor();
     const [strip, at] = await Promise.all([bar.boundingBox(), canvas.boundingBox()]);
     assert.ok(strip.height <= 32 && strip.x + strip.width <= 280);
@@ -27610,7 +27607,7 @@ test("align a caption to a stationary ring from its centre or edge", async t => 
   const ringEdge = await lineEnd(canvas, 0, 1);
   const begin = async () => {
     await page.mouse.click(...await svgGlyphPoint(caption));
-    await chooseArrangement(tools, "Align to artwork…");
+    await chooseArrangement(page, "Align to artwork…");
     await controls.waitFor();
   };
 
@@ -27719,7 +27716,7 @@ test("align a wedge to the painted edge of a padded graphic beside a linked reac
   const guide = canvas.locator("[data-alignment-guide]");
   const begin = async () => {
     await page.mouse.dblclick(original[0] + original[2] / 2, original[1] + original[3] / 2);
-    await chooseArrangement(tools, "Align to artwork…");
+    await chooseArrangement(page, "Align to artwork…");
     await controls.getByRole("button", { name: "Left edges", exact: true }).click();
   };
   await begin();
@@ -27830,7 +27827,7 @@ test("align a molecule from the canvas and keep its mechanism arrow clear", asyn
   const guide = canvas.locator("[data-alignment-guide]");
   async function begin() {
     await page.mouse.dblclick(...await point(carbon));
-    await chooseArrangement(tools, "Align to artwork…");
+    await chooseArrangement(page, "Align to artwork…");
     await controls.waitFor();
     await page.mouse.move(...leftRing);
     await guide.waitFor({ state: "attached" });
@@ -27911,8 +27908,7 @@ test("show both molecules before applying an overlapping alignment", async t => 
 
   async function begin() {
     await click(200, 300);
-    await page.mouse.click(...await point([200, 300]), { button: "right" });
-    await page.getByRole("menuitem", { name: "Align to artwork…", exact: true }).click();
+    await chooseArrangement(page, "Align to artwork…");
     await page.mouse.move(...intermediate);
     await warning.waitFor();
     await overlay.waitFor({ state: "attached" });
@@ -28010,7 +28006,7 @@ test("keep a mechanism arrow crossing in preview during molecule or atom alignme
   const warning = page.getByRole("alert").getByText("The mechanism arrow would cross foreground artwork");
   const status = page.getByRole("status");
   async function arrange(value) {
-    await chooseArrangement(tools, value);
+    await chooseArrangement(page, value);
   }
   async function beginPointer() {
     await page.mouse.dblclick(...acceptor);
@@ -28160,8 +28156,7 @@ test("space a selected reaction without detaching its mechanism or counting its 
   const gap = dialog.getByLabel("Gap (pt)", { exact: true });
   const begin = async () => {
     await selectRoute();
-    await page.mouse.click(...await lineEnd(canvas, 0, 1), { button: "right" });
-    await page.getByRole("menuitem", { name: "Space selection…", exact: true }).click();
+    await chooseArrangement(page, "Space horizontally");
     await gap.fill("40");
   };
   await begin();
@@ -28223,7 +28218,7 @@ test("show a new mechanism arrow crossing before applying reaction spacing", asy
     await page.mouse.move(...await midpoint(0));
     await canvas.press("Shift+Space");
     await status.getByText("Reaction route selected", { exact: true }).waitFor();
-    await chooseArrangement(tools, "Space horizontally");
+    await chooseArrangement(page, "Space horizontally");
     await gap.fill("180");
   }
   async function cancel() {
@@ -28339,7 +28334,7 @@ test("show a stationary molecule that would overlap during exact reaction spacin
     await page.mouse.move(...await midpoint(0));
     await canvas.press("Shift+Space");
     await status.getByText("Reaction route selected", { exact: true }).waitFor();
-    await chooseArrangement(tools, "Space horizontally");
+    await chooseArrangement(page, "Space horizontally");
     await gap.fill(collidingGap.toFixed(5));
     await page.waitForFunction(value => {
       const lines = [...document.querySelectorAll("[data-spacing-guide] [data-gap-line]")];
@@ -28450,7 +28445,7 @@ test("space a reaction through a clear frame and preview a painted edge crossing
     await page.mouse.move(...await midpoint(0));
     await canvas.press("Shift+Space");
     await status.getByText("Reaction route selected", { exact: true }).waitFor();
-    await chooseArrangement(tools, "Space horizontally");
+    await chooseArrangement(page, "Space horizontally");
     await field.waitFor();
   }
   await begin();
@@ -28545,7 +28540,7 @@ test("preview spacing that would hide a grouped product caption under a figure",
     await page.mouse.move(...await midpoint(0));
     await canvas.press("Shift+Space");
     await status.getByText("Reaction route selected", { exact: true }).waitFor();
-    await chooseArrangement(tools, "Space horizontally");
+    await chooseArrangement(page, "Space horizontally");
     await field.fill(String(gap));
     await page.waitForFunction(value => {
       const guides = [...document.querySelectorAll('[data-spacing-guide="x"] [data-gap-line]')];
@@ -28645,7 +28640,7 @@ test("space and align linked arrows with their own conditions", async t => {
   const captionY = label => canvas.getByText(label, { exact: true }).evaluate(text => text.y.baseVal.getItem(0).value);
   const positions = async () => Promise.all([middle(0, false), middle(1, false), captionY("Pd/C"), captionY("Heat")]);
   const choose = async action => {
-    await chooseArrangement(tools, action);
+    await chooseArrangement(page, action);
   };
   for (const [name, x] of [["Benzene", 200], ["Ring", 560], ["5-ring", 920]]) {
     await tool(name);
@@ -29750,7 +29745,7 @@ test("snap and distribute by the painted edges of differently weighted bonds", a
   assert.deepEqual((await lineBoxes()).slice(0, 2), original.slice(0, 2));
 
   await canvas.press("ControlOrMeta+a");
-  await chooseArrangement(tools, "Space horizontally");
+  await chooseArrangement(page, "Space horizontally");
   const spacing = page.getByRole("dialog", { name: "Space horizontally", exact: true });
   await spacing.getByRole("spinbutton", { name: "Gap (pt)" }).fill("24");
   await page.waitForFunction(() => {
@@ -29823,7 +29818,7 @@ test("keep a spaced reaction preview and its gap guides visible as the pane shri
     await page.mouse.move(...await midpoint(0));
     await canvas.press("Shift+Space");
     await status.getByText("Reaction route selected", { exact: true }).waitFor();
-    await chooseArrangement(tools, "Space horizontally");
+    await chooseArrangement(page, "Space horizontally");
     await gap.fill("110");
     await page.waitForFunction(guide => {
       const lines = [...document.querySelectorAll(guide)];
@@ -29892,27 +29887,57 @@ test("keep a spaced reaction preview and its gap guides visible as the pane shri
   }
 });
 
+test("fit and duplicate a ring from Arrange by touch in a short pane", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: true, isMobile: true,
+  });
+  await tools.getByRole("button", { name: "Ring", exact: true }).tap();
+  await canvas.tap({ position: { x: 132, y: 42 } });
+  await countBonds(6);
+  await tools.getByRole("button", { name: "Select", exact: true }).tap();
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const trigger = actions.getByRole("button", { name: "Arrange selection", exact: true });
+  await trigger.waitFor();
+  assert.ok(await trigger.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), "the trigger is reachable before scrolling the toolbar");
+  await trigger.tap();
+  const menu = actions.getByRole("menu", { name: "Arrange selection", exact: true });
+  await menu.waitFor();
+  const [box, area] = await Promise.all([menu.boundingBox(), canvas.boundingBox()]);
+  assert.ok(box.x >= area.x && box.x + box.width <= area.x + area.width);
+  assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height);
+  assert.ok(await canvas.evaluate(svg => {
+    const { x, y } = svg.getBoundingClientRect();
+    return svg.contains(document.elementFromPoint(x + 132, y + 42));
+  }), "the ring remains reachable beside the open drawer");
+  await screenshot(page, "arrange-short-pane.png");
+  const original = await lineGeometry(canvas);
+  await chooseArrangement(page, "Fit selection", "tap");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await chooseArrangement(page, "Duplicate", "tap");
+  await countBonds(12);
+  assert.deepEqual((await lineGeometry(canvas)).slice(0, original.length), original);
+});
+
 test("browse arrangement commands before applying them explicitly", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
-  const edit = tools.getByLabel("Edit", { exact: true });
-  const trigger = tools.getByRole("button", { name: "Arrange selection", exact: true });
-  const menu = tools.getByRole("menu", { name: "Arrange selection", exact: true });
+  page.setDefaultTimeout(10000);
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const trigger = actions.getByRole("button", { name: "Arrange selection", exact: true });
+  const menu = actions.getByRole("menu", { name: "Arrange selection", exact: true });
   const action = name => menu.getByRole("menuitem", { name, exact: true });
   const focusIs = async control => assert.ok(await control.evaluate(element => element === document.activeElement));
   const status = page.getByRole("status");
   const save = format => saveChainFixture(page, tools, "arrange-command-menu", format);
-  const open = async parent => {
-    await parent.focus();
-    await page.keyboard.press("ArrowDown");
-    await focusIs(trigger);
-    await page.keyboard.press("ArrowRight");
+  const open = async () => {
+    await trigger.press("ArrowDown");
     await menu.waitFor();
-    await focusIs(action("Transform…"));
+    await focusIs(action("Fit selection"));
   };
 
-  await edit.click();
-  assert.equal(await trigger.isDisabled(), true);
-  await page.keyboard.press("Escape");
+  assert.equal(await trigger.count(), 0);
   await tool("Ring");
   await click(225, 300);
   await click(530, 415);
@@ -29921,8 +29946,8 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await drag([225 - 9, 300 - 31], [225 - 9, 300 - 68]);
   await click(820, 480);
   await countBonds(21);
-  await tool("Select");
   await canvas.press("ControlOrMeta+a");
+  await tools.getByRole("button", { name: "Select", exact: true, pressed: true }).waitFor();
 
   const original = await lineGeometry(canvas);
   const identity = (await save("smiles")).buffer;
@@ -29931,25 +29956,23 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await page.waitForFunction(() =>
     document.querySelector(".molsketch-editor")?.getAttribute("data-pane-size") === "[360 300]");
   const toolbar = await tools.boundingBox();
-  await tools.getByLabel("Tools", { exact: true }).focus();
-  await page.keyboard.press("ArrowDown");
+  await trigger.focus();
   await focusIs(trigger);
   await page.keyboard.press("d");
   assert.equal(await menu.isVisible(), false);
   assert.deepEqual(await lineGeometry(canvas), original);
-  await page.keyboard.press("ArrowDown");
-  await menu.waitFor();
-  await focusIs(action("Transform…"));
+  await open();
   await page.keyboard.press("End");
-  await focusIs(action("Ungroup"));
-  assert.equal(await action("Send to back").isDisabled(), true);
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
+  await focusIs(action("Delete selection"));
+  assert.equal(await action("Ungroup").count(), 0);
+  assert.equal(await action("Send to back").count(), 0);
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
   await focusIs(action("Duplicate"));
   await page.keyboard.press("d");
   assert.deepEqual(await lineGeometry(canvas), original);
   const [drawer, item] = await Promise.all([
-    trigger.locator("xpath=ancestor::div[contains(@class, 'toolbox-popover')]").boundingBox(), action("Duplicate").boundingBox(),
+    menu.boundingBox(), action("Duplicate").boundingBox(),
   ]);
   assert.ok(drawer.x >= 0 && drawer.x + drawer.width <= 360 && drawer.y + drawer.height <= 300);
   assert.ok(item.y >= drawer.y && item.y + item.height <= drawer.y + drawer.height);
@@ -29961,33 +29984,32 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await focusIs(trigger);
   await page.keyboard.press("ArrowUp");
   await menu.waitFor();
-  await focusIs(action("Ungroup"));
+  await focusIs(action("Delete selection"));
   await page.keyboard.press("ArrowLeft");
   await menu.waitFor({ state: "hidden" });
   await focusIs(trigger);
-  await page.keyboard.press("Escape");
-  await trigger.waitFor({ state: "hidden" });
   assert.deepEqual((await save("cdx")).buffer, before);
 
-  await open(tools.getByLabel("Tools", { exact: true }));
+  await open();
   await page.keyboard.press("Tab");
   await menu.waitFor({ state: "hidden" });
-  await focusIs(tools.getByRole("button", { name: "Undo", exact: true }));
-  await page.keyboard.press("Escape");
-  await trigger.waitFor({ state: "hidden" });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const unfitted = await layer.getAttribute("transform");
+  await chooseArrangement(page, "Fit selection");
+  await page.waitForFunction(previous => document.querySelector("[data-canvas-layer]").getAttribute("transform") !== previous,
+    unfitted);
+  assert.deepEqual((await save("cdx")).buffer, before);
 
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.waitForFunction(() =>
     document.querySelector(".molsketch-editor")?.getAttribute("data-pane-size") === "[1280 850]");
-  await open(edit);
-  await page.keyboard.press("End");
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
+  await open();
+  await page.keyboard.press("ArrowDown");
   await focusIs(action("Duplicate"));
   await page.keyboard.press("Enter");
   await status.getByText("Selection duplicated", { exact: true }).waitFor();
   await countBonds(42);
-  await trigger.waitFor({ state: "hidden" });
+  await menu.waitFor({ state: "hidden" });
   await focusIs(canvas);
 
   const duplicated = await lineGeometry(canvas);
@@ -30012,6 +30034,22 @@ test("browse arrangement commands before applying them explicitly", async t => {
     (await lineGeometry(canvas)).forEach((line, i) =>
       line.forEach((coordinate, j) => near(coordinate, duplicated[i][j], 0.005)));
   }
+
+  await canvas.press("ControlOrMeta+a");
+  await chooseArrangement(page, "Group");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  await trigger.click();
+  assert.equal(await action("Group").count(), 0);
+  await action("Ungroup").click();
+  await status.getByText("Selection ungrouped", { exact: true }).waitFor({ timeout: 10000 });
+  await action("Delete selection").waitFor({ timeout: 10000, state: "hidden" });
+  await trigger.press("ArrowUp");
+  await action("Delete selection").waitFor({ timeout: 10000 });
+  await focusIs(action("Delete selection"));
+  await page.keyboard.press("Enter");
+  await countBonds(0);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(42);
 });
 
 test("preview and apply exact spacing between three drawn molecules", async t => {
@@ -30031,7 +30069,7 @@ test("preview and apply exact spacing between three drawn molecules", async t =>
   await tool("Select");
   await canvas.press("Control+a");
   const choose = async name => {
-    await chooseArrangement(tools, name);
+    await chooseArrangement(page, name);
   };
   const dialog = page.getByRole("dialog", { name: "Space horizontally", exact: true });
   const toolbar = dialog.getByRole("toolbar", { name: "Selection spacing", exact: true });
@@ -30180,8 +30218,7 @@ test("space selected rings around a fixed edge or centre in a narrow drawing", a
     return [Math.min(...rings.map(box => box[1])), Math.max(...rings.map(box => box[3]))];
   };
   async function open() {
-    await page.mouse.click(...await point(centres[0]), { button: "right" });
-    await page.getByRole("menuitem", { name: "Space selection…", exact: true }).click();
+    await chooseArrangement(page, "Space horizontally");
     await bar.waitFor();
     assert.equal(await gap.evaluate(node => node === document.activeElement), true);
   }
@@ -30236,7 +30273,7 @@ test("space selected rings around a fixed edge or centre in a narrow drawing", a
   await canvas.press("ControlOrMeta+Shift+z");
   await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await lineGeometry(canvas), final);
-  await click(304, 418);
+  await canvas.press("Escape");
   const save = format => saveChainFixture(page, tools, "anchored-spacing", format);
   const file = tools.getByLabel("File", { exact: true });
   for (const format of ["svg", "cdx", "cdxml"]) {
@@ -38140,7 +38177,7 @@ test("reflect a fused ring and fishhook with their painted sides intact", async 
     return x && (x === initialX) === initial;
   }, { seamLine, initialX, initial });
   await canvas.press("Control+a");
-  await chooseArrangement(tools, "Flip horizontally");
+  await chooseArrangement(page, "Flip horizontally");
   await waitForOriginalPosition(false);
   near(await signedGap(), -gap);
   assert.equal(await barbSide(), -side);
@@ -38217,7 +38254,7 @@ test("reflect both shafts of a linked asymmetric equilibrium arrow", async t => 
   const side = Math.sign(pathPoints(before[0])[0][1] - pathPoints(before[1])[0][1]);
   const flip = async expectedSide => {
     await canvas.press("ControlOrMeta+a");
-    await chooseArrangement(tools, "Flip vertically");
+    await chooseArrangement(page, "Flip vertically");
     await waitForSide(expectedSide);
   };
   const waitForSide = expectedSide => page.waitForFunction(expectedSide => {
@@ -39124,7 +39161,7 @@ test("keep SDF abbreviation attachment vectors after reflecting and reopening a 
     ["Boc", [[1.125, -0.875, 0]]], ["OCH2CH2O", [[-2.5, -0.75, 0], [1.25, 0.5, 0.125]]],
   ]);
   await canvas.press("ControlOrMeta+a");
-  await chooseArrangement(tools, "Flip horizontally");
+  await chooseArrangement(page, "Flip horizontally");
   await canvas.press("Escape");
   const reflected = [
     ["Boc", [[-1.125, -0.875, 0]], original[0][2]],
@@ -51587,7 +51624,7 @@ test("flip two molecules without carrying a mechanism arrow through a stationary
   assert.equal(await shaft.getAttribute("d"), original);
   assert.deepEqual(await lineGeometry(canvas), base);
   await selectMolecules();
-  await chooseArrangement(tools, "Flip vertically");
+  await chooseArrangement(page, "Flip vertically");
   await overlap.click();
   await marked.waitFor({ state: "detached" });
   const reflected = await lineGeometry(canvas);
@@ -51858,7 +51895,7 @@ test("scale an attached mechanism arrow clear of a stationary bond", async t => 
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
 
   await selectBoth();
-  await chooseArrangement(tools, "Transform…");
+  await chooseArrangement(page, "Transform…");
   const transform = page.getByRole("dialog", { name: "Transform selection", exact: true });
   const override = transform.getByRole("checkbox", { name: "Allow arrow overlap" });
   await transform.getByRole("spinbutton", { name: "Scale (%)" }).fill("185");
@@ -67870,7 +67907,7 @@ test("keep local conditions inside a curved reaction arrow when turning the rout
   await tool("Select");
   await canvas.press("ControlOrMeta+a");
   const transform = async () => {
-    await chooseArrangement(tools, "Transform…");
+    await chooseArrangement(page, "Transform…");
   };
   const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
   const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
@@ -67893,6 +67930,8 @@ test("keep local conditions inside a curved reaction arrow when turning the rout
   const frame = canvas.locator("[data-transform-frame] polygon");
   const [cx, cy] = centre(await svgScreenBox(frame));
   const [gx, gy] = centre(await svgScreenBox(grip));
+  assert.ok(await grip.evaluate((element, [x, y]) => document.elementFromPoint(x, y) === element, [gx, gy]),
+    "the rotate grip is reachable beside the selection toolbar");
   await page.mouse.move(gx, gy);
   await page.mouse.down();
   await page.mouse.move(cx + cy - gy, cy, { steps: 5 });
@@ -70515,7 +70554,7 @@ test("preview molecule and painted artwork overlaps during an exact reaction tra
 
   async function begin() {
     await canvas.dblclick({ position: { x: 200, y: 300 } });
-    await chooseArrangement(tools, "Transform…");
+    await chooseArrangement(page, "Transform…");
     await x.waitFor();
   }
 
@@ -70563,7 +70602,8 @@ test("preview molecule and painted artwork overlaps during an exact reaction tra
   const [content, visible] = await dialog.locator(".exact-transform-tools").evaluate(node =>
     [node.scrollHeight, node.clientHeight]);
   assert.ok(content <= visible + 1, `Warning needs ${content} px of ${visible} px available`);
-  assert.ok((await canvas.boundingBox()).height >= 110);
+  const canvasHeight = (await canvas.boundingBox()).height;
+  assert.ok(canvasHeight >= 110, `the dock leaves ${canvasHeight} px for the drawing`);
   assert.equal(await permit.isVisible(), true);
   await x.fill((left + width / 2).toFixed(5));
   await artwork.waitFor({ state: "detached" });
@@ -70639,7 +70679,7 @@ test("preview a caption scaling onto foreground artwork from the panel and the g
   const source = canvas.locator("[data-layout-original-position]");
   const selectCaption = () => clickSvgGlyph(page, label);
   await selectCaption();
-  await chooseArrangement(tools, "Transform…");
+  await chooseArrangement(page, "Transform…");
   await scale.fill("200");
   await screenshot(page, "exact-scale-caption-overlap.png");
   await dialog.getByRole("alert").getByText(warning, { exact: true }).waitFor();
@@ -71151,7 +71191,7 @@ test("transform just the selected reaction arrow and carry its conditions", asyn
   };
   const flip = async () => {
     await selectArrow();
-    await chooseArrangement(tools, "Flip vertically");
+    await chooseArrangement(page, "Flip vertically");
     await page.getByText("Selection reflected", { exact: true }).waitFor();
   };
   await flip();
@@ -71269,7 +71309,7 @@ test("resize a drawn reaction route without bringing its conditions onto the sha
   await tool("Select");
   await canvas.press("Control+a");
   const transform = async () => {
-    await chooseArrangement(tools, "Transform…");
+    await chooseArrangement(page, "Transform…");
   };
   const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
   const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });

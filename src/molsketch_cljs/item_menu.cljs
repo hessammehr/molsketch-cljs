@@ -623,8 +623,6 @@
              clean! branch-preview! stereo! aromatic! cip! properties! chair!]
   (let [{:keys [selection tool] :as state} @app-state
         document (editor/document state)
-        selected? (contains? (m/expand-selection document selection) (or target (when ring [:nodes (first ring)])))
-        spacing? (and selected? (next selection) (arrange/spacing-available? document selection))
         kind (if ring :ring (item-kind document target))
         [_ id] target
         chair-bond (when ring (chairs/ring-bond document ring))
@@ -679,14 +677,6 @@
                           :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-condition target)) false)}
                  "Unlink reaction condition"])]
        nil)
-     (when selected?
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose! session nil (fn [] (swap! app-state editor/arrange-selection :align-to nil)) false)}
-        "Align to artwork…"])
-     (when spacing?
-       [:button {:type "button" :role "menuitem" :title "Preview equal gaps between selected items"
-                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-spacing-edit :x)) true)}
-        "Space selection…"])
      (when (pos? (or plus-link-count 0))
        [:<>
         (when-not (= :text kind) [reaction-selection-actions session document target])

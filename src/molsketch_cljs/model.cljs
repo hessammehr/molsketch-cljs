@@ -713,18 +713,23 @@
                   (if (and owner (not others)) (update-in doc owner into items) doc)))
               document (components document)))))
 
-(defn group-items [document selection]
+(defn group-members
+  "The outer items that would share a group, including any connected molecule."
+  [document selection]
   (let [groups (:groups document)
-        ;; Keep connected molecules intact when grouping artwork.
         expanded (loop [items (expand-selection document selection)]
                    (let [ids (selection-nodes document items)
                          molecules (filter #(some ids %) (components document))
                          enlarged (expand-selection document (into items (mapcat #(molecular-items document %) molecules)))]
-                     (if (= items enlarged) items (recur enlarged))))
-        members (groups/roots groups expanded)]
+                     (if (= items enlarged) items (recur enlarged))))]
+    (groups/roots groups expanded)))
+
+(defn group-items [document selection]
+  (let [members (group-members document selection)]
     (when (< (count members) 2) (throw (ex-info "Select at least two items to group" {})))
-    (let [id (next-id document)]
-      [(assoc-in document [:groups id] members) expanded id])))
+    (let [id (next-id document)
+          grouped (assoc-in document [:groups id] members)]
+      [grouped (expand-selection grouped #{[:groups id]}) id])))
 
 (defn ungroup-items [document selection]
   (let [outer (filter #(= :groups (first %)) (groups/roots (:groups document) selection))]

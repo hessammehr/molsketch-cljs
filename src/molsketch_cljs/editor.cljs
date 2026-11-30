@@ -5566,6 +5566,10 @@
                                matches (str amount " matching " noun (when (< 1 amount) "s") " selected")))
       :else state)))
 
+(defn select-all [state]
+  (let [state (cancel state)]
+    (choose-chemical-items state (m/all-items (document state)) nil)))
+
 (defn invert-selection [state]
   (let [items (selection/invert-items (document state) (:selection state))]
     (choose-chemical-items state items (if (seq items) "Selection inverted" "Nothing outside the selection"))))
