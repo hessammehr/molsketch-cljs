@@ -22025,6 +22025,74 @@ test("use atom and bond shortcuts on the item chosen in a context menu", async t
   }
 });
 
+test("delete the pointed bond inside a group and keep the other molecule selected", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(210, 250);
+  await tool("Ring");
+  await click(450, 250);
+  await click(590, 350);
+  await countBonds(18);
+  await tool("Select");
+  await drag([382, 175], [653, 421]);
+  await chooseArrangement(page, "Group");
+  const status = page.getByRole("status");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+
+  await page.mouse.dblclick(...await point([210, 250]));
+  const selection = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const menu = page.getByRole("menu", { name: "Bond options", exact: true });
+  const save = (format, selectionOnly = false) => saveChainFixture(page, tools, "pointed-bond-delete", format, selectionOnly);
+  const drawingBefore = (await save("cdx")).buffer;
+  const selectedSmiles = async () => (await save("smiles", true)).buffer.toString().trim();
+  assert.equal(await selectedSmiles(), "c1ccccc1");
+  const bond = canvas.locator("[data-bond]").nth(6);
+  const id = await bond.getAttribute("data-bond");
+  const target = await bond.locator("line").evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const surviving = (await canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.map(bond => bond.getAttribute("data-bond")))).filter(bond => bond !== id);
+  const original = await lineGeometry(canvas, surviving);
+  await page.mouse.click(...target, { button: "right" });
+  await menu.waitFor();
+  const highlight = canvas.locator(`[data-menu-target="bonds"][data-menu-item="${id}"]`);
+  await highlight.waitFor({ state: "attached" });
+  await status.getByText("Delete removes the teal item", { exact: true }).waitFor();
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await page.mouse.move(...await point([590, 350]));
+  await screenshot(page, "pointed-bond-before-deletion.png");
+  await page.keyboard.press("Delete");
+  await menu.waitFor({ state: "detached" });
+  await countBonds(17);
+  await status.getByText("Bond deleted", { exact: true }).waitFor();
+  assert.equal(await canvas.locator(`[data-bond="${id}"]`).count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await selection.waitFor();
+  assert.equal(await selectedSmiles(), "c1ccccc1");
+
+  const drawingAfter = (await save("cdx")).buffer;
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  assert.deepEqual((await save("cdx")).buffer, drawingBefore);
+  assert.equal(await selectedSmiles(), "c1ccccc1");
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(17);
+  assert.deepEqual((await save("cdx")).buffer, drawingAfter);
+  assert.equal(await selectedSmiles(), "c1ccccc1");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText("Opened " + saved.name, { exact: false }).waitFor();
+    await countBonds(17);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1.CCCCCC.c1ccccc1");
+  }
+});
+
 test("reach reaction drawing tools and selection exports inside a short embedded pane", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const editor = page.locator(".molsketch-editor");
@@ -39552,7 +39620,8 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   await canvas.locator(`[data-menu-item="${frontId}"]`).waitFor({ state: "attached" });
   await page.keyboard.press("ArrowDown");
   assert.equal(await behind.evaluate(item => item === document.activeElement), true);
-  await canvas.locator(`[data-menu-item="${behindId}"]`).waitFor({ state: "attached" });
+  await canvas.locator(`[data-menu-preview][data-menu-item="${behindId}"]`).waitFor({ state: "attached" });
+  await canvas.locator(`[data-menu-target][data-menu-item="${frontId}"]`).waitFor({ state: "attached" });
   await page.keyboard.press("Escape");
   await popup.waitFor({ state: "detached" });
   await targetPreview.waitFor({ state: "detached" });
@@ -39576,11 +39645,26 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   await canvas.press("Control+Shift+z");
   await copySmiles("C=C.CO");
 
-  const similar = await openSimilarSelection(page, tools);
   const crossingStrokeY = await canvas.locator(`[data-bond="${behindId}"] :is(line, path, polygon)`).first().evaluate(stroke => {
     const { x, y, height } = stroke.getBBox();
     return new DOMPoint(x, y + height / 2).matrixTransform(stroke.getScreenCTM()).y;
   });
+  await page.mouse.click(crossing[0], crossingStrokeY, { button: "right" });
+  const editedBond = popup.locator(`[data-target-id="${behindId}"]`);
+  await editedBond.click();
+  await front.hover();
+  await canvas.locator(`[data-menu-preview][data-menu-item="${frontId}"]`).waitFor({ state: "attached" });
+  await canvas.locator(`[data-menu-target][data-menu-item="${behindId}"]`).waitFor({ state: "attached" });
+  await screenshot(page, "crossing-bond-target-and-preview.png");
+  await page.keyboard.press("Backspace");
+  await countBonds(1);
+  assert.equal(await canvas.locator(`[data-bond="${frontId}"]`).count(), 1);
+  assert.equal(await canvas.locator(`[data-bond="${behindId}"]`).count(), 0);
+  await canvas.press("Control+z");
+  await countBonds(2);
+  await copySmiles("C=C.CO");
+
+  const similar = await openSimilarSelection(page, tools);
   await page.mouse.click(crossing[0], crossingStrokeY);
   const reference = similar.getByRole("combobox", { name: "Reference", exact: true });
   await reference.selectOption({ label: "Double C–C bond" });
@@ -51885,6 +51969,23 @@ test("erase electron marks in a mechanism without erasing their atom or moving t
   const original = await shaft.getAttribute("d");
   assert.equal(original, previewShaft);
   const geometry = await lineGeometry(canvas);
+
+  await tool("Select");
+  await page.mouse.dblclick(...await point(acceptor));
+  const selectedAtoms = selectionAction(page, "Atom label");
+  assert.equal(await selectedAtoms.innerText(), "4 atoms");
+  await page.mouse.click(...upper, { button: "right" });
+  const pairMenu = page.getByRole("menu", { name: "Lone pair options", exact: true });
+  await pairMenu.waitFor();
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+  await page.keyboard.press("Backspace");
+  await pairMenu.waitFor({ state: "detached" });
+  await pairs.nth(1).waitFor({ state: "detached" });
+  assert.equal(await selectedAtoms.innerText(), "4 atoms");
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  assert.equal(await shaft.getAttribute("d"), original);
+  await canvas.press("ControlOrMeta+z");
+  await pairs.nth(1).waitFor();
 
   await tool("Eraser");
   await page.mouse.move(...upper);

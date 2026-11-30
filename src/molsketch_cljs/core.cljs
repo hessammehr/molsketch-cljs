@@ -1746,8 +1746,8 @@
           (text-highlight (into (first box) (second box)) zoom id colour)
           [:circle {:cx x :cy y :r (/ 6 zoom)}])])]))
 
-(defn item-highlight [document [kind id] zoom erase? & [painted?]]
-  (let [colour (if erase? "#B53D36" "#367d80")]
+(defn item-highlight [document [kind id] zoom & [{:keys [erase? painted? colour]}]]
+  (let [colour (or colour (if erase? "#B53D36" "#367d80"))]
     (case kind
       :nodes (when-let [[x y] (get-in document [:nodes id :pos])]
                (let [{:keys [runs box]} (drawing/label-layout document id)
@@ -1789,7 +1789,7 @@
     [:g {:data-import-drop (name (or kind :free)) :pointer-events "none" :aria-hidden true
          :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
      (if (#{:nodes :bonds} kind)
-       (item-highlight document target zoom false)
+       (item-highlight document target zoom)
        (let [[x y] (or contact point)]
          [:<>
           (when contact (drawing/line point contact {:stroke-dasharray dash}))
@@ -1838,7 +1838,7 @@
   ;; The trace can move without changing which artwork it encloses.
   [:<>
    (for [[kind id :as item] (conj roots hover) :when kind
-         :let [shape (item-highlight document item zoom false painted?)] :when shape]
+         :let [shape (item-highlight document item zoom {:painted? painted?})] :when shape]
      (with-meta (if (= item import-target)
                   [:g {:data-import-join-preview (name kind) :aria-hidden true} shape]
                   shape)
@@ -1864,7 +1864,7 @@
       :molecule ^{:key item} [:g {:data-arrow-molecule true :stroke "#A86B00"}
                               (text-highlight (drawing/bounds document id []) zoom nil "#A86B00")]
       :stationary-arrow (with-meta (mechanism-obstruction document id) {:key item})
-      :objects (when-let [shape (item-highlight document item zoom false true)]
+      :objects (when-let [shape (item-highlight document item zoom {:painted? true})]
                  ^{:key item} [:g {:data-arrow-artwork id} (assoc-in shape [1 :stroke] "#A86B00")]))))
 
 (defn- participant-outlines [highlights error zoom]
@@ -1877,6 +1877,16 @@
             :data-arrow-separator (when (= :separator kind) item)
             :data-arrow-condition (when (#{:above :below} kind) (name kind))
             :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
+
+(defn- context-highlight [document [kind id :as target] zoom preview?]
+  (let [object (get-in document [:objects id])
+        colour (if preview? "#A86B00" "#367d80")]
+    [:g {:data-menu-target (when-not preview? (name kind)) :data-menu-item id
+         :data-menu-preview (when preview? true) :stroke colour :aria-hidden true}
+     (cond
+       (= :bonds kind) (bond-highlight document id colour true)
+       (= :arrow (:kind object)) (arrows/render object (assoc (drawing/style document object) :color colour))
+       :else (item-highlight document target zoom {:colour colour}))]))
 
 (defn overlay [document state fill-target id-prefix]
   (let [bridge? (= :bridge (:tool state))
@@ -1891,7 +1901,9 @@
         selection-preview (or (:selection-preview menu) (:matches similar)
                               (when (identical? (:base inspection) document) (:items inspection)))
         branch-preview? (:add-branches? menu)
-        menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
+        menu-target (:target menu)
+        menu-preview (:preview menu)
+        pointed-context? (or menu-target (:atom-mark menu))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
         region-colour (if (= :subtract (get-in state [:gesture :selection-operation])) "#B53D36" "#367d80")
         drop-join? (and (editor/import-placement? state) (get-in state [:template :snap-after-drop?]))
@@ -1910,16 +1922,18 @@
                    editing-artwork editing-artwork
                    editing-repeat #{}
                    :else
-                   (when-not (or bridge? erase? painting-element? painting-bond? moving-mark? menu-target branch-preview? drop-join? (:math-edit state)
+                   (when-not (or bridge? erase? painting-element? painting-bond? moving-mark? pointed-context? branch-preview? drop-join? (:math-edit state)
                                  placing-template? (#{:ring :ring-fill} (:tool state)))
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
         exact-transform? (or editing-artwork (= :transform (get-in state [:transform-edit :kind])))
-        frame (when-not (or selection-preview similar (seq editing-bonds) editing-arrows formatting-captions editing-repeat moving-mark? (:math-edit state) branch-preview?)
+        frame (when-not (or pointed-context? selection-preview similar (seq editing-bonds) editing-arrows formatting-captions editing-repeat
+                            moving-mark? (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame (cond-> state editing-artwork (assoc :selection editing-artwork)))]
                   (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
-        [active-arrow active-grip] (when-not (or frame similar branch-preview? exact-transform?) (editor/active-arrow-handle state))
+        [active-arrow active-grip] (when-not (or pointed-context? frame similar branch-preview? exact-transform?)
+                                     (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (cond
                 (or selection-preview (every? #(= :bonds (first %)) selected)) selected
@@ -1937,12 +1951,12 @@
                         "blocked" true)
         bond-preview (:bond-hover-preview state)
         hover (when-not (or selecting-area? selection-preview bridge? editing? editing-bonds editing-arrows formatting-captions
-                            painting-bond? curve-start pending-source reaction-source menu-target (:existing? bond-preview))
+                            painting-bond? curve-start pending-source reaction-source pointed-context? (:existing? bond-preview))
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
      (let [chosen (or (:atom-mark menu) (editor/selected-symbol state))
-           hovered (editor/hover-symbol state)]
+           hovered (when-not pointed-context? (editor/hover-symbol state))]
        (for [{[a b] :box :as mark} (distinct (remove nil? [chosen hovered]))]
          ^{:key [(:atom mark) (:index mark) (:bracket mark)]}
          [:g {:data-symbol-hover (when (= mark hovered) true)
@@ -1969,13 +1983,13 @@
      (cond
        (and preview ring-drop-target)
        [:g {:data-ring-drop-target (name (first ring-drop-target)) :aria-hidden true}
-        (item-highlight document ring-drop-target zoom false)]
+        (item-highlight document ring-drop-target zoom)]
        (= :bonds kind)
        [:g {:data-ring-fusion-target id :aria-hidden true}
         (bond-highlight document id (if (or error (:error hover-preview)) "#A86B00" "#367d80"))]
        (= :nodes kind)
        [:g {:data-ring-atom-target id :aria-hidden true}
-        (item-highlight document [:nodes id] zoom false)]))
+        (item-highlight document [:nodes id] zoom)]))
    (when-let [{:keys [points link new-edges double-strokes preview-bonds attachment circle]} (:ring-preview state)]
      (let [colour (editor/drawing-colour state)
            dash (str (/ 4 zoom) " " (/ 3 zoom))]
@@ -2072,16 +2086,11 @@
                        (get-in state [:ring-interior-hover :points]))]
      [:polygon {:points (drawing/points points) :stroke-opacity 0.6 :data-ring-interior-hover true}])
    [selected-group-outlines document roots]
-   (when-let [[kind id] menu-target]
-     (let [object (get-in document [:objects id])]
-       [:g {:data-menu-target (name kind) :data-menu-item id :aria-hidden true}
-        (cond
-          (= :bonds kind) (bond-highlight document id "#367d80" true)
-          (= :arrow (:kind object)) (arrows/render object (assoc (drawing/style document object) :color "#367d80"))
-          (= :bracket (:kind object)) (text-highlight (picking/object-box document id) zoom id "#367d80")
-          :else (item-highlight document menu-target zoom false))]))
+   (when menu-target (context-highlight document menu-target zoom false))
+   (when (and menu-preview (not= menu-preview menu-target))
+     (context-highlight document menu-preview zoom true))
    (if erase?
-     (when-let [shape (item-highlight document hover zoom true)]
+     (when-let [shape (item-highlight document hover zoom {:erase? true})]
        [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
      (when-not editing?
        (if selection-preview
@@ -2097,7 +2106,7 @@
        [:g {:data-similar-reference (pr-str reference) :stroke colour}
         (text-highlight box zoom nil colour)]))
    (when (and similar (:hover state) (not= (:hover state) (:reference similar)) selection-preview)
-     (item-highlight document (:hover state) zoom false))
+     (item-highlight document (:hover state) zoom))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
@@ -2111,7 +2120,7 @@
           :aria-hidden true}
       (cond
         (and mark (nil? visible-point)) (text-highlight (v/segment-box [(first dots) (peek dots)] radius) zoom nil "#367d80")
-        atom (item-highlight document [:nodes atom] zoom false)
+        atom (item-highlight document [:nodes atom] zoom)
         :else (let [[x y] (editor/curve-contact-point contact)]
                 [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}]))])
    (for [[x y :as point] curve-contacts :when (not= point source-point)]
@@ -7001,7 +7010,7 @@
             stereo-targets [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
                             (for [id (sort stereo-targets)]
                               ^{:key id} [:g {:data-stereo-preview-target id}
-                                          [item-highlight (or (:preview stereo) document) [:nodes id] zoom false]])]
+                                          [item-highlight (or (:preview stereo) document) [:nodes id] zoom]])]
             (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]
             spacing [:<>
                      [spacing-overlay spacing zoom]
@@ -7038,10 +7047,10 @@
              (when-let [atom (:atom alignment)]
                [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom)}
                 [:g {:data-atom-alignment-source atom}
-                 [item-highlight (or aligned-drawing document) [:nodes atom] zoom false]]
+                 [item-highlight (or aligned-drawing document) [:nodes atom] zoom]]
                 (when-let [reference (:reference-atom aligned)]
                    [:g {:data-atom-alignment-reference reference :stroke "#A86B00"}
-                   [item-highlight document [:nodes reference] zoom false]])])]
+                   [item-highlight document [:nodes reference] zoom]])])]
             branch (when (:side branch) [branch-overlay document branch zoom])
             destination-choice [reaction-panel/destination-overlay document destination-choice zoom]
             reaction [:<>
@@ -7053,7 +7062,7 @@
               [:<> [search-panel/overlay session state]
                [:g {:stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none" :pointer-events "none"}
                 (for [item (sort items)]
-                  ^{:key (pr-str item)} [item-highlight document item zoom false])]])
+                  ^{:key (pr-str item)} [item-highlight document item zoom])]])
             placement
             [:<>
              (when (editor/replacement-source-pending? placement)
@@ -7311,6 +7320,8 @@
              (when (get-in state [:item-menu :add-branches?])
                (or (get-in state [:bond-hover-preview :error])
                    "Click to add branches · Alt allows overlap"))
+             (when (or (get-in state [:item-menu :target]) (get-in state [:item-menu :atom-mark]))
+               "Delete removes the teal item")
              (when (:blocked? spacing) "Adjust spacing or allow the overlap · Esc cancels")
              (when (and exact-transform? (get-in state [:transform-edit :blocked?]))
                "Adjust the transform or allow the overlap · Esc cancels")

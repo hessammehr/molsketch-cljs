@@ -155,17 +155,6 @@
                            [editor/toggle-transition-state target]))
           nil)))))
 
-(defn- shortcut-button [root ^js event]
-  (when-not (or (.-metaKey event) (.-ctrlKey event) (some-> event .-nativeEvent .-isComposing))
-    (let [key (str/lower-case (.-key event))
-          shift? (.-shiftKey event)
-          alt? (.-altKey event)
-          shortcut (cond
-                     (and (not shift?) (not alt?) (#{"delete" "backspace"} key)) "Delete"
-                     (and (not shift?) (not alt?) (= key "t")) "T")]
-      (when shortcut
-        (.querySelector root (str "button[aria-keyshortcuts='" shortcut "']"))))))
-
 (defn- browse-section! [app-state section]
   (swap! app-state (fn [state]
                      (if-let [menu (:item-menu state)]
@@ -200,13 +189,14 @@
         delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)
         section (get-in @app-state [:item-menu :section])
         section-trigger (some-> (.-target event) .-dataset .-itemSection)
-        button (shortcut-button root event)
         action (chemistry-shortcut @app-state event)
         mark (get-in @app-state [:item-menu :atom-mark])
         target (get-in @app-state [:item-menu :target])
         plain? (not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event) (.-shiftKey event)
                         (some-> event .-nativeEvent .-isComposing)))
-        edit? (and plain? (#{"t" "T"} key)
+        text-key? (and plain? (#{"t" "T"} key))
+        button (when text-key? (.querySelector root "button[aria-keyshortcuts='T']"))
+        edit? (and text-key?
                    (or mark (and edit-pointed! (or (= :nodes (first target))
                                                   (editor/caption-id (editor/document @app-state) target)))))]
     (cond
@@ -217,9 +207,12 @@
       (.preventDefault event)
       button (do (.preventDefault event)
                  (when-not (.-repeat event) (.click button)))
-      (and mark plain? (#{"Delete" "Backspace"} key))
+      (and (or mark target) plain? (#{"Delete" "Backspace"} key))
       (do (.preventDefault event)
-          (when-not (.-repeat event) (choose-mark! session mark editor/delete-symbol false)))
+          (when-not (.-repeat event)
+            (choose! session nil
+                     #(swap! app-state (if mark editor/delete-symbol editor/delete-pointed-item) (or mark target))
+                     false)))
       edit? (do (.preventDefault event)
                 (when-not (.-repeat event)
                   (if mark

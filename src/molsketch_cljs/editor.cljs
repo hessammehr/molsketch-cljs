@@ -3014,12 +3014,14 @@
 (defn hover-symbol [state]
   (when (#{:select :lasso :annotation :erase} (:tool state)) (:symbol-hover state)))
 
-(defn delete-symbol [state]
-  (when (and (#{:select :lasso} (:tool state)) (nil? (:gesture state)))
-    (when-let [mark (or (selected-symbol state) (when (empty? (:selection state)) (hover-symbol state)))]
-      (let [document (document state)]
-        (assoc (commit state (annotations/remove-mark document mark))
-               :message (str "Removed " (annotations/mark-name (:symbol mark))))))))
+(defn delete-symbol
+  ([state]
+   (when (and (#{:select :lasso} (:tool state)) (nil? (:gesture state)))
+     (when-let [mark (or (selected-symbol state) (when (empty? (:selection state)) (hover-symbol state)))]
+       (delete-symbol state mark))))
+  ([state mark]
+   (assoc (commit state (annotations/remove-mark (document state) mark))
+          :message (str "Removed " (annotations/mark-name (:symbol mark))))))
 
 (defn- begin-lone-pair [state point modifiers target]
   (if-let [id (or (:atom target) (annotation-target state point))]
@@ -5687,15 +5689,23 @@
                 (assoc state :tool :select :message nil)))
           state)))))
 
+(defn- erase-items [state items message]
+  (-> state
+      (assoc :message message :hover nil)
+      (commit (construction/delete-items (document state) items {:prune-carbons? true}))))
+
+(defn delete-pointed-item [state [kind :as item]]
+  (if (and item (nil? (:gesture state)) (get-in (document state) item))
+    (erase-items state #{item} (case kind :nodes "Atom deleted" :bonds "Bond deleted" "Artwork deleted"))
+    state))
+
 (defn delete-items
   ([state] (delete-items state (if (seq (:selection state)) (:selection state) (active-selection state))))
   ([state items]
    (if (and (seq items) (nil? (:gesture state)))
-     (let [doc (document state)]
-       (-> state
-           (assoc :message (if (seq (:selection state)) "Selection deleted" "Artwork deleted"))
-           (commit (construction/delete-items doc (m/expand-selection doc items) {:prune-carbons? true}))
-           (assoc :selection #{} :hover nil)))
+     (-> (erase-items state (m/expand-selection (document state) items)
+                      (if (seq (:selection state)) "Selection deleted" "Artwork deleted"))
+         (assoc :selection #{}))
      state)))
 
 (defn cut-ready? [state]
