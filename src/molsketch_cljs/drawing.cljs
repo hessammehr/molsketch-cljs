@@ -265,16 +265,15 @@
 
 (declare double-side)
 
-(defn- symmetric-terminal-strokes? [document id]
-  (let [[bond another] (m/incident-bonds document id)]
-    (and (nil? another)
-         (case (:order bond)
-           2 (and (not (m/crossed-double? bond)) (zero? (double-side document bond)))
-           3 true
-           false))))
+(defn- symmetric-multiple-strokes? [document id]
+  (some (fn [bond]
+          (or (= 3 (:order bond))
+              (and (m/positionable-double? bond) (zero? (double-side document bond)))))
+        (m/incident-bonds document id)))
 
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
+        element (name (:elem node :C))
         s (style document node)
         minus (when (and (neg? (:charge node 0)) (or (:formal-minus? node) (empty? (:label-runs node))))
                 (:charge (formula-groups canonical-runs)))
@@ -284,14 +283,17 @@
                                                :rise (* 0.06 (:font-size s)))
                                         %)))
         query (label-element-list document node)
-        ;; Place a bare terminal element between the parallel strokes. The
-        ;; bearing correction for outward labels offsets even a symmetric glyph.
-        centred-glyph? (and (= 1 (count canonical-runs) (count (name (:elem node :C))))
-                            (= (:text (first canonical-runs)) (name (:elem node :C)))
-                            (not-any? node [:cdx-path :label-pos :label-anchor :label-alignment :abbreviation :mol-alias :element-list])
-                            (symmetric-terminal-strokes? document id))
+        ;; Centre the element's leading glyph, even when a formula has other
+        ;; characters or the atom has other incident bonds.
+        symmetric? (and (seq canonical-runs) (atoms/simple-label? node)
+                        (not-any? node [:abbreviation :mol-alias :element-list])
+                        (symmetric-multiple-strokes? document id))
+        cached (:label-pos node)
+        automatic? (and (nil? cached) (not (and (:cdx-path node) (seq (:label-runs node)))))
+        centred-symbol? (and symmetric? automatic? (not-any? node [:label-anchor :label-alignment])
+                              (= 1 (count canonical-runs)) (= (:text (first canonical-runs)) element))
         centered? (and (nil? (:label-pos node))
-                       (or centred-glyph?
+                       (or centred-symbol?
                            (= :center (:label-alignment node))
                            (and (= [{:text "C" :face (:label-face node 0)}] canonical-runs)
                                 (not-any? node [:label-alignment :label-anchor :label-runs :label :mol-alias])
@@ -332,26 +334,31 @@
                (:mol-alias node) ((if right? last first) (str/trim (:mol-alias node)))
                (:abbreviation node) (let [letters (filter #(re-matches #"[A-Za-z]" %) (mapcat :text runs))]
                                       ((if right? last first) letters)))
-        attachment (typography/attachment s layout (or edge (name (:elem node :C))) right?)
+        attachment (typography/attachment s layout (or edge element) right? symmetric?)
         [x y] (:pos node)
-        [center-x center-y] (when centered?
-                              (when-let [[low high] (typography/placed-bounds layout "middle" [0 0])]
-                                (v/scale (v/translate low high) 0.5)))
-        default-pos [(if centered? (- x (or center-x 0)) (+ x (- (:x attachment)) (if right? width 0)))
-                     (if centred-glyph? (- y (or center-y 0)) (+ y (/ (:ascent attachment) 2) (- (:y attachment))))]
+        center-x (when centered?
+                   (when-let [[[left _] [right _]] (typography/placed-bounds layout "middle" [0 0])]
+                     (/ (+ left right) 2)))
+        attachment-origin (when (and symmetric? (= 1 (count (:line-widths layout))))
+                            (when-let [[gx gy] (:ink-centre attachment)]
+                              [(- x (+ gx (typography/anchor-offset layout anchor (:line attachment)))) (- y gy)]))
+        ;; Rounded native coordinates near the measured origin already position the glyph.
+        exact-attachment? (and attachment-origin (or automatic? (and cached (< (v/distance cached attachment-origin) 0.016))))
+        default-pos (if exact-attachment? attachment-origin
+                        [(if centered? (- x (or center-x 0)) (+ x (- (:x attachment)) (if right? width 0)))
+                         (+ y (/ (:ascent attachment) 2) (- (:y attachment)))])
         measured-scripts? (and (some #(= 64 (bit-and 96 (:face % 0))) runs)
                                (every? #(#{"Helvetica" "Arial"} (:family (typography/font s %))) runs))
-        inline-script? (and measured-scripts? (#{:left :right} alignment) (= 1 (count (:line-widths layout)))
+        inline-script? (and (not exact-attachment?) measured-scripts? (#{:left :right} alignment) (= 1 (count (:line-widths layout)))
                             ;; A short superscript already fits above the atom's baseline.
                             (> (- (get-in layout [:box 0 1] 0)) (:ascent attachment))
                             (not (:abbreviation node))
                             (or (:isotope node) (not (zero? (:charge node 0))) (= 2 (:radical node))))
-        cached (:label-pos node)
         native-stack? (and stacked cached (automatic-stack-cache? node stacked alignment default-pos))
         native-pos (cond native-stack? [(first cached) (second default-pos)]
                          inline-script? (inline-script-position node s layout anchor default-pos)
                          :else (or cached default-pos))
-        ink-pos (when (and (#{:left :right} alignment) (= anchor (if right? "end" "start"))
+        ink-pos (when (and (not exact-attachment?) (#{:left :right} alignment) (= anchor (if right? "end" "start"))
                            (= 1 (count (:line-widths layout)))
                            (not-any? node [:abbreviation :mol-alias :element-list :label-alignment]))
                   (automatic-label-ink-position node s attachment right? default-pos native-pos))

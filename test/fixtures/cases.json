@@ -1,4 +1,9 @@
 [
+  {"id":"centred-imine","cdxml":"transfer/centred-imine.cdxml","identity":"CC(C)=N","covers":["nitrogen glyph centred between two strokes","written hydrogen beside the bonded element"]},
+  {"id":"centred-n-methyl-imine","cdxml":"transfer/centred-n-methyl-imine.cdxml","identity":"CN=C(C)C","covers":["centred imine nitrogen with its methyl bond","independent clipping of the incident single and double bonds"]},
+  {"id":"centred-sodium-symbol","cdxml":"transfer/centred-sodium-symbol.cdxml","covers":["leading N of a two-letter element on the bond axis","unshifted lettering in a deliberately artificial valence control"]},
+  {"id":"centred-selenium-symbol","cdxml":"transfer/centred-selenium-symbol.cdxml","covers":["leading S of a two-letter element on the bond axis","editable label and double bond"]},
+  {"id":"typed-oxo-linker","cdxml":"transfer/typed-oxo-linker.cdxml","identity":"CCNC(C)=O","covers":["a typed two-ended amide","the hidden double bond and ordered attachments","fixed neighbours and a centred condensed label"]},
   {"id":"centred-acetone","cdxml":"transfer/centred-acetone.cdxml","identity":"CC(C)=O.CC(C)=O","covers":["acetone drawn vertically and horizontally","single-glyph ink centred on each carbonyl axis","editable centred label origins"]},
   {"id":"click-linked-route","drawing":"transfer/click-linked-route.molsketch","native":"native/click-linked-route.svg","identity":"C1=CCCCC1.C1CCCCC1.c1ccccc1","covers":["a two-click two-step route","native reaction arrow export","typed Unicode subscript alignment and size"]},
   {"id":"edited-styled-site","cdxml":"transfer/edited-styled-site.cdxml","native":"native/edited-styled-site.svg","covers":["independent typefaces and an explicit subscript in an imported atom label","literal text editing preserves the atom and its saved label origin","ChemDraw 18 rendering of the styled label"]},

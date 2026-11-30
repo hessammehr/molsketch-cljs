@@ -395,7 +395,7 @@
         atom? (= :nodes (first target))
         entity (get-in document target)
         abbreviation (when atom? (:abbreviation entity))
-        counted (when abbreviation (abbreviations/counted-linker document (second target)))
+        linker (when abbreviation (abbreviations/formula-linker document (second target)))
         selection (:selection state)
         branch (when-not atom?
                  (let [id (second target)
@@ -447,7 +447,7 @@
         [:button {:type "button" :role "menuitem" :title "E" :aria-keyshortcuts "E"
                   :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
          "Expand abbreviation"]
-        (when (and counted (not multiple?))
+        (when (and linker (not multiple?))
           [:button {:type "button" :role "menuitem"
                     :on-click #(choose (fn [] (swap! app-state editor/begin-atom-edit (:pos entity) true)) true)}
            "Rename abbreviation…"])

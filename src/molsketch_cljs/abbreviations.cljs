@@ -335,13 +335,30 @@
             {:mirrored (str mirrored suffix)
              :fragment (append-fragment (fragment atoms bonds) site direction ligand)}))))))
 
-(defn linker-formula [label]
-  (when (and (string? label) (re-find #"[\])][1-9]" label))
-    (let [{:keys [elements] :as chain} (read-chain label true)]
-      (when (<= 2 (count elements)) chain))))
+(def ^:private oxo-linkers
+  (into {}
+        (mapcat (fn [[label mirror elements oxos]]
+                  [[label {:elements elements :oxos oxos :mirrored mirror}]
+                   [mirror {:elements (vec (reverse elements)) :oxos (vec (reverse oxos)) :mirrored label}]]))
+        [["CONH" "HNOC" [:C :N] [1 0]]
+         ["CO2" "O2C" [:C :O] [1 0]]
+         ["COO" "OOC" [:C :O] [1 0]]
+         ["OCONH" "HNOCO" [:O :C :N] [0 1 0]]
+         ["NHCONH" "HNOCNH" [:N :C :N] [0 1 0]]
+         ["SO2NH" "HNO2S" [:S :N] [2 0]]]))
 
-(defn- linker-element [{:keys [elem charge isotope radical hydrogen-count] :or {elem :C} :as node}]
-  (let [expected ({:C 2 :N 1 :O 0 :S 0} elem)]
+(defn linker-formula [label]
+  (or (oxo-linkers label)
+      (when (and (string? label) (re-find #"[\])][1-9]" label))
+        (let [{:keys [elements] :as chain} (read-chain label true)]
+          (when (<= 2 (count elements)) chain)))))
+
+(defn- linker-element [{:keys [elem charge isotope radical hydrogen-count] :or {elem :C} :as node} oxos]
+  (let [expected (case oxos
+                   0 ({:C 2 :N 1 :O 0 :S 0} elem)
+                   1 (when (= :C elem) 0)
+                   2 (when (= :S elem) 0)
+                   nil)]
     (when (and (some? expected) (or (nil? hydrogen-count) (= expected hydrogen-count))
                (zero? (or charge 0)) (zero? (or radical 0)) (nil? isotope)
                (not-any? node [:label :abbreviation :generic-nickname :mol-alias :valence :mass-difference
@@ -350,24 +367,38 @@
       elem)))
 
 (defn- linker-path [{:keys [nodes bonds] :as graph} a b]
-  (when (and (= (dec (count nodes)) (count bonds))
-             (every? m/plain-single-bond? (vals bonds)))
-    (loop [current a previous nil elements []]
-      (when-let [element (some-> (get nodes current) linker-element)]
-        (when (< (count elements) (count nodes))
-          (let [elements (conj elements element)
-                next (disj (m/neighbours graph current) previous)]
+  (when (= (dec (count nodes)) (count bonds))
+    (loop [current a previous nil elements [] oxos [] visited 0]
+      (let [{:keys [backbone branches]} (group-by #(if (m/plain-single-bond? %) :backbone :branches)
+                                                  (m/incident-bonds graph current))
+            others (disj (into #{} (mapcat m/ends) backbone) current previous)
+            oxo-count (count branches)
+            consumed (+ visited 1 oxo-count)
+            element (when-let [node (nodes current)] (linker-element node oxo-count))]
+        (when (and element (<= consumed (count nodes))
+                   (every? (fn [bond]
+                             (let [oxygen (first (disj (:nodes bond) current))]
+                               (and (m/positionable-double? bond) (nil? (:query-order bond))
+                                    (= :O (linker-element (nodes oxygen) 0))
+                                    (= #{current} (m/neighbours graph oxygen)))))
+                           branches))
+          (let [formula {:elements (conj elements element) :oxos (conj oxos oxo-count)}]
             (if (= current b)
-              (when (= (count nodes) (count elements)) elements)
-              (when (= 1 (count next))
-                (recur (first next) current elements)))))))))
+              (when (and (= (count nodes) consumed) (empty? others)) formula)
+              (when (= 1 (count others))
+                (recur (first others) current (:elements formula) (:oxos formula) consumed)))))))))
+
+(defn linker-signature [{:keys [elements oxos]}]
+  [elements (or oxos (vec (repeat (count elements) 0)))])
 
 (defn- matching-linker [{:keys [label abbreviation]} [a b]]
-  (when-let [{:keys [elements mirrored]} (linker-formula label)]
-    (let [path (linker-path abbreviation (:atom a) (:atom b))]
-      (cond
-        (= elements path) {:label label :elements path}
-        (= (reverse elements) path) {:label mirrored :elements path}))))
+  (when-let [{:keys [mirrored] :as formula} (linker-formula label)]
+    (when-let [path (linker-path abbreviation (:atom a) (:atom b))]
+      (let [signature (linker-signature formula)
+            observed (linker-signature path)]
+        (cond
+          (= signature observed) (assoc path :label label)
+          (= (map reverse signature) observed) (assoc path :label mirrored))))))
 
 (defn known-label? [label]
   (or (contains? standard label) (some? (substituted-formula label)) (some? (read-chain label))))
@@ -513,7 +544,7 @@
                   {:id bond-id :peer (first (remove #{id} (m/ends bond))) :port (m/bond-port bond id)}))
            (sort-by #(get-in document [:nodes (:peer %) :pos]))))))
 
-(defn counted-linker [document id]
+(defn formula-linker [document id]
   (let [{:keys [abbreviation abbreviation-axis] :as node} (get-in document [:nodes id])
         ports (:ports abbreviation)]
     (when (and abbreviation-axis (= 2 (count ports)))
@@ -525,7 +556,7 @@
   (let [{:keys [label abbreviation abbreviation-axis] :as node} (get-in document [:nodes id])
         ports (:ports abbreviation)]
     (when (and abbreviation-axis (= 2 (count ports)))
-      (let [facing (or (:label (counted-linker document id))
+      (let [facing (or (:label (formula-linker document id))
                        (:label (matching-linker node (sort-by #(m/abbreviation-port-point node (:pos %)) ports))))]
         (when (not= label facing) facing)))))
 
@@ -557,7 +588,7 @@
   (let [moved? (fn [id] (not= (get-in before [:nodes id :pos]) (get-in document [:nodes id :pos])))
         neighbours (into #{} (comp (filter moved?) (mapcat #(m/neighbours document %))) atoms)]
     (reduce (fn [doc id]
-              (if-let [{:keys [label]} (counted-linker doc id)]
+              (if-let [{:keys [label]} (formula-linker doc id)]
                 (assoc-in doc [:nodes id] (fit-linker-ports doc id label))
                 doc))
             document neighbours)))

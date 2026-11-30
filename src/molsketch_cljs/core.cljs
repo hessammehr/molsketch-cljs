@@ -2505,25 +2505,25 @@
                                       :color (or (:color run) (:color style))}))))
 
 (defn atom-editor [{:keys [app-state] :as session} {:keys [entry controls value]}]
-  (let [{:keys [error fields id abbreviation? replacement? counted-linker? edited-fields settings?]} (:atom-edit @app-state)
+  (let [{:keys [error fields id abbreviation? replacement? formula-linker? edited-fields settings?]} (:atom-edit @app-state)
         alias? (contains? fields :mol-alias)
         label-field (if alias? :mol-alias :label)
         settings-label (if abbreviation? "Label typography" "Atom properties")
         apply-label (if id "Apply" "Place")]
-    [:form.inline-text-editor {:role "dialog" :aria-label (cond counted-linker? "Edit counted linker"
+    [:form.inline-text-editor {:role "dialog" :aria-label (cond formula-linker? "Edit linker"
                                                                replacement? "Replace group" abbreviation? "Edit abbreviation"
                                                                id "Edit atom" :else "Place atom")
                         :on-submit #(do (.preventDefault %) (finish-atom-edit! session true))
                         :on-key-down #(do (.stopPropagation %)
                                           (when (= "Escape" (.-key %)) (.preventDefault %) (finish-atom-edit! session false)))}
-     [:input.inline-entry {:type "text" :aria-label (cond counted-linker? "Linker formula"
+     [:input.inline-entry {:type "text" :aria-label (cond formula-linker? "Linker formula"
                                                         replacement? "New group" abbreviation? "Abbreviation name"
                                                         alias? "Atom alias" :else "Atom or label") :style entry
                            :value value :auto-focus true :on-focus #(.select (.-target %))
-                           :title (cond counted-linker? "Counted chain such as (CH₂)₄ or O[CH₂]₂NH"
+                           :title (cond formula-linker? "Linker formula such as O[CH₂]₂NH, CONH or CO₂"
                                         alias? "Delete the alias text to show the source atom."
                                         (not (or abbreviation? replacement?)) "Element, formula such as 18OH, or atom list such as [F,Cl] or NOT [F,X]")
-                           :placeholder (cond counted-linker? "Linker formula" abbreviation? "Abbreviation"
+                           :placeholder (cond formula-linker? "Linker formula" abbreviation? "Abbreviation"
                                               alias? "Atom alias" :else "Atom label")
                            :on-key-down (fn [^js event]
                                           (when (and (= "Enter" (.-key event)) (not (.. event -nativeEvent -isComposing)))

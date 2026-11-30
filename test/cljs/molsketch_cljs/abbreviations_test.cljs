@@ -156,6 +156,42 @@
     (is (thrown-with-msg? js/Error #"Keep atoms with maps"
           (edit (assoc-in base [:nodes 2 :stereo-group] [:absolute]))))))
 
+(deftest typed-oxo-linkers-preserve-their-port-order-and-composition
+  (async done
+    (let [base (-> (assoc m/blank :nodes {1 {:pos [25 65]} 2 {:pos [65 73]} 3 {:pos [105 65]}
+                                         4 {:pos [118 72]}})
+                   (m/connect 2 3)
+                   (m/connect 1 2)
+                   (m/connect 3 4))
+          cases [["CONH" "HNOC" "CCNC(C)=O" [1 0]]
+                 ["CO₂" "O2C" "CCOC(C)=O" [1 0]]
+                 ["COO" "OOC" "CCOC(C)=O" [1 0]]
+                 ["OCONH" "HNOCO" "CCNC(=O)OC" [0 1 0]]
+                 ["NHCONH" "NHCONH" "CCNC(=O)NC" [0 1 0]]
+                 ["SO₂NH" "HNO2S" "CCNS(C)(=O)=O" [2 0]]]
+          type-label (fn [text]
+                       (let [properties (atoms/parse-label text)
+                             node (atoms/update-node (get-in base [:nodes 2]) properties)]
+                         (editor/edit-atom-label base 2 node properties)))
+          shown #(str/join (map :text (drawing/atom-runs % 2)))]
+      (-> (js/Promise.all
+           (into-array
+            (for [[text reversed expected oxos] cases
+                  :let [document (type-label text)
+                        result (abbreviations/formula-linker document 2)
+                        reflected (arrange/reflect document (m/all-items document) :x)
+                        expanded (abbreviations/expand document 2)
+                        xml (cdxml/read (cdxml/write document))]]
+              (do
+                (is (= oxos (:oxos result)) text)
+                (is (= reversed (shown reflected)) text)
+                (is (= (:label result) (:label (abbreviations/formula-linker xml 2))) text)
+                (is (= (select-keys (:nodes base) [1 3 4]) (select-keys (:nodes expanded) [1 3 4])) text)
+                (-> (js/Promise.all (into-array (map chemistry/write-smiles [document expanded reflected xml])))
+                    (.then (fn [values] (is (= (repeat 4 expected) (array-seq values)) text))))))))
+          (.then (fn [_] (done)))
+          (.catch (fn [error] (is false (str error)) (done)))))))
+
 (deftest replace-counted-linker-from-a-native-resave
   (let [source (cdxml/read (fs/readFileSync "test/fixtures/native/typed-counted-linker.cdxml" "utf8"))
         edit #(editor/replace-group source 2 {:label %})
@@ -165,18 +201,18 @@
         longer (edit "O[CH₂]₃NH")
         expanded (abbreviations/expand longer 2)
         hidden-atom (get-in group [:ports 0 :atom])]
-    (is (= original (:label (abbreviations/counted-linker source 2))))
+    (is (= original (:label (abbreviations/formula-linker source 2))))
     (is (= group (get-in reformatted [:nodes 2 :abbreviation])))
     (is (= :below (get-in longer [:nodes 2 :label-alignment])))
-    (is (= [:O :C :C :C :N] (:elements (abbreviations/counted-linker longer 2))))
+    (is (= [:O :C :C :C :N] (:elements (abbreviations/formula-linker longer 2))))
     (is (= 7 (count (:bonds expanded))))
     (is (= (dissoc (:nodes source) 2) (select-keys (:nodes expanded) [1 4 6])))
     (is (= (:bonds source) (:bonds longer)))
-    (is (thrown-with-msg? js/Error #"Enter a counted linker formula" (edit "O[CH2]NH")))
+    (is (thrown-with-msg? js/Error #"Enter a linker formula" (edit "O[CH2]NH")))
     (doseq [decorated [(assoc-in source [:nodes 2 :abbreviation :nodes hidden-atom :isotope] 18)
                        (assoc-in source [:nodes 2 :abbreviation :nodes hidden-atom :hydrogen-count] 1)
                        (assoc-in source [:nodes 2 :label] "O[CH2]3NH")]]
-      (is (nil? (abbreviations/counted-linker decorated 2))))))
+      (is (nil? (abbreviations/formula-linker decorated 2))))))
 
 (deftest native-counted-linker-preserves-chemistry-when-chemdraw-reflows-its-text
   (async done

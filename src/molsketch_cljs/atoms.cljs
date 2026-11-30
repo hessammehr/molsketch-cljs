@@ -216,8 +216,10 @@
                 (catch :default _ false)))))
 
 (defn- display-label? [{:keys [label element-list generic-nickname]}]
-  (and (seq label) (not (or element-list generic-nickname
-                           (abbreviations/known-label? label) (linker-formula label)))))
+  (and (seq label)
+       (let [linker (linker-formula label)]
+         (not (or element-list generic-nickname (abbreviations/known-label? label)
+                  (and linker (not (:oxos linker))))))))
 
 (defn literal-label-runs [{:keys [label label-runs] :as node}]
   (when (and (seq label-runs) (= label (captions/text label-runs))

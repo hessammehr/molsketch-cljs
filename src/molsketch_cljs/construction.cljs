@@ -963,7 +963,16 @@
      (assoc result :selection (into (set/difference (m/all-items (:document result)) (m/all-items document))
                                     (map #(vector :nodes %) atoms))))))
 
-(defn- linker-frame [document node ends elements flip?]
+(defn- linker-oxo-atoms [points oxos]
+  (vec (mapcat (fn [index [left centre right] count]
+                 (let [outward (v/normalize (v/translate (v/displacement left centre)
+                                                       (v/displacement right centre))
+                                            (v/distance left centre))]
+                   (for [angle (case count 1 [0] 2 [-36 36] [])]
+                     [(inc index) (v/translate centre (v/rotate-degrees outward angle))])))
+               (range) (partition 3 1 points) oxos)))
+
+(defn- linker-frame [document node ends {:keys [elements oxos]} flip?]
   (let [[from to] (mapv #(get-in document [:nodes % :pos]) ends)
         axis (v/displacement from to)
         length (get-in document [:style :bond-length])
@@ -973,19 +982,24 @@
         points (fit-chain (chain-points from (inc (count elements)) 1 0 flip?) to)
         positions (map local (butlast (rest points)))
         ids (range 1 (inc (count elements)))
-        graph (abbreviations/fragment (map #(into [%1] %2) elements positions) (partition 2 1 ids))]
+        oxygens (linker-oxo-atoms points oxos)
+        graph (abbreviations/fragment
+               (concat (map #(into [%1] %2) elements positions)
+                       (map (fn [[_ point]] (into [:O] (local point))) oxygens))
+               (concat (partition 2 1 ids)
+                       (map-indexed (fn [index [parent]] [parent (+ (count elements) index 1) 2]) oxygens)))]
     (assoc node :abbreviation-axis (v/translate origin step)
            :abbreviation (assoc graph :ports [{:atom 1 :pos (local from)}
                                              {:atom (count elements) :pos (local to)}])
            :replace-source-atom? true)))
 
 (defn typed-linker
-  "Put a counted chain behind a label and bind its ends to the existing plain bonds."
-  [document id node {:keys [label elements]}]
+  "Put a two-ended fragment behind a label and bind it to the existing plain bonds."
+  [document id node {:keys [label] :as formula}]
   (let [external (abbreviations/linker-attachments document id)
         old (get-in document [:nodes id])]
     (when-not external
-      (throw (ex-info "A counted linker needs two plain single attachment bonds" {:atom id})))
+      (throw (ex-info "A linker needs two plain single attachment bonds" {:atom id})))
     (when (or (abbreviations/linked-hidden-atoms document #{id})
               (some old [:tetrahedral-order :stereo-group :mol-parity :chemical-symbols]))
       (throw (ex-info "Keep atoms with maps, stereochemistry or electron marks explicit" {:atom id})))
@@ -998,7 +1012,7 @@
           [[dx dy] [ax ay]] [(v/displacement from to) (v/displacement from (:pos node))]
           flip? (pos? (- (* dx ay) (* dy ax)))
           fit (fn [flip?]
-                (let [shell (linker-frame document (assoc node :label label) ends elements flip?)
+                (let [shell (linker-frame document (assoc node :label label) ends formula flip?)
                       folded (m/edit-atom with-ports id shell)
                       [expanded members] (abbreviations/expand-with-members folded id)
                       obstacles (chain-obstacles before {:document expanded :atoms (conj (into [a] (sort members)) b)} expanded)]

@@ -25436,6 +25436,82 @@ test("centre acetone oxygen ink between the two carbonyl strokes", async t => {
   }
 });
 
+test("keep the leading element glyph centred when replacing acetone oxygen or adding methyl to nitrogen", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const centre = [530, 350], site = [530, 314];
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name) => saveChainFixture(page, tools, name, format);
+  const label = name => canvas.locator("text").filter({ hasText: new RegExp(`^${name}$`) });
+  await tool("Double bond");
+  await drag(centre, site);
+  await tool("Bond");
+  await drag(centre, [499, 368]);
+  await drag(centre, [561, 368]);
+  await countBonds(3);
+  await tool("Select");
+  const pointToAtom = async () => page.mouse.move(...await point(site));
+  async function assertCentred(name, element, bondCount) {
+    await label(name).waitFor();
+    await countBonds(bondCount);
+    const offset = await label(name).evaluate((text, element) => {
+      const run = [...text.querySelectorAll("tspan")].find(run => run.textContent.includes(element));
+      const start = run.getStartPositionOfChar(run.textContent.indexOf(element));
+      const style = getComputedStyle(run);
+      const context = document.createElement("canvas").getContext("2d");
+      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const ink = context.measureText(element);
+      const symbolX = start.x + (ink.actualBoundingBoxRight - ink.actualBoundingBoxLeft) / 2;
+      const [a, b] = [...text.ownerSVGElement.querySelectorAll("[data-bond]")]
+        .map(group => [...group.querySelectorAll("line")]).find(lines => lines.length === 2);
+      const axisX = (a.x1.baseVal.value + b.x1.baseVal.value) / 2;
+      return symbolX - axisX;
+    }, element);
+    near(offset, 0, 0.12);
+  }
+  await pointToAtom();
+  await page.keyboard.press("o");
+  await assertCentred("O", "O", 3);
+  await pointToAtom();
+  await page.keyboard.press("n");
+  await assertCentred("NH", "N", 3);
+  const cases = [{ name: "NH", element: "N", count: 3, identity: "CC(C)=N", files: [] }];
+  async function capture(testCase, filename) {
+    for (const format of ["svg", "cdx", "cdxml"]) testCase.files.push(await save(format, filename));
+    if (testCase.identity) assert.equal((await save("smiles", filename)).buffer.toString().trim(), testCase.identity);
+  }
+  await capture(cases[0], "centred-imine");
+  await tool("Bond");
+  await drag(site, [499, 296]);
+  await assertCentred("N", "N", 4);
+  cases.push({ name: "N", element: "N", count: 4, identity: "CN=C(C)C", files: [] });
+  await capture(cases[1], "centred-n-methyl-imine");
+  await canvas.press("ControlOrMeta+z");
+  await assertCentred("NH", "N", 3);
+  await tool("Select");
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  for (const [name, element, filename] of [["Na", "N", "centred-sodium-symbol"], ["Se", "S", "centred-selenium-symbol"]]) {
+    await pointToAtom();
+    await canvas.press("t");
+    await input.fill(name);
+    await input.press("Enter");
+    await input.waitFor({ state: "detached" });
+    await assertCentred(name, element, 3);
+    const result = { name, element, count: 3, files: [] };
+    cases.push(result);
+    await capture(result, filename);
+  }
+
+  for (const { name, element, count, files } of cases) {
+    for (const source of files) {
+      await file.click();
+      await tools.locator("input[type=file]").setInputFiles(source);
+      await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+      await assertCentred(name, element, count);
+    }
+    await screenshot(page, `centred-attachment-${name}.png`);
+  }
+});
+
 test("a terminal double bond continues the zigzag through its only junction", async t => {
   const { page, canvas, tool, drag, countBonds } = await drawing(t);
   await tool("Chain");
@@ -42056,6 +42132,89 @@ test("centre a bonded atom label and keep its placement when editing after reope
   assert.deepEqual(siliconBonds(xml), siliconBonds(original));
 });
 
+test("type an amide or ester linker, then expand and reflect it", async t => {
+  const { page, canvas, tools, tool, drag, click, point, countBonds } = await drawing(t);
+  const centre = [490, 350], left = [447, 325], right = [533, 325];
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "typed-oxo-linker") => saveChainFixture(page, tools, name, format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
+  const menu = page.getByRole("menu", { name: "Atom options", exact: true });
+  const open = async source => {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+  };
+  const nativeFiles = async stem => Promise.all(["cdx", "cdxml"].map(async format => {
+    const name = `typed-oxo-${stem}-resaved.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    return { name, buffer, mimeType: "application/octet-stream" };
+  }));
+  await tool("Bond");
+  await page.keyboard.down("Alt");
+  await drag(left, centre);
+  await drag(centre, right);
+  await drag(right, [564, 343]);
+  await page.keyboard.up("Alt");
+  await countBonds(3);
+  const original = await lineGeometry(canvas);
+  await tool("Text");
+  await click(...centre);
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  await input.fill("CONH");
+  await label("CONH").waitFor();
+  await input.press("Escape");
+  await input.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await page.mouse.move(...await point(centre));
+  await canvas.press("t");
+  await input.fill("CONH");
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+  await tool("Select");
+  await click(684, 500);
+  const amide = "CCNC(C)=O", ester = "CCOC(C)=O";
+  assert.equal(await identity(), amide);
+  await screenshot(page, "typed-amide-linker.png");
+  const amideFiles = [await save("svg"), await save("cdx"), await save("cdxml")];
+  amideFiles.push(...await nativeFiles("amide"));
+  for (const source of amideFiles) {
+    await open(source);
+    await countBonds(3);
+    await page.mouse.click(...await svgGlyphPoint(label("CONH")), { button: "right" });
+    await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await countBonds(5);
+    assert.equal(await identity(), amide);
+    assert.equal(await canvas.locator("[data-bond]").filter({ has: page.locator("line:nth-child(2)") }).count(), 1);
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(3);
+    await label("CONH").waitFor();
+  }
+  await page.mouse.click(...await svgGlyphPoint(label("CONH")), { button: "right" });
+  await editPointedItem(page, "atom", "Atom label");
+  const formula = page.getByRole("textbox", { name: "Linker formula", exact: true });
+  await formula.fill("CO₂");
+  await formula.press("Enter");
+  await formula.waitFor({ state: "detached" });
+  await label("CO2").waitFor();
+  assert.equal(await identity(), ester);
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("x");
+  await label("O2C").waitFor();
+  await canvas.press("Escape");
+  assert.equal(await identity(), ester);
+  await screenshot(page, "typed-ester-linker-reflected.png");
+  const reflected = [await save("svg", "typed-ester-reflected"), await save("cdx", "typed-ester-reflected"),
+                     await save("cdxml", "typed-ester-reflected")];
+  reflected.push(...await nativeFiles("ester"));
+  for (const source of reflected) {
+    await open(source);
+    await label("O2C").waitFor();
+    assert.equal(await identity(), ester);
+  }
+});
+
 test("type and expand an asymmetric counted linker between two existing bonds", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const middle = [486, 360];
@@ -42295,7 +42454,7 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
   await editPointedItem(page, "atom", "Atom label");
   assert.equal(await input.inputValue(), "HN[CH2]2O");
   await input.fill("HN[CH2]");
-  await page.getByRole("alert").getByText("Enter a counted linker formula", { exact: false }).waitFor();
+  await page.getByRole("alert").getByText("Enter a linker formula", { exact: false }).waitFor();
   assert.ok(await page.getByRole("button", { name: "Apply", exact: true }).isDisabled());
   await page.mouse.click(...await point([925, 520]));
   await input.waitFor({ state: "detached" });
@@ -43127,6 +43286,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
     await countBonds(0);
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText("Opened " + file.name, { exact: false }).waitFor({ timeout: 10000 });
     await countBonds(37);
     const expectations = { enantiomer, unknown, epimer };
     const variant = file.name.match(/-(enantiomer|unknown|epimer)\./)?.[1];

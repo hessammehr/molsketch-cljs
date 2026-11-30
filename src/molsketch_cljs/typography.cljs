@@ -202,8 +202,8 @@
      :aligned-widths aligned-widths :line-starts starts
      :baselines (mapv second origins) :line-height line-height :width (reduce max 0 (vals widths))}))
 
-(defn attachment [style layout element right?]
-  (let [matches (keep (fn [{:keys [run x y]}]
+(defn attachment [style layout element right? & [measure-ink?]]
+  (let [matches (keep (fn [{:keys [run x y line]}]
                         (when (zero? (bit-and 96 (:face run 0)))
                           (let [index ((if right? str/last-index-of str/index-of) (:text run) element)]
                             (when index
@@ -213,9 +213,18 @@
                                     {character-width :width [[left _] [right _]] :box}
                                     (measure-run style (assoc run :text character))
                                     prefix (subs (:text run) 0 (inc attachment-index))
-                                    width (:width (measure-run style (assoc run :text prefix)))]
+                                    width (:width (measure-run style (assoc run :text prefix)))
+                                    start (+ x width (- character-width))
+                                    ink-centre (when measure-ink?
+                                                 (let [{initial-width :width [[l t] [r b]] :box} element-metrics
+                                                       initial-end (if (= index attachment-index) width
+                                                                     (:width (measure-run style (assoc run :text (subs (:text run) 0 (inc index))))))]
+                                                   (when l [(+ x (- initial-end initial-width) (/ (+ l r) 2))
+                                                            (+ y (/ (+ t b) 2))])))]
                                 {:x (+ x width (/ character-width -2)) :y y
-                                 :glyph-start (+ x width (- character-width))
+                                 :glyph-start start
+                                 :line line
+                                 :ink-centre ink-centre
                                  :side-bearing (when left (/ (- character-width (- right left)) 2))
                                  :run run
                                  :ascent (- (get-in element-metrics [:box 0 1] 0))}))))) (:runs layout))]
