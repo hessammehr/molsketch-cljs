@@ -21035,6 +21035,63 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
+test("navigate File and save a ring selection using only menu keys", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width: 820, height: 520 } });
+  await tool("Benzene");
+  await click(80, 86);
+  await tool("Ring");
+  await click(345, 86);
+  await countBonds(12);
+  await tool("Select");
+  await canvas.press("Escape");
+  await page.mouse.dblclick(...await point([80, 86]));
+  await selectionAction(page, "Ring fill").waitFor();
+  await page.setViewportSize({ width: 320, height: 280 });
+  await page.waitForFunction(() => document.querySelector("svg.canvas").clientWidth === 320);
+
+  const file = tools.getByLabel("File", { exact: true });
+  const active = () => page.evaluate(() => document.activeElement.getAttribute("aria-label") ||
+    document.activeElement.textContent.trim());
+  const press = async (key, label) => {
+    await page.keyboard.press(key);
+    assert.equal(await active(), label);
+  };
+  await file.press("ArrowDown");
+  assert.equal(await active(), "New drawing");
+  await press("ArrowDown", "Open drawing…");
+  await press("End", "Save selection");
+  await press("ArrowUp", "Save");
+  await press("ArrowDown", "Save selection");
+  await press("ArrowRight", "Save selection as editable drawing");
+  await press("End", "Save selection as SMILES");
+  await press("ArrowUp", "Save selection as RXN");
+  await press("Home", "Save selection as editable drawing");
+  await press("ArrowLeft", "Save selection");
+  await press("Enter", "Save selection as editable drawing");
+  await press("ArrowDown", "Save selection as SVG");
+  const row = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
+  assert.ok(await row.evaluate(button => {
+    const box = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), "keyboard focus scrolls the format past the sticky submenu heading");
+  await screenshot(page, "file-keyboard-selection.png");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  assert.match(download.suggestedFilename(), / selection\.svg$/);
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await download.saveAs(resolve(folder, "keyboard-selected-benzene.svg"));
+  assert.equal(await active(), "Chemical structure editor");
+  await countBonds(12);
+
+  await file.click();
+  const filename = download.suggestedFilename();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: filename, mimeType: "image/svg+xml", buffer: await readFile(await download.path()),
+  });
+  await page.getByRole("status").getByText(`Opened ${filename}`, { exact: false }).waitFor();
+  await countBonds(6);
+  assert.equal((await saveChainFixture(page, tools, "keyboard-selected-benzene", "smiles")).buffer.toString().trim(), "c1ccccc1");
+});
+
 test("take a diagonal pointer path to copy and save a selected reaction route", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, countBonds } = session;
@@ -21675,7 +21732,7 @@ test("reach reaction drawing tools and selection exports inside a short embedded
   const [download] = await Promise.all([page.waitForEvent("download"), svg.click()]);
   assert.equal((await readFile(await download.path(), "utf8")).match(/data-bond=/g)?.length, 6);
 
-  await sizePane(605, 420);
+  await sizePane(605, 560);
   await file.click();
   await saveSelection.hover();
   await formats.waitFor();

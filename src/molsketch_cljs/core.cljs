@@ -4047,6 +4047,14 @@
                                  240))
           (open-file-submenu! branch))))))
 
+(defn- navigate-file-menu! [selector ^js event]
+  (let [key (.-key event)]
+    (when (command-menu/navigation-keys key)
+      (.preventDefault event)
+      (.stopPropagation event)
+      (let [items (vec (array-seq (.querySelectorAll (.-currentTarget event) selector)))]
+        (command-menu/move-focus! items (.-target event) key)))))
+
 (defn- file-submenu [label content]
   [:details.file-submenu
    {:on-key-down (fn [event]
@@ -4061,14 +4069,16 @@
                           (.preventDefault event)
                           (open-file-submenu! (.-parentElement (.-currentTarget event))))
               :on-key-down (fn [event]
-                             (when (#{"ArrowRight" "ArrowDown" "Enter"} (.-key event))
+                             (when (#{"ArrowRight" "Enter" " "} (.-key event))
                                (.preventDefault event)
                                (.stopPropagation event)
                                (let [menu (.-parentElement (.-currentTarget event))]
                                  (open-file-submenu! menu)
                                  (some-> (.querySelector menu ".file-submenu-actions :is(button, input):not(:disabled)") .focus))))}
     label]
-   [:div.file-submenu-actions content]])
+   [:div.file-submenu-actions
+    {:on-key-down #(navigate-file-menu! "button:not(:disabled), input:not(:disabled)" %)}
+    content]])
 
 (def ^:private save-formats
   [[:native "Editable drawing"] [:svg "SVG"] [:emf "EMF"] [:pdf "PDF…"] [:drawio "draw.io"] [:cdx "CDX"]
@@ -4167,7 +4177,8 @@
     [toolbox-menu [tool-icons/icon :file] "file-menu"
      [:div.toolbox-popover.file-popover
       {:on-pointer-move #(hover-file-submenu! hover %)
-       :on-pointer-leave #(clear-file-hover! hover)}
+       :on-pointer-leave #(clear-file-hover! hover)
+       :on-key-down #(navigate-file-menu! ":scope > button:not(:disabled), :scope > .file-submenu > summary" %)}
       [menu-action session "New drawing" #(new-drawing! session)]
       [:button {:type "button" :title "Replace the current drawing" :aria-description "Replace the current drawing"
                 :on-click #(choose-drawing-files! % false)} "Open drawing…"]

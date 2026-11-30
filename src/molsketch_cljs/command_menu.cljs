@@ -11,15 +11,20 @@
   (set! (.-open menu) true)
   (some-> ((if last? peek first) (commands menu)) .focus))
 
-(defn- navigate! [menu target key step]
-  (let [items (commands menu)
-        index (.indexOf (to-array items) target)]
-    (when (seq items)
-      (let [to (case key "Home" 0 "End" (dec (count items))
-                       (if (neg? index)
-                         (if (pos? step) 0 (dec (count items)))
-                         (mod (+ index step) (count items))))]
-        (.focus (items to))))))
+(def navigation-keys #{"ArrowDown" "ArrowUp" "Home" "End"})
+
+(defn move-focus! [items target key]
+  (when (seq items)
+    (let [index (.indexOf (to-array items) target)
+          last-index (dec (count items))
+          step (if (= "ArrowDown" key) 1 -1)
+          to (case key
+               "Home" 0
+               "End" last-index
+               (if (neg? index)
+                 (if (pos? step) 0 last-index)
+                 (mod (+ index step) (count items))))]
+      (.focus (items to)))))
 
 (defn- key-down! [nested? disabled? closed-key! ^js event]
   (let [menu (.-currentTarget event)
@@ -32,8 +37,8 @@
           (or (= key "Escape") (and nested? (= key "ArrowLeft")))
           (do (.preventDefault event) (close! menu))
           (= key "Tab") (close! menu)
-          (or step (#{"Home" "End"} key))
-          (do (.preventDefault event) (navigate! menu (.-target event) key step))))
+          (navigation-keys key)
+          (do (.preventDefault event) (move-focus! (commands menu) (.-target event) key))))
       (if (and (not disabled?) (or step (and nested? (= key "ArrowRight"))))
         (do (.preventDefault event) (.stopPropagation event) (open! menu (= step -1)))
         (when closed-key! (closed-key! event))))))
