@@ -5279,7 +5279,7 @@
               :else "Click between molecules to place the plus sign · Esc to cancel"))
     :text (if-let [{:keys [side]} (:caption-condition state)]
             (str "Click to add a condition " (name side) " the arrow · Alt-click for a free caption")
-            "Click an atom to edit its label · Click blank space for a caption")
+            "Click an atom or its mark to edit its label · Click blank space for a caption")
     :math "Click to place or edit a LaTeX formula"
     :chain "Drag to draw a chain · Shift flips · Alt frees the angle"
     nil)))

@@ -44641,6 +44641,104 @@ test("keep a dragged lone pair clear of its own label and bond", async t => {
   }
 });
 
+test("edit an atom in place from its detached charge or lone pair", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const oxygen = [536, 285];
+  await tool("Bond");
+  await drag([500, 285], oxygen);
+  await countBonds(1);
+  await page.mouse.move(...await point(oxygen));
+  await canvas.press("o");
+  await canvas.press("-");
+  await tools.getByLabel("Charges, radicals and lone pairs", { exact: true }).click();
+  await tool("Add a lone pair on atom");
+  await drag(oxygen, [oxygen[0] + 40, oxygen[1] + 12]);
+  await tool("Select");
+
+  const charge = canvas.locator('[data-chemical-symbol="circle-minus"]');
+  const pair = canvas.locator('[data-chemical-symbol="lone-pair"]');
+  const centre = async mark => {
+    const box = await svgScreenBox(mark);
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const [x, y] = await centre(charge);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 42, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForFunction(previousY => {
+    const ellipse = document.querySelector('[data-chemical-symbol="circle-minus"] ellipse');
+    return ellipse && new DOMPoint(ellipse.cx.baseVal.value, ellipse.cy.baseVal.value)
+      .matrixTransform(ellipse.getScreenCTM()).y < previousY - 25;
+  }, y);
+  const chargePoint = await centre(charge);
+  const oxygenPoint = await point(oxygen);
+  assert.ok(Math.hypot(chargePoint[0] - oxygenPoint[0], chargePoint[1] - oxygenPoint[1]) > 25);
+  const before = await lineGeometry(canvas);
+  const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+  const save = format => saveChainFixture(page, tools, "edit-atom-from-mark", format);
+  const identity = () => save("smiles").then(file => file.buffer.toString().trim());
+  const chargeOffset = async () => {
+    const saved = await save("cdxml");
+    const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    const sign = [...xml.getElementsByTagName("graphic")].find(graphic => graphic.getAttribute("SymbolType") === "CircleMinus");
+    const atom = xml.getElementById(sign.getElementsByTagName("represent")[0].getAttribute("object"));
+    const origin = atom.getAttribute("p").split(" ").map(Number);
+    return sign.getAttribute("BoundingBox").split(" ").slice(0, 2).map((value, i) => Number(value) - origin[i]);
+  };
+  const offset = await chargeOffset();
+  assert.equal(await identity(), "C[O-]");
+
+  await page.mouse.move(...chargePoint);
+  await canvas.press("t");
+  await input.waitFor();
+  assert.equal(await input.inputValue(), "O-");
+  await input.press("Escape");
+  await input.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await tool("Text");
+  await page.mouse.click(...await centre(pair));
+  await input.waitFor();
+  assert.equal(await input.inputValue(), "O-");
+  await input.fill("18O-");
+  await canvas.getByText("18O", { exact: true }).waitFor();
+  await screenshot(page, "edit-atom-from-mark.png");
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+  assert.equal(await identity(), "C[18O-]");
+  (await chargeOffset()).forEach((coordinate, index) => near(coordinate, offset[index], 0.0001));
+  await canvas.press("ControlOrMeta+z");
+  assert.equal(await identity(), "C[O-]");
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.equal(await identity(), "C[18O-]");
+
+  await tool("Text");
+  await page.keyboard.down("Alt");
+  await page.mouse.click(...await centre(charge));
+  await page.keyboard.up("Alt");
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  await caption.waitFor();
+  await caption.press("Escape");
+  await caption.waitFor({ state: "detached" });
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const output of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await status.getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+    await page.mouse.move(...await centre(charge));
+    await canvas.press("t");
+    await input.waitFor();
+    assert.equal(await input.inputValue(), "18O-");
+    await input.press("Escape");
+    await input.waitFor({ state: "detached" });
+    assert.equal(await identity(), "C[18O-]");
+  }
+});
+
 test("make room for a lone pair without covering an automatic formal charge", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const oxygen = [536, 285];

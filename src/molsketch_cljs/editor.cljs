@@ -2735,6 +2735,14 @@
                  (or (selection/inside-box? (into a b) point) (not (covered? pos))))
         mark))))
 
+(defn- text-target [state point]
+  (let [document (document state)
+        {:keys [atom] [a b] :box} (annotations/at document point (get-in state [:view :zoom]))]
+    (or (when (and atom (selection/inside-box? (into a b) point))
+          (let [item [:nodes atom]]
+            (or (covering-object document point item) item)))
+        (target state point true))))
+
 (defn- erase-target [document point {:keys [zoom]}]
   (or (visible-symbol-at document point zoom)
       (hit document point (/ eraser-reach zoom))))
@@ -4577,7 +4585,7 @@
                   (cond-> (assoc state :cursor point :hover hover)
                     (not history?) clear-hover-message
                     (and (not history?) (not= hover paused)) (dissoc :bond-preview-paused)))
-          :text (assoc (clear-hover-message state) :cursor point :hover (target state point true))
+          :text (assoc (clear-hover-message state) :cursor point :hover (text-target state point))
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
           :ring (cond-> (assoc state :cursor point :hover (ring-target state point))
@@ -6093,7 +6101,7 @@
 (defn begin-text-at [state point modifiers]
   (if (:alt modifiers)
     (begin-caption state point nil)
-    (let [[kind :as item] (target state point true)
+    (let [[kind :as item] (text-target state point)
           doc (document state)]
       (if-let [id (math-id doc item)]
         (begin-math-edit state point id)
@@ -6103,7 +6111,7 @@
 
 (defn text-shortcut [state]
   (let [point (pointer-position state)
-        item (when point (target state point true))
+        item (when point (text-target state point))
         armed (assoc state :tool :text :message nil)
         doc (document state)
         condition (caption-condition-at state point item)
