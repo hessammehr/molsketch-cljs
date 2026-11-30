@@ -49639,6 +49639,130 @@ test("preview a two-arrow mechanism from commands and continue editing by hand",
   await screenshot(page, "agent-mechanism.png");
 });
 
+test("place a mechanism arrow with two clicks and keep both chemical attachments", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239];
+  await tool("Double bond");
+  await drag(carbon, oxygen);
+  await countBonds(1);
+  await tool("Bond");
+  await drag(carbon, [539, 303]);
+  await countBonds(2);
+  await drag([413, 257], donor);
+  await countBonds(3);
+  await tool("Select");
+  const keyAt = async (at, key) => {
+    await page.mouse.move(...await point(at));
+    await canvas.press(key);
+  };
+  await keyAt(oxygen, "o");
+  await keyAt(donor, "o");
+  await keyAt(donor, "-");
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  const original = (await save("mechanism-cancel-control", "cdx")).buffer;
+  const status = page.getByRole("status");
+  const source = canvas.locator("[data-pending-curve-source]");
+  const contacts = canvas.locator("[data-curve-contact]");
+  const blocked = canvas.locator('[data-curve-contact="blocked"]');
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const ghost = page.locator(".arrow-placement-preview path[fill='none'][stroke-width]");
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("-24");
+  await click(...donor);
+  await source.waitFor({ state: "attached" });
+  assert.equal(await shafts.count(), 0);
+  const crowded = [donor[0] + 6, donor[1]];
+  await page.mouse.move(...await point(crowded));
+  await blocked.first().waitFor({ state: "attached" });
+  await click(...crowded);
+  await source.waitFor({ state: "attached" });
+  await blocked.first().waitFor({ state: "attached" });
+  assert.equal(await shafts.count(), 0);
+  await page.mouse.move(...await point(carbon));
+  await ghost.waitFor({ state: "attached" });
+  await contacts.nth(1).waitFor({ state: "attached" });
+  assert.equal(await contacts.count(), 2);
+  await screenshot(page, "click-mechanism-contacts-preview.png");
+  await canvas.press("Escape");
+  await source.waitFor({ state: "detached" });
+  assert.deepEqual((await save("mechanism-cancelled", "cdx")).buffer, original);
+
+  await click(...donor);
+  await source.waitFor({ state: "attached" });
+  await click(...donor);
+  await source.waitFor({ state: "detached" });
+  assert.equal(await shafts.count(), 0);
+
+  await click(...donor);
+  await source.waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+z");
+  await source.waitFor({ state: "detached" });
+  assert.deepEqual((await save("mechanism-draft-undo", "cdx")).buffer, original);
+  await click(...donor);
+  await source.waitFor({ state: "attached" });
+  await click(...carbon);
+  await source.waitFor({ state: "detached" });
+  await shafts.first().waitFor({ state: "attached" });
+  const placed = (await save("mechanism-clicks", "cdx")).buffer;
+  await canvas.press("ControlOrMeta+z");
+  await shafts.first().waitFor({ state: "detached" });
+  assert.deepEqual((await save("mechanism-clicks-undone", "cdx")).buffer, original);
+
+  await click(...donor);
+  await source.waitFor({ state: "attached" });
+  await page.mouse.move(...await point(carbon));
+  await canvas.press("Enter");
+  await shafts.first().waitFor({ state: "attached" });
+  assert.deepEqual((await save("mechanism-click-key", "cdx")).buffer, placed);
+  await canvas.press("ControlOrMeta+z");
+  await shafts.first().waitFor({ state: "detached" });
+  await drag(donor, carbon);
+  await shafts.first().waitFor({ state: "attached" });
+  assert.deepEqual((await save("mechanism-drag", "cdx")).buffer, placed);
+
+  const anchors = async () => {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const panel = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await panel.getByLabel("Drawing snapshot").inputValue());
+    const attached = snapshot.objects.find(object => object.kind === "arrow")?.anchors;
+    await panel.getByRole("button", { name: "Close drawing commands" }).click();
+    return attached;
+  };
+  const savedAnchors = await anchors();
+  assert.ok(savedAnchors.from.item && savedAnchors.to.item);
+  const file = tools.getByLabel("File", { exact: true });
+  const outputs = [];
+  for (const format of ["svg", "cdx", "cdxml"]) outputs.push(await save("mechanism-attachments", format));
+  const tail = () => shafts.first().evaluate(path => {
+    const p = path.getPointAtLength(0).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  for (const output of outputs) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await status.getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    assert.deepEqual(await anchors(), savedAnchors);
+    await tool("Select");
+    const originalTail = await tail();
+    const group = canvas.getByText("O", { exact: true });
+    const nodes = await group.evaluateAll(nodes => nodes.map(node => {
+      const bounds = node.getBoundingClientRect();
+      return [bounds.x + bounds.width / 2, bounds.y + bounds.height / 2];
+    }));
+    const donorPoint = nodes.sort(([a], [b]) => a - b)[0];
+    await page.mouse.dblclick(...donorPoint);
+    await page.mouse.move(...donorPoint);
+    await page.mouse.down();
+    await page.mouse.move(donorPoint[0] - 40, donorPoint[1] - 16, { steps: 5 });
+    await page.mouse.up();
+    const moved = await tail();
+    // The inset can change as the departing tangent clears the donor label.
+    near(moved[0] - originalTail[0], -40, 6);
+    near(moved[1] - originalTail[1], -16, 6);
+  }
+});
+
 test("draw a two-arrow mechanism from atoms and bonds without covering chemical ink", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239], piBond = [570, 267];
@@ -51402,6 +51526,13 @@ test("move a steep equilibrium arrow by its shaft and bend it by its handle", as
     await page.mouse.down();
     await page.mouse.move(x + 63, y + 34, { steps: 5 });
     await page.mouse.up();
+    const [startX, startY] = pathPoints(original[0])[0];
+    await page.waitForFunction(([expectedX, expectedY]) => {
+      const path = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
+      if (!path) return false;
+      const start = path.getPointAtLength(0);
+      return Math.abs(start.x - expectedX) < 0.001 && Math.abs(start.y - expectedY) < 0.001;
+    }, [startX + 63 / zoom, startY + 34 / zoom]);
     const moved = await paths();
     assert.equal(moved.length, original.length);
     for (const [index, d] of moved.entries()) {

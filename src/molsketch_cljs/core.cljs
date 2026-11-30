@@ -1207,6 +1207,8 @@
             (and (= :reaction-map (get-in state [:gesture :mode])) (#{"ArrowLeft" "ArrowRight"} key))
             (reaction-key session event state key lower command)
             (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
+            (and (editor/pending-curve state) (= "Enter" key) (canvas-key? session event))
+            (do (when-not (.-repeat event) (swap! app-state editor/place-pending-curve)) true)
             (fit-drawing-shortcut? event) (fit-from-key! session event)
             (:structure-preview state) (structure-preview-key! session event key lower command)
             (:reaction-edit state) (reaction-key session event state key lower command)
@@ -1247,6 +1249,7 @@
             (do (swap! app-state (cond
                                    (:space state) #(-> % editor/cancel (dissoc :space :space-panned?))
                                    (:nudge state) editor/cancel-nudge
+                                   (editor/pending-curve state) editor/cancel-pending-curve
                                    (:molecular-properties state) #(dissoc % :molecular-properties)
                                    (:pending-open state)
                                    #(-> % (dissoc :pending-open) (editor/report-open "Open cancelled"))
@@ -1847,9 +1850,15 @@
                 (not frame) (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
+        pending-source (:contact (editor/pending-curve state))
+        curve-contacts (distinct (or (get-in state [:gesture :curve-contacts])
+                                     (get-in state [:arrow-placement :contacts])))
+        source-point (some-> pending-source editor/curve-contact-point)
+        contact-state (if (or (get-in state [:gesture :curve-error]) (get-in state [:arrow-placement :error]))
+                        "blocked" true)
         bond-preview (:bond-hover-preview state)
         hover (when-not (or selecting-area? menu-selection-preview bridge? editing? editing-bonds editing-arrows formatting-captions
-                            painting-bond? curve-start menu-target (:existing? bond-preview))
+                            painting-bond? curve-start pending-source menu-target (:existing? bond-preview))
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
@@ -2007,18 +2016,22 @@
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
      (drawing/line a b {:stroke-dasharray "2 2" :opacity 0.6 :data-bridge-guide true}))
-   (when-let [{:keys [atom mark dots radius visible-point]} curve-start]
-     [:g {:data-curve-start (cond mark (name (:symbol mark)) atom "atom" :else "bond") :aria-hidden true}
+   (when-let [{:keys [atom mark dots radius visible-point] :as contact}
+              (or curve-start pending-source)]
+     [:g {:data-curve-start (when curve-start (cond mark (name (:symbol mark)) atom "atom" :else "bond"))
+          :data-pending-curve-source (when pending-source true)
+          :data-curve-contact (when (some #{source-point} curve-contacts) contact-state)
+          :stroke (when (and pending-source (= "blocked" contact-state)) "#A86B00")
+          :aria-hidden true}
       (cond
         (and mark (nil? visible-point)) (text-highlight (v/segment-box [(first dots) (peek dots)] radius) zoom nil "#367d80")
         atom (item-highlight document [:nodes atom] zoom false)
-        :else (let [[x y] (editor/curve-contact-point curve-start)]
+        :else (let [[x y] (editor/curve-contact-point contact)]
                 [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)}]))])
-   (for [[x y :as point] (distinct (get-in state [:gesture :curve-contacts]))]
+   (for [[x y :as point] curve-contacts :when (not= point source-point)]
      ^{:key point}
-     (let [blocked? (get-in state [:gesture :curve-error])]
-       [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)
-                 :stroke (when blocked? "#A86B00") :data-curve-contact (if blocked? "blocked" true)}]))
+     [:circle {:cx x :cy y :r (/ 5 zoom) :stroke-width (/ 1.5 zoom)
+               :stroke (when (= "blocked" contact-state) "#A86B00") :data-curve-contact contact-state}])
    (when-let [{:keys [highlights error]} (get-in state [:gesture :reaction-link])]
      (participant-outlines highlights error zoom))
    (arrow-obstruction-overlay document (or (get-in state [:gesture :curve-obstacles])
@@ -2095,7 +2108,7 @@
 (defn select-tool [state tool]
   (if (= tool :bridge)
     (editor/arm-bridge state)
-    (assoc state :tool tool :message nil)))
+    (assoc (dissoc state :pending-curve) :tool tool :message nil)))
 
 (defn adaptive-label [label compact]
   (if compact [:<> [:span.tool-label label] [:span.tool-compact {:aria-hidden true} compact]] label))
@@ -5064,7 +5077,7 @@
           link? (and arrow (empty? others) (not linked?) (reaction-edit/linkable-arrow? document arrow))]
       [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
        [toolbar-button session "Plus sign" nil (= :plus (:tool state))
-        #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
+        #(assoc (dissoc % :pending-curve) :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
         {:icon :formal-plus}]
        (when (or (not curved?) linked? link?)
          [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects document))) link?])
@@ -5243,11 +5256,15 @@
                curve-error (str curve-error " · ⌘/Ctrl draws freely")
                curve-rerouted-around (str "Bent away from " curve-rerouted-around " · Release to place the arrow")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
+               (editor/pending-curve state)
+               (if-let [around (get-in state [:arrow-placement :rerouted-around])]
+                 (str "Bent away from " around " · Click or Enter to place the head")
+                 "Click or Enter to place the head · Esc cancels")
                (:curve-start state) (str "Drag from this " (cond (= :electron (get-in state [:curve-start :mark :symbol])) "electron dot"
                                                                (get-in state [:curve-start :mark]) "lone pair"
                                                                 (get-in state [:curve-start :atom]) "atom"
                                                                 :else "bond")
-                                          " · ⌘/Ctrl draws freely")
+                                          " or click to set the tail · ⌘/Ctrl draws freely")
                (and (not (:arrow-placement state))
                     (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state)))
                "Drag the shaft to move · Use the centre handle to bend"
@@ -6330,7 +6347,7 @@
                  (bond-obstruction-overlay document (:bonds obstacles) bond)])))
           (when-let [drop (:import-drop state)]
             [import-drop-overlay document drop zoom])])]
-      (when-let [{:keys [arrow error]} arrow-placement]
+      (when-let [{:keys [arrow error]} (when (:arrow arrow-placement) arrow-placement)]
         [:svg.arrow-placement-preview {:aria-hidden true}
          [:g {:transform canvas-transform :data-arrow-placement-blocked (when error true)}
           (arrows/render arrow (cond-> (drawing/style document arrow) error (assoc :color "#A86B00")))]])
