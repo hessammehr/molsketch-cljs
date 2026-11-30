@@ -857,6 +857,11 @@
 (defn- axial-display [bond]
   (if (= 3 (bond-draw-order bond)) (stroke-display bond 1) (:display bond :solid)))
 
+(defn- axial-junction-bond? [document bond]
+  (and (#{:solid :bold} (axial-display bond))
+       (#{1 1.5 2 3} (bond-draw-order bond))
+       (not (or (m/crossed-double? bond) (centred-double? document bond)))))
+
 (defn- join-axes [document end opposite displays bonds]
   (when-not (seq (atom-runs document end))
     (for [bond bonds
@@ -899,11 +904,8 @@
 
 (defn- junction-profile [document atom bond]
   (let [display (axial-display bond)
-        order (bond-draw-order bond)
-        wedge? (filled-wedges display)
-        axial? (and (#{:solid :bold} display) (#{1 1.5 2 3} order)
-                    (not (centred-double? document bond)))]
-    (when (or wedge? axial?)
+        wedge? (filled-wedges display)]
+    (when (or wedge? (axial-junction-bond? document bond))
       (let [[a b] (m/ends bond)
             opposite (if (= a atom) b a)
             ink (style document bond)]
@@ -1037,7 +1039,7 @@
 
 (defn- mixed-axial-junction? [document bonds]
   (and (<= 3 (count bonds))
-       (every? #(and (= 1 (bond-draw-order %)) (#{:solid :bold} (axial-display %))) bonds)
+       (every? (partial axial-junction-bond? document) bonds)
        (not (apply = (map #(:color (style document %)) bonds)))))
 
 (defn- bond-junction [document atom]

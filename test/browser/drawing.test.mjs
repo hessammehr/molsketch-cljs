@@ -22262,6 +22262,90 @@ test("keep an offset double bond connected to a differently coloured bond", asyn
   }
 });
 
+test("share coloured bond corners at a branched alkene", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const origin = [400, 340];
+  const along = (degrees, radius) => {
+    const angle = degrees * Math.PI / 180;
+    return [origin[0] + radius * Math.cos(angle), origin[1] + radius * Math.sin(angle)];
+  };
+  const angles = [-150, -30, 90];
+  await tool("Bond");
+  for (const angle of angles) await drag(origin, along(angle, 36));
+  await countBonds(3);
+  await tool("Select");
+  const hit = angles.map(angle => along(angle, 18));
+  await page.mouse.move(...await point(hit[0]));
+  await canvas.press("2");
+  await canvas.press("r");
+  const double = canvas.locator("[data-bond]").first();
+  await double.locator("line").nth(1).waitFor({ state: "attached" });
+  const secondary = double.locator("line").last();
+  const ends = line => line.evaluate(node => ["x1", "y1", "x2", "y2"].map(key => node[key].baseVal.value));
+  const offsetStroke = await ends(secondary);
+  const colours = ["#21773F", "#E54438", "#355CAB"];
+  const save = format => saveChainFixture(page, tools, "coloured-alkene-junction", format);
+  const status = page.getByRole("status");
+
+  for (const [index, colour] of colours.entries()) {
+    await click(...hit[index]);
+    await (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+  }
+  await canvas.press("Escape");
+
+  const joinSelector = "[data-bond] [data-joined-bond]";
+  const joined = canvas.locator(joinSelector);
+  const check = async (expected = colours) => {
+    await page.waitForFunction(({ joinSelector, expected }) => {
+      const shapes = document.querySelectorAll(`svg.canvas ${joinSelector}`);
+      return shapes.length === expected.length &&
+        Array.from(shapes).every((shape, index) => shape.getAttribute("fill").toUpperCase() === expected[index]);
+    }, { joinSelector, expected });
+    const caps = await joined.evaluateAll(shapes => shapes.map(shape => shape.getAttribute("points").split(/\s+/)));
+    for (const [index, cap] of caps.entries()) {
+      const next = new Set(caps[(index + 1) % caps.length]);
+      assert.equal(cap.filter(point => next.has(point)).length, 2,
+        "Each pair meets at the carbon and at its shared corner");
+    }
+  };
+  await check();
+  assert.equal(await double.locator("line").count(), 1);
+  assert.deepEqual(await ends(secondary), offsetStroke);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await check(colours.toSpliced(2, 1, "#000000"));
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await check();
+  await click(...hit[0]);
+  await canvas.press("c");
+  await double.locator("[data-joined-bond]").waitFor({ state: "detached" });
+  assert.equal(await double.locator("line").count(), 2, "Neither centred stroke becomes axial");
+  await canvas.press("l");
+  await check();
+  const otherSide = await ends(secondary);
+  await canvas.press("r");
+  await page.waitForFunction(({ id, x, y }) => {
+    const stroke = document.querySelector(`svg.canvas [data-bond="${id}"] line`);
+    return stroke?.x1.baseVal.value === x && stroke?.y1.baseVal.value === y;
+  }, { id: await double.getAttribute("data-bond"), x: offsetStroke[0], y: offsetStroke[1] });
+  assert.notDeepEqual(otherSide, offsetStroke);
+  await check();
+  await canvas.press("Escape");
+  await canvas.press("f");
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a > 3);
+  await screenshot(page, "coloured-alkene-junction.png");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await check();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "C=C(C)C");
+  }
+});
+
 test("preview a ring’s replacement fill and clearing beneath its bonds", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const benzene = [400, 350];

@@ -288,27 +288,28 @@
       (is (= expected-corners (count errors)))
       (is (every? #(< % 0.006) errors) (str id " " errors)))))
 
-(deftest four-colour-junction-matches-native-contours-through-an-acute-sector
-  (let [name "four-colour-carbon-junction"
-        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
-        native (str "test/fixtures/native/" name ".svg")
-        junction (first (filter #(= 4 (count (m/neighbours document %))) (keys (:nodes document))))
-        origin (get-in document [:nodes junction :pos])
-        ids (sort (keys (:bonds document)))]
-    (is (= 4 (count ids)))
+(deftest coloured-branches-match-native-junction-contours
+  (doseq [[name degree] [["four-colour-carbon-junction" 4] ["coloured-alkene-junction" 3]]
+          :let [document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+                native (str "test/fixtures/native/" name ".svg")
+                junction (first (filter #(= degree (count (m/neighbours document %))) (keys (:nodes document))))
+                origin (get-in document [:nodes junction :pos])
+                ids (sort (keys (:bonds document)))]]
+    (is (= degree (count ids)))
     (doseq [id ids
-            :let [[[_ {:keys [fill data-joined-bond]} :as shape]] (drawing/bond-primitives (drawing/bond document id))
+            :let [[_ {:keys [fill data-joined-bond]} :as shape] (first (drawing/bond-primitives (drawing/bond document id)))
                   [outline] (shape-polygons shape)
-                  [expected] (native-polygons native #(= (str/lower-case fill) (.getAttribute % "fill")))]]
+                  expected (first (filter #(= 5 (count %))
+                                          (native-polygons native #(= (str/lower-case fill) (.getAttribute % "fill")))))]]
       (is data-joined-bond)
       (is (= 5 (count outline) (count expected)))
       (is (some #{origin} outline))
-      (is (< (js/Math.sqrt (polygon-error outline expected)) 0.001) (str "Contour of bond " id)))
+      (is (< (js/Math.sqrt (polygon-error outline expected)) 0.001) (str name ", contour of bond " id)))
     (let [wider (assoc-in document [:bonds (first ids) :style :line-width] 1.4)
           corners (for [id ids, point (first (rendered-polygons wider id))
                         :when (< 0.01 (v/distance origin point) 5)]
                     point)]
-      (is (= [2 2 2 2] (sort (vals (frequencies corners))))))))
+      (is (= (repeat degree 2) (sort (vals (frequencies corners))))))))
 
 (deftest plain-branches-match-the-native-bond-silhouette
   (doseq [name ["painted-norbornane" "four-colour-carbon-junction"]
