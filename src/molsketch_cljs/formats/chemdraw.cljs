@@ -1757,7 +1757,10 @@
                       (seq (literal-labels/candidates document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
                (write-for-transfer document nil circles?))]
-    (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document tree) (cdx-radical-warnings document)
+    (cond-> (vec (concat (when (some (fn [[_ number]] (and (some? number) (> number 127)))
+                                     (m/stereo-group-keys document))
+                           ["ChemDraw 18 can drop stereo group numbers above 127 from CDX. Save CDXML to retain them."])
+                         (arrow-warnings document) (reaction-warnings document tree) (cdx-radical-warnings document)
                          (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
                          (mol-annotation-warnings document) (labels/warnings document) (literal-labels/warnings document tree)

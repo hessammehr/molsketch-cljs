@@ -1388,7 +1388,7 @@
                           (message! session "Choose a stereocentre with a wedge or hashed wedge"))))))
                 true)
             (and alt? (not (.-shiftKey event)) (or (= lower "s") (= "KeyS" (.-code event))))
-            (do (swap! app-state editor/begin-stereo-edit) true)
+            (do (swap! app-state editor/stereo-group-shortcut) true)
             (and (= lower "s") (.-shiftKey event)) (do (swap! app-state editor/begin-stereo-edit) true)
             (and (= lower "e") (.-shiftKey event)) (do (swap! app-state editor/begin-condensation) true)
             (and (= lower "p") (.-shiftKey event)) (do (swap! app-state editor/begin-repeat) true)

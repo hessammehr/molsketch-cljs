@@ -413,6 +413,17 @@
         (is (= [stereo/marker-name stereo/marker-name stereo/marker-name]
                (mapv #(get-in % [:properties 0x8]) (filter stereo/marker? (source/objects written)))))))))
 
+(deftest cdx-warns-about-large-native-group-numbers-without-altering-them
+  (let [base (cdxml/read (fs/readFileSync "test/fixtures/transfer/authored-stereo-groups.cdxml" "utf8"))
+        warned? (fn [warnings] (boolean (some #(str/includes? % "stereo group numbers above 127") warnings)))]
+    (doseq [number [127 128 251]]
+      (let [group [:or number]
+            document (update base :nodes update-vals #(m/remap-atom-stereo % {[:or 7] group}))
+            reopened (-> document chemdraw/write-binary cdx/read chemdraw/read)]
+        (is (= (> number 127) (warned? (chemdraw/export-warnings document))))
+        (is (false? (warned? (cdxml/export-warnings document))))
+        (is (= #{2 4} (get (m/stereo-groups reopened) group)))))))
+
 (deftest labelled-stereo-groups-survive-both-native-resaves
   (async done
     (let [load-xml #(cdxml/read (fs/readFileSync (str "test/fixtures/" % "/authored-stereo-groups.cdxml") "utf8"))

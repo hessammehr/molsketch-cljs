@@ -6161,6 +6161,11 @@
                                  :number (str number) :visibility :keep :preview base})
       (assoc state :message "Select a stereocentre with a wedge or hashed wedge"))))
 
+(defn stereo-group-shortcut [state]
+  (let [selected (stereo-selection state)
+        pointed (some->> (pointer-position state) (hover-target state) (stereocentre-target (document state)))]
+    (begin-stereo-edit state (if (and pointed (not (selected pointed))) #{pointed} selected))))
+
 (defn change-stereo-kind [state kind]
   (let [[initial-kind number] (get-in state [:stereo-edit :initial-group])]
     (update state :stereo-edit assoc :kind kind :number (if (= kind initial-kind) (str number) ""))))
