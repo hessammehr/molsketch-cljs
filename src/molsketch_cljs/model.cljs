@@ -718,7 +718,7 @@
   [document selection]
   (let [groups (:groups document)
         ;; Forming a new group nests any existing groups in the selection.
-        selection (if (groups/selected-member selection) (with-meta selection nil) selection)
+        selection (if (seq (groups/selected-members selection)) (with-meta selection nil) selection)
         expanded (loop [items (expand-selection document selection)]
                    (let [ids (selection-nodes document items)
                          molecules (filter #(some ids %) (components document))

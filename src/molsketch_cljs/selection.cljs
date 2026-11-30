@@ -5,6 +5,7 @@
             [molsketch-cljs.crossings :as crossings]
             [molsketch-cljs.curves :as curves]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.pick-bounds :as pick-bounds]
             [molsketch-cljs.polygon-clip :as polygon]
@@ -50,8 +51,9 @@
                 (let [items (m/expand-selection document scope)]
                   (case kind
                     :nodes (m/selection-nodes document items)
-                    :bonds (m/bonds-in-selection document items))))]
-      (into #{} (keep (fn [id] (when (= type (chemical-type kind (get-in document [kind id]))) [kind id]))) ids))))
+                    :bonds (m/bonds-in-selection document items))))
+          matches (into #{} (keep (fn [id] (when (= type (chemical-type kind (get-in document [kind id]))) [kind id]))) ids)]
+      (groups/member-selection (:groups document) matches))))
 
 (defn- outline [vertices]
   {:box (v/points-box vertices) :edges (v/polygon-edges vertices)})

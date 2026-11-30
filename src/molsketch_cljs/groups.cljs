@@ -16,28 +16,31 @@
         higher (map set other-paths)]
     (some (fn [group] (when (every? #(contains? % group) higher) group)) path)))
 
+(defn- with-members [items members]
+  (if (seq members) (vary-meta items assoc ::members members) items))
+
 (defn select-member [item]
-  ;; An explicit member pick can coexist with other selected groups.
-  (with-meta #{item} {::member item}))
+  (with-members #{item} #{item}))
+
+(defn member-selection [groups items]
+  (if (seq groups)
+    (with-members items (into #{} (filter (parent-index groups)) items))
+    items))
 
 (defn item-selection [groups item]
-  (if (some #(contains? % item) (vals groups))
-    (select-member item)
-    #{item}))
+  (member-selection groups #{item}))
 
-(defn selected-member [items]
-  (let [member (::member (meta items))]
-    (when (and member (contains? items member)) member)))
+(defn selected-members [items]
+  (set/intersection (::members (meta items)) items))
 
 (defn roots [groups items]
   (let [parent (parent-index groups)
-        select-root (partial root parent)]
-    (if-let [member (selected-member items)]
-      (let [outer (into #{} (comp (remove #{member}) (map select-root)) items)]
-        (if (contains? outer (select-root member))
-          outer
-          (with-meta (conj outer member) (meta items))))
-      (into #{} (map select-root) items))))
+        select-root (partial root parent)
+        members (into #{} (filter parent) (selected-members items))
+        outer (into #{} (comp (remove members) (map select-root)) items)
+        ;; An ordinary pick of the same outer group supersedes its exact member picks.
+        members (into #{} (remove (comp outer select-root)) members)]
+    (with-members (into outer members) members)))
 
 (defn leaves [groups [kind id :as item]]
   (if (= kind :groups)

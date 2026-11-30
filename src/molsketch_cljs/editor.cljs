@@ -5393,7 +5393,7 @@
       (preview-transform-draft state draft (or (:size-field draft) (:error-field draft))))))
 
 (defn- selected-item-scope [state item]
-  (if (= item (groups/selected-member (:selection state)))
+  (if (contains? (groups/selected-members (:selection state)) item)
     (groups/select-member item)
     #{item}))
 

@@ -85,6 +85,18 @@
     (is (thrown-with-msg? js/Error #"Select one atom, bond or object"
                           (agent/execute context (assoc select :scope "member" :items [["groups" 4]]))))))
 
+(deftest command-matches-edit-several-group-members
+  (let [[document _] (m/group-items ethanol (m/all-items ethanol))
+        matches (agent/execute {:document document :selection #{}}
+                               {:op "select-matching" :item ["bonds" 4]})
+        selection (:selection matches)
+        snapshot (agent/inspect document selection)
+        styled (:document (agent/execute matches {:op "style" :properties {:color "#21773F"}}))]
+    (is (= [[:bonds 4] [:bonds 5]] (:selection snapshot) (:selected-members snapshot)))
+    (is (not= (:revision snapshot) (agent/revision document (with-meta selection nil))))
+    (is (= (:nodes document) (:nodes styled)))
+    (is (every? #(= "#21773F" (get-in % [:style :color])) (vals (:bonds styled))))))
+
 (deftest exact-artwork-size-preserves-a-grouped-reflected-frame
   (let [[artwork] (svg-artwork/from-source
                     "<svg xmlns='http://www.w3.org/2000/svg' width='20' height='10'><rect width='20' height='10'/></svg>")

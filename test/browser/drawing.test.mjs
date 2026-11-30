@@ -49358,6 +49358,60 @@ test("choose a chemical reference by touch in a short pane", async t => {
   await page.getByRole("status").getByText("6 matching atoms selected", { exact: true }).waitFor();
 });
 
+test("select and delete only the matching bonds inside a grouped figure", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Benzene");
+  for (const x of [200, 410, 690]) await click(x, 245);
+  await countBonds(18);
+  await tool("Select");
+  await drag([129, 180], [484, 314]);
+  await chooseArrangement(page, "Group");
+  const status = page.getByRole("status");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+
+  const panel = await openSimilarSelection(page, tools);
+  const reference = await canvas.locator("[data-bond]").evaluateAll(bonds => {
+    const line = bonds.find(bond => bond.querySelectorAll("line").length === 2).querySelector("line");
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...reference);
+  const scope = panel.getByLabel("Scope", { exact: true });
+  assert.equal(await scope.inputValue(), "selection");
+  await panel.getByRole("button", { name: "Select 6 bonds", exact: true }).waitFor();
+  await scope.selectOption("drawing");
+  await panel.getByRole("button", { name: "Select 9 bonds", exact: true }).waitFor();
+  await scope.selectOption("selection");
+  await panel.getByRole("button", { name: "Select 6 bonds", exact: true }).click();
+  await status.getByText("6 matching bonds selected", { exact: true }).waitFor();
+  assert.equal(await selectionAction(page, "Bond formatting").innerText(), "6 bonds");
+  assert.equal(await selectionAction(page, "Atom label").count(), 0);
+  const fragment = await saveChainFixture(page, tools, "matched-group-bonds", "svg", true);
+  assert.equal(fragment.buffer.toString().match(/data-bond=/g)?.length, 6);
+  await screenshot(page, "matching-bonds-in-group.png");
+
+  const doubleBonds = () => canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.filter(bond => bond.querySelectorAll("line").length === 2).length);
+  const geometry = await lineGeometry(canvas);
+  await chooseArrangement(page, "Delete selection");
+  await countBonds(12);
+  assert.equal(await doubleBonds(), 3);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(12);
+  const edited = await saveChainFixture(page, tools, "matched-group-remainder", "cdxml");
+
+  for (const [file, bonds, doubles] of [[fragment, 6, 6], [edited, 12, 3]]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(bonds);
+    assert.equal(await doubleBonds(), doubles);
+  }
+});
+
 test("match atoms and bond types in a selected reaction without changing the control", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Ring", 210, 310], ["Ring", 540, 310], ["5-ring", 880, 310], ["Ring", 770, 495]]) {

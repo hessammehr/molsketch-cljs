@@ -60,10 +60,10 @@
 (defn units [document selection]
   (when (seq selection)
     (let [selected (m/expand-selection document selection)
-          member (groups/selected-member selected)
-          rest-of-selection (disj (set selected) member)]
-      (cond-> (filterv #(some rest-of-selection %) (drawing-units document))
-        member (conj #{member})))))
+          members (groups/selected-members selected)
+          rest-of-selection (set/difference selected members)]
+      (into (filterv #(some rest-of-selection %) (drawing-units document))
+            (map hash-set) (sort members)))))
 
 (defn anchor-coordinate [[l t r b] mode]
   (case mode

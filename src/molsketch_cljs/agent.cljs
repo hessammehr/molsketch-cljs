@@ -52,9 +52,10 @@
 
 (defn selection-context [document selection]
   ;; Sets compare equal even when an explicit member pick changes their scope.
-  (if-let [member (groups/selected-member selection)]
-    [document selection member]
-    [document selection]))
+  (let [[member & more] (sort (groups/selected-members selection))]
+    (cond more [document selection (into [member] more)]
+          member [document selection member]
+          :else [document selection])))
 
 (defn revision [document selection]
   ;; Include opaque source data and selection: a plan must never silently target
@@ -77,7 +78,7 @@
                   (assoc (select-keys dot [:symbol :electron-id :pos]) :inline? true)))))
 
 (defn inspect [document selection]
-  (let [member (groups/selected-member selection)
+  (let [[member & more] (sort (groups/selected-members selection))
         descriptors (seq (cip/descriptors document))
         records (filter #(map? (:properties %)) (m/drawing-records document))
         snapshot
@@ -111,7 +112,8 @@
          :ring-fills (mapv #(select-keys % [:face :colour]) (ring-fills/layers document))
          :warnings (into [] (comp (keep :message) (distinct)) (:warnings document))}]
     (cond-> snapshot
-      member (assoc :selected-member member)
+      more (assoc :selected-members (into [member] more))
+      (and member (not more)) (assoc :selected-member member)
       (seq records) (assoc :sdf-records (mapv (fn [{:keys [nodes name properties]}]
                                               {:atoms (vec (sort nodes)) :title (or name "")
                                                :fields (mapv vec (sort-by key properties))}) records))
