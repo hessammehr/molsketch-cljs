@@ -2014,6 +2014,7 @@
    (when-let [{:keys [highlights error]} (get-in state [:gesture :reaction-link])]
      (participant-outlines highlights error zoom))
    (arrow-obstruction-overlay document (or (get-in state [:gesture :curve-obstacles])
+                                           (get-in state [:template-preview :curve-obstacles])
                                            (get-in state [:arrow-placement :obstacles])
                                            (get-in state [:arrow-edit :obstacles])
                                            (get-in state [:nudge :obstacles])

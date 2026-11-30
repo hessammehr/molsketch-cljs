@@ -1075,8 +1075,9 @@
 
 (defn- construction-error [error]
   (let [message (.-message error)
-        {:keys [bond-collision chain-collision ring-collision side feature coincident?]} (ex-data error)]
+        {:keys [bond-collision chain-collision ring-collision side feature coincident? obstacles]} (ex-data error)]
     (cond-> {:error message}
+      (= :mechanism-clearance feature) (assoc :curve-obstacles obstacles)
       bond-collision (assoc :bond-collision bond-collision :error (str message " · Hold Alt to allow overlap"))
       chain-collision (assoc :chain-collision chain-collision
                              :error (str message " · Shift flips · Alt allows overlap"))
@@ -1096,10 +1097,12 @@
     (case kind
       :nodes (if relocate
                (let [{:keys [bond root]} relocate
-                     result (templates/move-branch document bond root id {:angle direction :turn turn})]
-                 (update result :document
-                         #(reaction-geometry/follow-edited-participants
-                           document (mechanism-arrows/reflow-edited-ink document %) (:transferred-atoms result))))
+                     result (templates/move-branch document bond root id {:angle direction :turn turn})
+                     moved (reaction-geometry/follow-edited-participants
+                            document (mechanism-arrows/reflow-edited-ink document (:document result))
+                            (:transferred-atoms result))]
+                 (mechanism-arrows/check-arrow-clearance document moved)
+                 (assoc result :document moved))
                (let [place (if share-atom? templates/share-atom templates/attach)]
                  (place document fragment id {:anchor anchor :angle direction :turn turn
                                               :branch branch :allow-overlap? align})))
@@ -4246,7 +4249,7 @@
                                                   :reaction-arrow-obstacles (:arrow-artwork reflow)
                                                   :reaction-spacing-message (reaction-spacing-message reflow))
                                          (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom :side
-                                                 :connect-to :replaced-hydrogens :condition-drop :removed-maps?)))
+                                                 :connect-to :replaced-hydrogens :condition-drop :removed-maps? :curve-obstacles)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
         attachment (assoc-in [:gesture :attachment] attachment)
@@ -4263,7 +4266,7 @@
             (update :gesture #(merge (dissoc % :preview :preview-bounds :bond-target :bond-collision :chain-collision :ring-collision
                                               :attachment :fusion :shared-atom :side :connect-to
                                               :reaction-spacing-message :reaction-arrow-obstacles
-                                              :replaced-hydrogens :condition-drop :removed-maps?) failure))
+                                              :replaced-hydrogens :condition-drop :removed-maps? :curve-obstacles) failure))
             (assoc :message (:error failure)))))))
 
 (defn- template-aim [state gesture point modifiers]

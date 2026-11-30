@@ -330,10 +330,7 @@
   (and fixed
        (branch-junction? document fixed)
        (seq (remove atoms (m/neighbours document fixed)))
-       (not-any? (fn [object]
-                   (or (some #{[:bonds id]} (:bracket-members object))
-                       (some #(= [:bonds id] (:item %)) (vals (:anchors object)))))
-                 (vals (:objects document)))))
+       (not-any? #(some #{[:bonds id]} (:bracket-members %)) (vals (:objects document)))))
 
 (defn- edge-points [document bond]
   (mapv #(get-in document [:nodes % :pos]) (m/ends bond)))
@@ -651,6 +648,13 @@
       (let [position #(get-in document [:nodes % :pos])
             selection (m/molecular-items cut atoms)
             [fragment stationary] (split-moving-fragment cut atoms selection)
+            follows-branch? (fn [[_ {:keys [anchors]}]]
+                              (some #(or (= [:bonds id] (:item %))
+                                         (some atoms (m/anchor-atoms document %)))
+                                    (vals anchors)))
+            ;; Clearance uses the refitted arrows, after both ends of the
+            ;; reattached bond are known.
+            stationary (update stationary :objects #(into (empty %) (remove follows-branch?) %))
             axis (v/displacement (position moving) (position fixed))
             {:keys [transform ring-collision]} (attachment-placement stationary fragment target moving
                                                                       {:angle angle :turn turn :axis axis :clear? true
@@ -666,7 +670,9 @@
                         (assoc-in [:bonds id] (assoc bond :nodes (set ends) :ends ends))
                         (construction/consume-hydrogens target (get replacements target 0)))
               restored (construction/restore-hydrogens document moved fixed -1)
-              joined (drawing/reflow-imported-labels document restored [fixed moving target])]
+              joined (drawing/reflow-imported-labels document restored [fixed moving target])
+              joined (mechanism-arrows/refit-transformed-anchors document joined
+                       {:require-clearance? true :edited-bonds #{id}})]
           (require-visible-attachment! joined id target)
           (let [placement {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
                            :replaced-hydrogens replacements}]

@@ -386,7 +386,7 @@
                           (agent/execute (assoc-in context [:document :bonds 7 :order] 2) command)))
     (is (thrown-with-msg? js/Error #"single attachment bond"
                           (agent/execute (assoc-in context [:document :objects 12]
-                                                   {:kind :arrow :anchors {:from {:item [:bonds 8]}}}) command)))))
+                                                   {:kind :bracket :bracket-members #{[:bonds 8]}}) command)))))
 
 (deftest define-and-rename-an-r-group-through-drawing-commands
   (let [atoms {1 {:pos [50 80]} 2 {:pos [64.4 80]}

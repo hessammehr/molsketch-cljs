@@ -73164,6 +73164,149 @@ test("move a formyl branch to another site on a hand-drawn benzene", async t => 
   }
 });
 
+test("carry a mechanism arrow when reattaching the bond it starts from", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const centre = [480, 310];
+  const vertex = (degrees, distance = 36) => [
+    centre[0] + distance * Math.cos(degrees * Math.PI / 180),
+    centre[1] + distance * Math.sin(degrees * Math.PI / 180),
+  ];
+  const origin = vertex(-30);
+  const root = vertex(-30, 72);
+  const stem = vertex(-30, 54);
+  const destination = vertex(30);
+  const acceptor = [670, 306];
+  await tool("Benzene");
+  await drag(centre, destination);
+  await tool("Bond");
+  await drag(origin, root);
+  await drag(acceptor, [706, 306]);
+  await tool("Double bond");
+  const oxygen = [root[0] + 31, root[1] - 18];
+  await drag(root, oxygen);
+  await tool("Oxygen (O)");
+  await click(...oxygen);
+  await countBonds(9);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await drag(stem, acceptor);
+
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]:not([data-stationary-mechanism-obstacle] *)');
+  const shaft = shafts.first();
+  await shaft.waitFor();
+  await tool("Select");
+  const drawer = page.getByRole("dialog", { name: "Drawing commands" });
+  const arrowIn = snapshot => snapshot.objects.find(object => object.anchors?.from);
+  async function readDrawing() {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const snapshot = JSON.parse(await drawer.getByLabel("Drawing snapshot").inputValue());
+    await drawer.getByRole("button", { name: "Close drawing commands" }).click();
+    return snapshot;
+  }
+  const before = await readDrawing();
+  const original = arrowIn(before);
+  assert.equal(original.anchors.from.item[0], "bonds");
+  assert.equal(original.anchors.to.item[0], "nodes");
+  const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (artifacts) await saveChainFixture(page, tools, "branch-mechanism-before", "svg");
+  const originalPath = await shaft.getAttribute("d");
+  const preview = canvas.locator("[data-branch-move-preview]");
+  const status = page.getByRole("status");
+  async function aimMove() {
+    await canvas.click({ position: { x: stem[0], y: stem[1] }, button: "right" });
+    await page.getByRole("menuitem", { name: "Copy branch to atom…", exact: true }).waitFor();
+    const move = page.getByRole("menuitem", { name: "Move branch to atom…", exact: true });
+    assert.equal(await move.count(), 1, "A mechanism attachment should not prevent moving the branch");
+    await move.click();
+    await page.mouse.move(...await point(destination));
+  }
+  await aimMove();
+  await preview.waitFor({ state: "attached" });
+  const proposed = await shaft.getAttribute("d");
+  assert.notEqual(proposed, originalPath, "The preview must move the anchored arrow tail with its bond");
+  await screenshot(page, "branch-mechanism-preview.png");
+  const [crossX, crossY] = await shaft.evaluate(path => {
+    const hit = path.getPointAtLength(path.getTotalLength() / 3).matrixTransform(path.getScreenCTM());
+    return [hit.x, hit.y];
+  });
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), originalPath);
+
+  await arrowStyle(tools, "Straight arrow");
+  const [offsetX, offsetY] = await point([0, 0]);
+  const [x, y] = [crossX - offsetX, crossY - offsetY];
+  await page.keyboard.down("Alt");
+  await drag([x, y - 12], [x, y + 12]);
+  await page.keyboard.up("Alt");
+  await shafts.nth(1).waitFor({ state: "attached" });
+  await tool("Select");
+  await aimMove();
+  const blocked = status.getByText(/The mechanism arrow would cross another arrow/);
+  await blocked.waitFor();
+  await canvas.locator("[data-stationary-mechanism-obstacle]").waitFor();
+  assert.equal(await preview.count(), 0);
+  await screenshot(page, "branch-mechanism-blocked.png");
+  await click(...destination);
+  await blocked.waitFor();
+  assert.equal(await shaft.getAttribute("d"), originalPath);
+  await canvas.press("Escape");
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
+
+  await aimMove();
+  await preview.waitFor({ state: "attached" });
+  await click(...destination);
+  await status.getByText("Branch moved", { exact: true }).waitFor();
+  assert.equal(await shaft.getAttribute("d"), proposed);
+  const after = await readDrawing();
+  const moved = arrowIn(after);
+  assert.deepEqual(moved.anchors, original.anchors);
+  assert.ok(moved.from[1] - original.from[1] > 12, "The tail follows the lower ring position");
+  assert.deepEqual(moved.to, original.to);
+
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(arrowIn(await readDrawing()), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(arrowIn(await readDrawing()), moved);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  const bond = original.anchors.from.item[1];
+  const oldEnds = before.bonds.find(item => item.id === bond).ends;
+  const atom = after.bonds.find(item => item.id === bond).ends.find(id => !oldEnds.includes(id));
+  await canvas.press("ControlOrMeta+Shift+k");
+  const snapshot = JSON.parse(await drawer.getByLabel("Drawing snapshot").inputValue());
+  const plan = JSON.stringify({
+    version: 1, base: snapshot.revision, commands: [{ op: "move-branch", bond, atom }],
+  });
+  if (artifacts) await writeFile(resolve(artifacts, "branch-mechanism.json"), plan);
+  await drawer.getByLabel("Command plan").fill(plan);
+  await drawer.getByRole("button", { name: "Preview commands" }).click();
+  await drawer.getByRole("img", { name: "After commands" }).waitFor();
+  await drawer.getByRole("button", { name: "Apply commands" }).click();
+  await drawer.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(arrowIn(await readDrawing()), moved);
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "branch-mechanism", format);
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "CC.O=Cc1ccccc1");
+  for (const output of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await status.getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(9);
+    const reopened = arrowIn(await readDrawing());
+    assert.equal(reopened.anchors.from.item[0], "bonds");
+    assert.equal(reopened.anchors.to.item[0], "nodes");
+    for (const end of ["from", "to"]) {
+      reopened[end].forEach((coordinate, i) => near(coordinate, moved[end][i], 0.01));
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("arrange a two-step route around neighbouring artwork", async t => {
   const {page, canvas, tools, tool, click, drag, countBonds} = await drawing(t);
   const centres = [[160,180],[470,360],[800,305]];
