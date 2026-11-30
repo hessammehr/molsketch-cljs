@@ -19832,6 +19832,86 @@ test("open the atom, bond and linked arrow editors directly from their short-pan
   }
 });
 
+test("keep opened drawing names through export, replacement history and reload", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, countBonds } = session;
+  const { caption } = await drawCaptionedRoute(session);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  async function saveDrawing(format, selected = false) {
+    if (format === "native") {
+      const [download] = await Promise.all([page.waitForEvent("download"), canvas.press("ControlOrMeta+s")]);
+      return download;
+    }
+    await file.click();
+    await openFileSubmenu(tools, selected ? "Save selection" : "Save");
+    const action = tools.getByRole("button", {
+      name: `Save ${selected ? "selection as " : ""}${format.toUpperCase()}`, exact: true,
+    });
+    const [download] = await Promise.all([page.waitForEvent("download"), action.click()]);
+    return download;
+  }
+  const nameOf = async (format, selected) => (await saveDrawing(format, selected)).suggestedFilename();
+  async function open(name, buffer) {
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles({ name, mimeType: "application/octet-stream", buffer });
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(17);
+  }
+
+  assert.equal(await nameOf("native"), "drawing.molsketch");
+  const routed = await saveDrawing("cdx");
+  const source = await readFile(await routed.path());
+  const first = "ZL 71.workup β";
+  const second = "Scheme 04";
+  await open(`${first}.CDX`, source);
+  const firstSave = await saveDrawing("native");
+  assert.equal(firstSave.suggestedFilename(), `${first}.molsketch`);
+  const nativeBytes = await readFile(await firstSave.path());
+  assert.doesNotMatch(nativeBytes.toString(), /molsketch-cljs.component\/filename/);
+  assert.equal(await nameOf("svg"), `${first}.svg`);
+  await open(`${second}.cdx`, source);
+  assert.equal(await nameOf("cdxml"), `${second}.cdxml`);
+  assert.deepEqual(await readFile(await (await saveDrawing("native")).path()), nativeBytes);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.equal(await nameOf("cdx"), `${first}.cdx`);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(17);
+  assert.equal(await nameOf("cdx"), `${second}.cdx`);
+
+  await caption("Pd/C").dblclick();
+  const draft = page.getByRole("textbox", { name: "Caption", exact: true });
+  await draft.fill("H2O");
+  await draft.press("ControlOrMeta+Enter");
+  await draft.waitFor({ state: "detached" });
+  await caption("H2O").waitFor();
+  await canvas.press("ControlOrMeta+a");
+  assert.equal(await nameOf("svg", true), `${second} selection.svg`);
+  await canvas.press("ControlOrMeta+p");
+  const title = page.frameLocator("iframe[data-molsketch-print]").locator("title");
+  assert.equal(await title.textContent(), `${second} selection`);
+  await canvas.press("Escape");
+  await page.reload();
+  await countBonds(17);
+  await caption("H2O").waitFor();
+  await caption("Heat").waitFor();
+  const exportFile = await saveDrawing("svg");
+  assert.equal(exportFile.suggestedFilename(), `${second}.svg`);
+  await open(exportFile.suggestedFilename(), await readFile(await exportFile.path()));
+  assert.equal(await nameOf("native"), `${second}.molsketch`);
+  await caption("H2O").waitFor();
+  await caption("Heat").waitFor();
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  assert.equal(await nameOf("native"), "drawing.molsketch");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(17);
+  assert.equal(await nameOf("native"), `${second}.molsketch`);
+});
+
 test("save a drawing from an open reaction condition with the keyboard", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, countBonds } = session;

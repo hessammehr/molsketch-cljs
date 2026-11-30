@@ -40,9 +40,10 @@
             [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]))
 
-(defn create [document]
-  {:history (h/create document) :selection #{} :tool :select :hover nil
-   :view {:x -20 :y -20 :zoom 2.5} :size [900 600]})
+(defn create [document & [filename]]
+  (cond-> {:history (h/create document) :selection #{} :tool :select :hover nil
+           :view {:x -20 :y -20 :zoom 2.5} :size [900 600]}
+    filename (assoc :drawing-bookmarks (sorted-map 0 {:filename filename}))))
 
 (defn centered-view [[x y] zoom [width height]]
   {:zoom zoom :x (- x (/ width (* 2 zoom))) :y (- y (/ height (* 2 zoom)))})
@@ -149,6 +150,9 @@
   ;; Each key is the first history depth of a drawing opened or created in this session.
   (or (when views (ffirst (rsubseq views <= (count (:past history))))) 0))
 
+(defn opened-filename [{:keys [drawing-bookmarks history]}]
+  (get-in drawing-bookmarks [(drawing-start drawing-bookmarks history) :filename]))
+
 (defn- clear-drawing-imports [state]
   (dissoc state :pending-imports :pending-open :last-insert :paste-placement?))
 
@@ -166,10 +170,11 @@
 (defn- clear-hover-message [state]
   (cond-> state (nil? (get-in state [:message :open-result])) (dissoc :message)))
 
-(defn- record-document [{:keys [history drawing-views] :as state} document spacing-message & [replace?]]
+(defn- record-document [{:keys [history drawing-bookmarks] :as state} document spacing-message
+                        & [{:keys [replace? force?]}]]
   (let [document (if replace? document (analysis/reconcile (:present history) document))
         items (m/all-items document)
-        updated (h/commit history document)]
+        updated (h/commit history document force?)]
     (-> state dismiss-open-result (assoc :history updated)
         (assoc :reaction-spacing-message spacing-message)
         (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
@@ -178,8 +183,8 @@
                 :structure-search :chemistry-issue :chemistry-check :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
-        (cond-> (and drawing-views (seq (:future history)) (not (identical? history updated)))
-          (assoc :drawing-views (into (sorted-map) (subseq drawing-views <= (count (:past history)))))))))
+        (cond-> (and drawing-bookmarks (seq (:future history)) (not (identical? history updated)))
+          (assoc :drawing-bookmarks (into (sorted-map) (subseq drawing-bookmarks <= (count (:past history)))))))))
 
 (defn- prepare-edit [previous document & [reaction-base]]
   (let [mapped (reactions/retain-compatible-atom-maps document previous)
@@ -207,21 +212,22 @@
       (commit state (assoc-in doc target (shapes/with-appearance shape {flag (not (flag shape))})))
       state)))
 
-(defn replace-document [state document]
-  ;; Object IDs identify edits within a drawing. A file may reuse the same IDs.
+(defn replace-document [state document & [filename]]
+  ;; Equal artwork opened under a different name is a separate drawing.
   (let [history (:history state)
         next (-> (assoc state :selection #{} :hover nil)
-                 (record-document document nil true)
+                 (record-document document nil {:replace? true :force? (not= filename (opened-filename state))})
                  clear-drawing-imports
                  (dissoc :cursor :template :template-point :template-preview :template-modifiers :touch)
                  (cond-> (= :template (:tool state)) (assoc :tool :select)))
         updated (:history next)]
     (cond-> next
       (not (identical? history updated))
-      (update :drawing-views (fn [views]
-                               (assoc (or views (sorted-map))
-                                      (drawing-start views history) (view-bookmark state)
-                                      (count (:past updated)) nil))))))
+      (update :drawing-bookmarks
+              (fn [bookmarks]
+                (-> (or bookmarks (sorted-map))
+                    (update (drawing-start bookmarks history) merge (view-bookmark state))
+                    (assoc (count (:past updated)) (when filename {:filename filename}))))))))
 
 (defn- view-before-frame [{:keys [view] :as state} edit]
   (let [{:keys [framed-view previous-view]} (state edit)]
@@ -5220,18 +5226,18 @@
                            false))) items))
       items #{})))
 
-(defn- resume-history [{:keys [drawing-views history size] :as state} previous message]
-  (let [from (drawing-start drawing-views (:history previous))
-        to (drawing-start drawing-views history)]
+(defn- resume-history [{:keys [drawing-bookmarks history size] :as state} previous message]
+  (let [from (drawing-start drawing-bookmarks (:history previous))
+        to (drawing-start drawing-bookmarks history)]
     (if (= from to)
       (-> state
           (update :selection #(selection-after-history (get-in previous [:history :present]) (:present history) %))
           (assoc :message message))
-      (let [{:keys [center zoom]} (get drawing-views to)]
+      (let [{:keys [center zoom]} (get drawing-bookmarks to)]
         (-> state
             clear-drawing-imports
             (assoc :selection #{})
-            (assoc-in [:drawing-views from] (view-bookmark previous))
+            (update-in [:drawing-bookmarks from] merge (view-bookmark previous))
             (cond-> center (change-view (centered-view center zoom size) size))
             (assoc :message (str message
                                  (when (seq (:pending-imports state)) " · Import cancelled")

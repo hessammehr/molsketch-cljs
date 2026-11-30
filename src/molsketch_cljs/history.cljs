@@ -3,8 +3,8 @@
 (defn create [document]
   {:past [] :present document :future []})
 
-(defn commit [history document]
-  (if (= (:present history) document)
+(defn commit [history document & [force?]]
+  (if (and (not force?) (= (:present history) document))
     history
     {:past (conj (:past history) (:present history))
      :present document :future []}))

@@ -4,6 +4,8 @@
 
 **Save SVG** exports the whole drawing. Use **Save selection as SVG** for selected artwork. The other export formats offer the same scope choices. SVG includes explicit styles and point dimensions. **Copy vector artwork** writes native SVG where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch.
 
+Downloads keep the name of the opened file with the new format’s extension. **Save selection** adds “selection” to the name. The browser’s autosave keeps the opened name when you reload.
+
 Hover over a **Copy** or **Save** heading to open its submenu. In wide panes you can move straight to the desired format or pause over another heading to switch.
 
 Shift-click individual bonds to transfer just those strokes and their endpoints. The transform frame keeps those strokes highlighted. A marquee around atoms includes the bonds between the enclosed atoms.

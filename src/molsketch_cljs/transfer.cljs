@@ -19,6 +19,14 @@
             [molsketch-cljs.raster-ink :as raster-ink]
             [molsketch-cljs.chemistry :as chemistry]))
 
+(defn export-title [opened fallback selection?]
+  (let [stem (some-> opened (str/replace #"\.[^.]+$" "") str/trim not-empty)]
+    (str (or stem fallback) (when selection? " selection"))))
+
+(defn export-filename [opened fallback selection?]
+  (let [[_ stem extension] (re-matches #"(.+)(\.[^.]+)" fallback)]
+    (str (export-title opened stem selection?) extension)))
+
 (defn download [content mime filename]
   (let [blob (js/Blob. #js [content] #js {:type mime})
         url (.createObjectURL js/URL blob)

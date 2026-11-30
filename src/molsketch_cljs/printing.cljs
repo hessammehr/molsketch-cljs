@@ -4,19 +4,20 @@
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]))
 
-(defn page [document]
+(defn page [document & [title]]
   (let [{:keys [width height] :as frame} (drawing/export-frame document)
         ;; Round the paper up to whole points to keep print layout off page boundaries.
         paper-width (max 36 (js/Math.ceil width))
         paper-height (max 36 (js/Math.ceil height))]
-    (str "<!doctype html><html><head><meta charset=\"utf-8\"><title>Molsketch structure</title>"
+    (str "<!doctype html><html><head><meta charset=\"utf-8\"><title>"
+         (xml/escape-text (or title "Molsketch structure")) "</title>"
          "<style>@page{size:" paper-width "pt " paper-height "pt;margin:0}"
          "html,body{margin:0;padding:0;color-scheme:light;print-color-adjust:exact}"
          "body>svg{position:absolute;display:block;left:" (/ (- paper-width width) 2)
          "pt;top:" (/ (- paper-height height) 2) "pt}</style></head><body>"
          (xml/hiccup (svg/artwork document frame)) "</body></html>")))
 
-(defn print-drawing [model]
+(defn print-drawing [model title]
   (js/Promise.
    (fn [resolve reject]
      (let [frame (.createElement js/document "iframe")]
@@ -36,5 +37,5 @@
                                 (.print (.-contentWindow frame)))
                               (resolve nil)))
                      (.catch reject)))))
-       (set! (.-srcdoc frame) (page model))
+       (set! (.-srcdoc frame) (page model title))
        (.appendChild (.-body js/document) frame)))))

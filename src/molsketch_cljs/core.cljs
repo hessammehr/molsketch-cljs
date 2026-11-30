@@ -259,7 +259,7 @@
         (if failure
           (reset! app-state (editor/report-open state failure))
           (do (reset! app-state
-                      (editor/report-open (editor/replace-document (measure-viewport state @svg-element) document)
+                      (editor/report-open (editor/replace-document (measure-viewport state @svg-element) document filename)
                                           (editor/import-message (str "Opened " filename) document)))
               (fit! session)))))))
 
@@ -636,36 +636,38 @@
           (.then #(chemistry/edit-stereo base ids (editor/stereo-changes draft)))
           (.then #(finish % nil) #(finish nil (.-message %)))))))
 
-(defn- download-drawing! [document format circles?]
-  (case format
-    :svg (-> (svg/export-drawing document)
-             (.then (fn [{:keys [source warnings]}]
-                      (transfer/download source "image/svg+xml" "structure.svg")
-                      warnings)))
-    :emf (-> (emf/export-drawing document)
-             (.then (fn [{:keys [bytes warnings]}]
-                      (transfer/download bytes "image/emf" "structure.emf")
-                      warnings)))
-    :drawio (-> (drawio/export-drawing document)
-                (.then (fn [{:keys [source warnings]}]
-                         (transfer/download source "application/vnd.jgraph.mxfile" "drawing.drawio")
-                         warnings)))
-    :cdx (transfer/download (chemdraw/write-binary document circles?) "chemical/x-cdx" "structure.cdx")
-    :cdxml (transfer/download (cdxml/write-for-transfer document circles?) "chemical/x-cdxml" "structure.cdxml")
-    (:mol :sdf)
-    (-> (chemistry/export-ctfile document format)
-        (.then (fn [{:keys [text warnings]}]
-                 (if (= format :mol)
-                   (transfer/download text "chemical/x-mdl-molfile" "structure.mol")
-                   (transfer/download text "chemical/x-mdl-sdfile" "structures.sdf"))
-                 warnings)))
-    :smiles (-> (reaction-smiles/write document)
-                (.then #(transfer/download (str % "\n") "chemical/x-daylight-smiles" "structure.smi")))
-    :rxn (-> (rxn/write document)
-             (.then (fn [{:keys [text warnings]}]
-                      (transfer/download text "chemical/x-mdl-rxnfile" "reaction.rxn")
-                      warnings)))
-    :native (transfer/download (native/write document) "application/edn" "drawing.molsketch")))
+(defn- download-drawing! [document format circles? opened selection?]
+  (let [download (fn [content mime fallback]
+                   (transfer/download content mime (transfer/export-filename opened fallback selection?)))]
+    (case format
+      :svg (-> (svg/export-drawing document)
+               (.then (fn [{:keys [source warnings]}]
+                        (download source "image/svg+xml" "structure.svg")
+                        warnings)))
+      :emf (-> (emf/export-drawing document)
+               (.then (fn [{:keys [bytes warnings]}]
+                        (download bytes "image/emf" "structure.emf")
+                        warnings)))
+      :drawio (-> (drawio/export-drawing document)
+                  (.then (fn [{:keys [source warnings]}]
+                           (download source "application/vnd.jgraph.mxfile" "drawing.drawio")
+                           warnings)))
+      :cdx (download (chemdraw/write-binary document circles?) "chemical/x-cdx" "structure.cdx")
+      :cdxml (download (cdxml/write-for-transfer document circles?) "chemical/x-cdxml" "structure.cdxml")
+      (:mol :sdf)
+      (-> (chemistry/export-ctfile document format)
+          (.then (fn [{:keys [text warnings]}]
+                   (if (= format :mol)
+                     (download text "chemical/x-mdl-molfile" "structure.mol")
+                     (download text "chemical/x-mdl-sdfile" "structures.sdf"))
+                   warnings)))
+      :smiles (-> (reaction-smiles/write document)
+                  (.then #(download (str % "\n") "chemical/x-daylight-smiles" "structure.smi")))
+      :rxn (-> (rxn/write document)
+               (.then (fn [{:keys [text warnings]}]
+                        (download text "chemical/x-mdl-rxnfile" "reaction.rxn")
+                        warnings)))
+      :native (download (native/write document) "application/edn" "drawing.molsketch"))))
 
 (defn- export-message [document format format-warnings circles?]
   (let [warnings (seq (concat (when (#{:svg :emf :drawio :cdx :cdxml :native} format)
@@ -684,12 +686,14 @@
       :else "Drawing exported")))
 
 (defn save! [{:keys [app-state] :as session} format & [selection? chemdraw-stereobonds?]]
-  (let [base (current session)
+  (let [state @app-state
+        base (editor/document state)
+        opened (editor/opened-filename state)
         document (cond
                    (not selection?) base
                    (#{:smiles :rxn} format) (exported-reaction session)
                    :else (exported session))
-        circles? (:chemdraw-circles? @app-state)]
+        circles? (:chemdraw-circles? state)]
     (swap! app-state dissoc :chemistry-issue :chemistry-check)
     (-> (analysis/await-pending document)
         (.then (fn [document]
@@ -697,17 +701,18 @@
                    (chemistry/prepare-chemdraw-stereo document)
                    document)))
         (.then (fn [document]
-                 (-> (js/Promise.resolve (download-drawing! document format circles?))
+                 (-> (js/Promise.resolve (download-drawing! document format circles? opened selection?))
                      (.then #(message! session (export-message document format % circles?))))))
         (.catch #(transfer-failed! session base "Export failed: " %)))))
 
-(defn print! [session & [selection?]]
-  (let [document (if selection? (exported session) (current session))]
+(defn print! [{:keys [app-state] :as session} & [selection?]]
+  (let [document (if selection? (exported session) (current session))
+        title (transfer/export-title (editor/opened-filename @app-state) "Molsketch structure" selection?)]
     (-> (analysis/await-pending document)
         (.then (fn [document]
                  (message! session (str/join " · " (concat ["Choose Save as PDF in the print dialog"]
                                                            (analysis/warnings document) (drawing/artwork-warnings document))))
-                 (printing/print-drawing document)))
+                 (printing/print-drawing document title)))
         (.catch #(message! session (str "Could not prepare the print preview: " (.-message %)))))))
 
 (defn finish-caption! [{:keys [app-state svg-element]} apply?]

@@ -93,11 +93,14 @@
         template-storage-key (if standalone?
                                "molsketch.templates.v1"
                                (some-> storage-prefix (str ".templates.v1")))
-        [document error] (if-let [source (.-initialDocument props)]
-                           (try [(native/read source) nil]
-                                (catch :default _ [m/blank "Could not read the initial molsketch drawing."]))
-                           [(or (stored-document document-storage-key) m/blank) nil])
-        session {:app-state (r/atom (cond-> (editor/create document) error (assoc :message error)))
+        [document filename error]
+        (if-let [source (.-initialDocument props)]
+          (try [(native/read source)]
+               (catch :default _ [m/blank nil "Could not read the initial molsketch drawing."]))
+          (let [saved (stored-document document-storage-key)
+                filename (::filename saved)]
+            [(if saved (dissoc saved ::filename) m/blank) (when (string? filename) filename)]))
+        session {:app-state (r/atom (cond-> (editor/create document filename) error (assoc :message error)))
                  :standalone? standalone?
                  :id-prefix id-prefix
                  :document-storage-key document-storage-key
@@ -112,15 +115,17 @@
   (when (or document-storage-key on-change)
     (add-watch app-state :document-change
                (fn [_ _ old new]
-                 (let [before (get-in old [:history :present])
-                       document (get-in new [:history :present])]
-                   (when (and @svg-element (not= before document))
-                     (let [source (native/write document)]
-                       (when document-storage-key
-                         (try (.setItem js/localStorage document-storage-key source)
-                              (catch :default _
-                                (core/message! session "Autosave unavailable. Save drawing to keep a copy."))))
-                       (when on-change (on-change source)))))))))
+                 (when (and @svg-element (not (identical? (:history old) (:history new))))
+                   (let [document (get-in new [:history :present])
+                         changed? (not= (get-in old [:history :present]) document)
+                         filename (editor/opened-filename new)
+                         source (delay (native/write document))]
+                     (when (and document-storage-key (or changed? (not= filename (editor/opened-filename old))))
+                       (try (.setItem js/localStorage document-storage-key
+                                      (if filename (native/write (assoc document ::filename filename)) @source))
+                            (catch :default _
+                              (core/message! session "Autosave unavailable. Save drawing to keep a copy."))))
+                     (when (and on-change changed?) (on-change @source))))))))
 
 (defn watch-chemistry! [{:keys [app-state svg-element] :as session}]
   (let [requested? (volatile! false)
