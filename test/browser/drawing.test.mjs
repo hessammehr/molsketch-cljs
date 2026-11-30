@@ -10645,8 +10645,8 @@ test("rotate a branch using the floating icons in a narrow canvas", async t => {
   }
 });
 
-function drawingInkUnder(canvas, controls) {
-  return canvas.locator("[data-bond] :is(line, polygon, path), text").evaluateAll((nodes, controls) =>
+function drawingInkUnder(canvas, controls, selector = "[data-bond] :is(line, polygon, path), text") {
+  return canvas.locator(selector).evaluateAll((nodes, controls) =>
     nodes.filter(node => {
       const bounds = node.getBoundingClientRect();
       const style = getComputedStyle(node);
@@ -10670,8 +10670,73 @@ function drawingInkUnder(canvas, controls) {
       }
       return false;
     }).map(node => node.getAttribute("data-stereo-junction") ??
-      node.closest("[data-bond]")?.getAttribute("data-bond") ?? node.textContent), controls);
+      node.closest("[data-bond]")?.getAttribute("data-bond") ?? (node.textContent || node.tagName)), controls);
 }
+
+test("keep nearby reaction artwork reachable when selecting a bond in a short pane", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 480, height: 300 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const selection = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  async function open(source, name) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+  }
+  async function selectBond(id) {
+    const line = canvas.locator(`[data-bond="${id}"] line`).first();
+    const point = await line.evaluate(line => {
+      const { x, y } = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+      return [x, y];
+    });
+    await page.mouse.click(...point);
+    await selectionAction(page, "Bond formatting").waitFor();
+    await selectedReaction(page).waitFor();
+    const box = await selection.boundingBox();
+    assert.deepEqual(await drawingInkUnder(canvas, box,
+      '[shape-rendering="geometricPrecision"] :is(line, polygon, path, text)'), []);
+    assert.equal(await selection.evaluate(bar => bar.scrollHeight - bar.clientHeight), 0);
+    return box;
+  }
+
+  const name = "fused-intermediate-caption.cdxml";
+  await open(resolve(import.meta.dirname, "../fixtures/transfer", name), name);
+  await countBonds(22);
+  const before = await lineGeometry(canvas);
+  assert.ok((await selectBond(20)).height < 40, "The toolbar fits in one row alongside the drawing");
+  await screenshot(page, "fused-route-selection-clearance.png");
+  const caption = canvas.getByText("Heat", { exact: true });
+  await page.mouse.click(...await svgGlyphPoint(caption));
+  await selectionAction(page, "Caption text").click();
+  const editor = page.getByRole("dialog", { name: "Edit caption", exact: true });
+  await editor.getByRole("textbox", { name: "Caption", exact: true }).fill("Warm gently");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await canvas.getByText("Warm gently", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  const saved = await saveChainFixture(page, tools, "fused-route-selection-clearance", "cdxml");
+  const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  assert.equal(xml.getElementsByTagName("step").length, 2);
+  const label = [...xml.getElementsByTagName("t")].find(node => node.textContent === "Warm gently");
+  assert.ok(label);
+  assert.ok([...xml.getElementsByTagName("step")].some(step =>
+    step.getAttribute("ReactionStepObjectsAboveArrow")?.split(/\s+/).includes(label.getAttribute("id"))));
+  await open(saved, saved.name);
+  await countBonds(22);
+  await canvas.getByText("Warm gently", { exact: true }).waitFor();
+
+  await page.setViewportSize({ width: 320, height: 210 });
+  await open(resolve(import.meta.dirname, "../fixtures/transfer", name), name);
+  const stacked = await selectBond(34);
+  assert.ok(stacked.width < 90 && stacked.height <= 68, "The toolbar uses two rows in the available column");
+  await screenshot(page, "fused-route-selection-short-pane.png");
+
+  await page.setViewportSize({ width: 360, height: 260 });
+  const mechanism = "spaced-reaction-mechanism.cdxml";
+  await open(resolve(import.meta.dirname, "../fixtures/transfer", mechanism), mechanism);
+  await selectBond(10);
+  await screenshot(page, "mechanism-selection-clearance.png");
+});
 
 test("keep a tightly fitted ecdysteroid visible while rotating its tail", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 480, height: 420 } });

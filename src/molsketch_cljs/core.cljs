@@ -2324,11 +2324,11 @@
                               (let [top (min top floor)]
                                 [(max end (min floor bottom))
                                  (cond-> rooms (< end top) (conj [end top]))]))
-                            [ceiling []] (sort-by first occupied))]
+                            [ceiling []] occupied)]
     (cond-> rooms (< end floor) (conj [end floor]))))
 
 (defn- clear-inline-controls [[canvas-width canvas-height] controls [width height] field artwork
-                              {:keys [compact-widths minimum-height allow-field-overlap? gap top-positioned?]
+                              {:keys [compact-widths minimum-height allow-field-overlap? gap top-positioned? search-gaps?]
                                :or {minimum-height 76 gap 6}}]
   (let [widths (distinct (map #(min % (- canvas-width (* 2 gap))) (cons width compact-widths)))
         height (min (:max-height controls) (if (< canvas-width 224) (max height 66) height))
@@ -2338,8 +2338,9 @@
         y (if (number? (:top controls))
             (:top controls)
             (- canvas-height (:bottom controls) height))
-        padded (mapv #(mapv + % [(- gap) (- gap) gap gap])
-                     (cond-> artwork (not allow-field-overlap?) (conj field)))
+        padded (->> (cond-> artwork (not allow-field-overlap?) (conj field))
+                    (map #(mapv + % [(- gap) (- gap) gap gap]))
+                    (sort-by second))
         field-gap (fn [column row width height]
                     (let [horizontal-gap (max 0 (- left column width) (- column right))
                           vertical-gap (max 0 (- top row height) (- row bottom))]
@@ -2348,8 +2349,9 @@
         ;; the action row and scroll the remaining controls.
         slots (for [width widths
                     :let [left-limit (- canvas-width width gap)
-                          columns (distinct (map #(max gap (min left-limit %))
-                                                 [x (- left width gap) (+ right gap) gap left-limit]))]
+                          anchors [x (- left width gap) (+ right gap) gap left-limit]
+                          edges (when search-gaps? (mapcat (fn [[l _ r]] [(- l width) r]) padded))
+                          columns (distinct (map #(max gap (min left-limit %)) (into anchors edges)))]
                     column columns
                     :let [occupied (keep (fn [[l t r b]]
                                            (when (< (max column l) (min (+ column width) r)) [t b])) padded)]
@@ -2357,7 +2359,8 @@
                     :let [available (min height (- floor ceiling))
                           row (max ceiling (min y (- floor available)))
                           separation (field-gap column row width available)]
-                    :when (and (>= available (min height minimum-height)) (< separation (+ available 48)))]
+                    :when (and (>= available (min height minimum-height))
+                               (or search-gaps? (< separation (+ available 48))))]
                 {:pos [column row] :clear room :height available :width width :separation separation})
         closest (first (sort-by #(vector (- (:width %)) (- (:height %)) (:separation %)
                                          (v/distance-squared [x y] (:pos %))) slots))]
@@ -5346,6 +5349,27 @@
                              (mapv to-screen obstacles) {:minimum-height height :top-positioned? true :gap gap})
       style)))
 
+(defonce ^:private selection-ink-layout-cache (js/WeakMap.))
+
+(defn- selection-ink-layout [{:keys [size view] :as state} document bounds grips sizes]
+  (let [layout [size view bounds grips sizes]
+        [previous result] (.get selection-ink-layout-cache document)]
+    (if (= previous layout)
+      result
+      (let [screen (partial screen-ink-box view)
+            ink (mapv screen (into (formatting-ink document) grips))
+            target (screen bounds)
+            result (some (fn [[width height gap row?]]
+                           (let [preferred (assoc (floating-tools-style state bounds width height true nil gap)
+                                                  :max-height height)
+                                 position (clear-inline-controls size preferred [width height] target ink
+                                            {:minimum-height height :top-positioned? true :gap gap :search-gaps? true})]
+                             (when (:max-width position)
+                               {:style position :height height :row? row?})))
+                         sizes)]
+        (.set selection-ink-layout-cache document [layout result])
+        result))))
+
 (defn bridge-controls [{:keys [app-state svg-element]} state docked?]
   (let [{:keys [start end result]} (:bridge state)
         elements (editor/bridge-elements state)
@@ -5816,11 +5840,18 @@
                                         candidate (floating-tools-style state bounds icon-width tight-icon-height true
                                                                         (into obstacles touch-targets) 0)]
                                     (when (:max-width candidate) candidate)))
+            ;; A molecule's bounds include open space between its branches.
+            ;; Use the individual strokes before giving up and covering artwork.
+            ink-layout (when (and icon-candidate (nil? (:max-width icon-candidate)) (nil? stacked-position))
+                         (selection-ink-layout state document bounds (cond-> grips face-centre (conj face-centre))
+                           (cond-> [[icon-width icon-height compact-gap true]]
+                             short? (conj [icon-width tight-icon-height 2 true])
+                             (and short? (nil? tight-icon-position)) (conj [compact-width compact-height 2 false]))))
             ;; If both layouts touch the drawing, a single row leaves more of
             ;; a shallow pane visible. Keep the dedicated ring and arrow layouts.
             short-row? (and short? (next selected) (not face-centre)
                             (empty? equilibrium-boxes) (> icon-width compact-width))
-            icon-position (or tight-icon-position
+            icon-position (or (when (:row? ink-layout) (:style ink-layout)) tight-icon-position
                               (when (or (:max-width icon-candidate) short-row? (and measured-height (not compact-pane?)))
                                 icon-candidate))
             ;; When the ink cannot all be cleared, keep the adjacent ring faces
@@ -5835,13 +5866,15 @@
                                   candidate (floating-tools-style state face-centre width face-height true targets 2)]
                               (when (:max-width candidate) candidate)))
             icon-row? (some? icon-position)
-            compact? (or compact-pane? narrow? icon-row?)
-            shallow? (or shallow? (some? tight-icon-position))
+            compact? (or compact-pane? narrow? icon-row? (some? ink-layout))
+            shallow? (or shallow? (= tight-icon-height (:height ink-layout))
+                         (and (nil? ink-layout) (some? tight-icon-position)))
             shared-inspection (when (and (or compact-pane? icon-row?) (seq inspection-atoms)) inspection-atoms)
             stacked? (and stacked-position (not icon-row?))
-            position (or icon-position stacked-position face-position (if narrow? narrow-position position))
-            height (cond stacked? stack-height tight-icon-position tight-icon-height icon-row? icon-height
-                         face-position face-height narrow? compact-height :else height)
+            position (or (:style ink-layout) icon-position stacked-position face-position (if narrow? narrow-position position))
+            height (or (:height ink-layout)
+                       (cond stacked? stack-height tight-icon-position tight-icon-height icon-row? icon-height
+                             face-position face-height narrow? compact-height :else height))
             width (cond stacked? stack-width icon-row? icon-width compact? (min compact-width width)
                         :else (:max-width position width))
             {:keys [left top]} position
