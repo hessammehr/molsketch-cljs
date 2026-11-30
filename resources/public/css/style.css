@@ -280,6 +280,8 @@
 :where(.molsketch-editor) .circle-colour-chip { width: 15px; height: 15px; border: 2px solid currentColor; border-radius: 50%; box-sizing: border-box; }
 :where(.molsketch-editor) .circle-edit-tools .atom-error { margin: 4px; }
 :where(.molsketch-editor) .repeat-label-input { box-sizing: border-box; width: 68px; min-height: 27px; padding: 3px 5px; border: 1px solid #cdd6d2; border-radius: 4px; background: #fff; color: inherit; font: inherit; }
+:where(.molsketch-editor) .repeat-edit-tools[data-compact] .repeat-label-input { width: 56px; }
+:where(.molsketch-editor) .repeat-edit-tools[data-compact] .floating-formatting-toolbar button { flex-basis: 26px; min-width: 26px; min-height: 27px; padding: 2px; }
 :where(.molsketch-editor) :is(.repeat-connectivity, .spacing-anchors) { position: static; padding-top: 3px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .repeat-edit-tools .atom-error,
 :where(.molsketch-editor) :is(.spacing-tools, .alignment-tools) :is(.atom-error, .transform-overlap) { margin: 4px; }

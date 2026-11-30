@@ -31635,6 +31635,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await selectionAction(page, "Create repeat unit").click();
   await brackets.nth(1).waitFor();
   await bar.waitFor();
+  assert.equal(await bar.getByRole("button", { name: "Remove repeat unit", exact: true }).count(), 0);
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
 
   await pickInterior(4, 5);
@@ -31769,6 +31770,65 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     await connectivity.click();
     await inspector.getByRole("button", { name: "Head-to-head", exact: true, pressed: true }).waitFor();
     await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  }
+});
+
+test("remove one repeat unit by touch without deleting its chemistry", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: true,
+  });
+  const file = tools.getByLabel("File", { exact: true });
+  const open = async source => {
+    await file.tap();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(8);
+  };
+  await open(resolve(import.meta.dirname, "../fixtures/native/annotated-repeat-unit.cdxml"));
+  const brackets = canvas.locator("[data-repeat-bracket]");
+  const removedLabel = canvas.getByText("m", { exact: true });
+  const keptLabel = canvas.getByText("n", { exact: true });
+  const marks = brackets.locator("[data-bracket-annotation]");
+  const geometry = await lineGeometry(canvas);
+  await brackets.nth(3).waitFor();
+  await marks.getByText("‡ −", { exact: true }).waitFor();
+  const stroke = brackets.filter({ has: page.getByText("m", { exact: true }) }).locator("path").first();
+  await page.touchscreen.tap(...await stroke.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * 0.16).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await selectionAction(page, "Edit repeat unit").tap();
+  const editor = page.getByRole("dialog", { name: "Repeat unit", exact: true });
+  const remove = editor.getByRole("button", { name: "Remove repeat unit", exact: true });
+  const label = editor.getByRole("textbox", { name: "Repeat label", exact: true });
+  assert.equal(await label.inputValue(), "m");
+  await label.fill("");
+  await editor.getByRole("alert").getByText("Enter a repeat label").waitFor();
+  await screenshot(page, "remove-repeat-unit-touch.png");
+  await remove.tap();
+  await page.getByRole("status").getByText("Repeat unit removed", { exact: true }).waitFor();
+  await editor.waitFor({ state: "detached" });
+  await keptLabel.waitFor();
+  assert.equal(await brackets.count(), 2);
+  assert.equal(await removedLabel.count(), 0);
+  assert.equal(await marks.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  await tools.getByLabel("Tools", { exact: true }).tap();
+  await tools.getByRole("button", { name: "Undo", exact: true }).tap();
+  await removedLabel.waitFor();
+  await marks.getByText("‡ −", { exact: true }).waitFor();
+  assert.equal(await brackets.count(), 4);
+  await tools.getByLabel("Tools", { exact: true }).tap();
+  await tools.getByRole("button", { name: "Redo", exact: true }).tap();
+  await removedLabel.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    const saved = await saveChainFixture(page, tools, "repeat-after-removal", format);
+    await open(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await keptLabel.waitFor();
+    assert.equal(await brackets.count(), 2);
+    assert.equal(await removedLabel.count(), 0);
   }
 });
 
@@ -46112,10 +46172,16 @@ test("resize a bracket pair independently around stationary chemistry", async t 
   await moveGrip(46, 0, true);
   assert.deepEqual(await rectangle(), initial);
   await moveGrip(46, 0);
+  await page.waitForFunction(right =>
+    Math.abs(document.querySelectorAll('[data-repeat-bracket="square"] polyline')[1].points.getItem(1).x - right) < 0.08,
+    initial.rx + 18.4);
   const wide = await rectangle();
   near(wide.rx - initial.rx, 18.4, 0.08);
   for (const key of ["lx", "top", "bottom", "lip"]) near(wide[key], initial[key], 0.005);
   await moveGrip(0, 45);
+  await page.waitForFunction(bottom =>
+    Math.abs(document.querySelector('[data-repeat-bracket="square"] polyline').points.getItem(1).y - bottom) < 0.08,
+    wide.bottom + 18);
   const tall = await rectangle();
   near(tall.bottom - wide.bottom, 18, 0.08);
   for (const key of ["lx", "rx", "top", "lip"]) near(tall[key], wide[key], 0.005);

@@ -574,6 +574,13 @@
       preview (assoc (commit state preview) :message (if editing? "Repeat unit updated" "Repeat unit added"))
       :else state)))
 
+(defn remove-repeat [state]
+  (let [{:keys [base bracket-items editing?]} (:repeat-edit state)]
+    (cond
+      (not editing?) state
+      (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Repeat unit again.")
+      :else (assoc (commit state (m/delete-selection base bracket-items)) :message "Repeat unit removed"))))
+
 (defn cancel-nudge [state]
   (cond-> (cancel state)
     (:symbol-selection state) (assoc :symbol-selection (:symbol-selection state))))
@@ -5121,8 +5128,23 @@
         point (if (or drag-pan (and (#{:box :reaction-box} mode) area-dragged?)) last point)
         state (pointer-move state point modifiers)
         doc (document state)
-        moved? (> (v/distance start point) click-radius)]
-    (case mode
+        moved? (> (v/distance start point) click-radius)
+        repeat-mark (when (and (not (or moved? area-dragged? (:alt modifiers)))
+                               (#{:move :box :lasso} mode) (#{:select :lasso} (:tool state)))
+                      ;; A click can edit the mark without letting a drag pull it off its crossing bonds.
+                      (let [[distance id] (bracket-hit (dissoc state :gesture) start)
+                            item [:objects id]]
+                        (when (and (seq (:bracket-peers (get-in base item)))
+                                   (or (zero? distance) (nil? (:target gesture))))
+                          item)))]
+    (case (if repeat-mark :repeat-mark mode)
+      :repeat-mark (let [{:keys [before-selection modifiers]} gesture
+                         items (m/expand-selection base #{repeat-mark})
+                         selected (cond
+                                    (not (:shift modifiers)) items
+                                    (before-selection repeat-mark) (set/difference before-selection items)
+                                    :else (into before-selection items))]
+                     (assoc (cancel state) :selection selected :hover repeat-mark))
       :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit :pending-arrow :similar-selection])
                       (dissoc state :gesture) (cancel state)))
       :reaction-map (let [{:keys [map-dragged? map-preview map-atom] :as gesture} (:gesture state)

@@ -2965,8 +2965,11 @@
   (if apply? (swap! app-state editor/apply-style-edit) (swap! app-state dissoc :style-edit))
   (when-not (:style-edit @app-state) (events/focus-canvas! @svg-element)))
 
-(defn finish-repeat! [{:keys [app-state svg-element]} apply?]
-  (if apply? (swap! app-state editor/apply-repeat) (swap! app-state editor/cancel))
+(defn finish-repeat! [{:keys [app-state svg-element]} outcome]
+  (case outcome
+    :remove (swap! app-state editor/remove-repeat)
+    true (swap! app-state editor/apply-repeat)
+    (swap! app-state editor/cancel))
   (when-not (:repeat-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn update-transform! [{:keys [app-state svg-element]} step]
@@ -6425,16 +6428,20 @@
   [[:head-to-tail "Head-to-tail"] [:head-to-head "Head-to-head"] [:either "Either or unknown"]])
 
 (defn- repeat-editor [{:keys [app-state] :as session}
-                      {:keys [anchor base bracket-items selection shape label connectivity connectivity-open? error preview]}]
+                      {:keys [anchor base bracket-items selection shape label connectivity connectivity-open? editing? error preview]}]
   (let [state @app-state
-        height (+ (if (< (first (:size state)) 280) 70 38)
+        room (- (first (:size state)) 12)
+        width (if editing? 304 272)
+        compact? (< room width)
+        width (if compact? (if editing? 260 234) width)
+        height (+ (if (< room width) 70 38)
                   (if connectivity-open? 36 0) (if error 42 0))
-        style (artwork-formatting-style state (or anchor base) (or (seq bracket-items) selection) 272 height 38)
+        style (artwork-formatting-style state (or anchor base) (or (seq bracket-items) selection) width height 38)
         finish! (partial finish-repeat! session)
         change! #(swap! app-state editor/preview-repeat {%1 %2})]
     [:form.inline-text-editor (floating-edit-form "Repeat unit" finish!)
      [:div.inline-text-tools.repeat-edit-tools
-      {:style style :on-click #(focus-inline-button! app-state :repeat-edit %)}
+      {:style style :data-compact (when compact? true) :on-click #(focus-inline-button! app-state :repeat-edit %)}
       [:div.caption-controls.floating-formatting-toolbar
        {:role "toolbar" :aria-label "Repeat unit formatting"}
        [:input.repeat-label-input {:type "text" :aria-label "Repeat label" :title "Repeat label" :value label
@@ -6450,6 +6457,12 @@
                  :title (str "Connectivity · " (get (into {} repeat-connectivities) connectivity "Choose connectivity"))
                  :on-click #(swap! app-state update-in [:repeat-edit :connectivity-open?] not)}
         (tool-icons/icon connectivity)]
+       (when editing?
+         [:button {:type "button" :aria-label "Remove repeat unit"
+                   :title "Remove repeat unit and keep its atoms and bonds"
+                   :on-key-down #(when (= "Enter" (.-key %)) (.stopPropagation %))
+                   :on-click #(finish! :remove)}
+          (tool-icons/icon :eraser)])
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)}
