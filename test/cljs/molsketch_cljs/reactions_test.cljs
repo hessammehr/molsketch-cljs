@@ -3754,6 +3754,21 @@
       (is (= [[25 26 27 28 29 30]] (:products native)))
       (is (= [{:atoms (vec (concat (range 1 7) (range 13 19)))}] (:above native))))))
 
+(deftest a-native-save-can-treat-a-whole-route-group-as-one-participant
+  (let [fixture (fs/readFileSync "test/fixtures/native/reused-grouped-route.cdxml" "utf8")
+        document (cdxml/read fixture)
+        reparsed (-> document chemdraw/write-binary cdx/read chemdraw/read)]
+    (doseq [drawing [document reparsed]]
+      (is (= 35 (count (:bonds drawing))))
+      (is (= 2 (count (:groups drawing))))
+      (is (= 2 (count (:schemes drawing))))
+      (doseq [[_ [a b]] (:schemes drawing)]
+        (is (= (:products a) (:reactants b)))
+        (is (= [[6] [6] [5]]
+               (mapv #(mapv count %) [(:reactants a) (:products a) (:products b)])))
+        (is (= ["Pd/C" "Heat"]
+               (mapv #(get-in drawing [:objects (get-in % [:above 0 :object]) :text]) [a b])))))))
+
 (deftest native-resave-orients-the-atom-pairs-of-a-prepended-step
   (async done
     (let [source (cdxml/read (fs/readFileSync "test/fixtures/transfer/precursor-route.cdxml" "utf8"))

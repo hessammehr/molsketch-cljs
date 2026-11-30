@@ -108,6 +108,8 @@ Reaction CXSMILES also keeps explicitly grouped fragments, such as a salt and it
 
 For a route, paste the lines into **Insert structure…** (⌘/Ctrl-K), choose **Link matching reaction steps**, then preview or insert. Matching uses structure, stereochemistry and atom maps. Ambiguous matches and participants whose stereo group extends to another molecule stay separate. Save the whole route as CDXML or editable SVG to keep shared intermediates.
 
+ChemDraw can treat a grouped route as one participant when it re-saves the file. Molsketch can recover the original roles when the saved geometry and connectivity still match and consecutive shafts show the group was collapsed.
+
 For a step in a longer route, select its arrow and choose **File → Save selection → RXN**. RXN exchanges a single step’s reactants, products, molecular reagents, stereochemistry, relative geometry within each participant, and atom maps. Import sets a common bond scale and recreates the arrow and separators. Use CDXML or editable SVG to keep captions, arrow styles, and the entire route layout. [CTfile Formats](https://www.wincept.eu/toxlab/pdf/ctfile.pdf)
 
 MOL and SDF retain absolute, relative and mixture stereo groups in V3000. **Copy SMILES** uses CXSMILES for structures with those groups. The Commands snapshot shows group membership. CDX and CDXML exchange atom-level stereo groups on tetrahedral centres with wedge or hash bonds. A native export reports groups divided by separate fragments or abbreviations. The canvas and vector exports show compact stereo labels beside their atoms. ChemDraw imports respect the source visibility setting.

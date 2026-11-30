@@ -17,10 +17,25 @@
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.svg-artwork :as svg-artwork]
+            [molsketch-cljs.templates :as templates]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
 (def native-sheet "test/fixtures/native/graphic-controls-native")
+
+(deftest template-placement-uses-the-ink-of-separators-and-brackets
+  (let [document (assoc m/blank :objects
+                        {1 (m/plus-mark m/blank [40 60])
+                         2 {:kind :bracket :bracket-type :square :from [20 50] :to [20 70] :lip [8 0]}})
+        fragment (assoc-in m/blank [:objects 3] {:kind :arrow :arrow-type :none :from [0 0] :to [4 0]})
+        place #(templates/clear-positioned document fragment % 0)
+        contacts (fn [point]
+                   (try (place point) nil
+                        (catch :default error (get-in (ex-data error) [:ring-collision :overlapping-artwork]))))]
+    (is (= #{1} (contacts [40 60])))
+    (is (= #{2} (contacts [20 60])))
+    (is (= #{2} (contacts [26 50])))
+    (is (some? (get-in (place [25 60]) [:objects 3])))))
 
 (deftest round-corners-in-the-rectangles-own-axes
   (let [shape (-> (shapes/from-corners :rectangle [0 0] [40 16])

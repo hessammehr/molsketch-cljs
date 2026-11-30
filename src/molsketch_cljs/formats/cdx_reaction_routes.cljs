@@ -290,15 +290,39 @@
         {:repair-step repair-step
          :restored-reagent-atoms (into #{} (mapcat (fn [[_ _ entry]] (:atoms entry))) (mapcat val repairs))}))))
 
-(defn- grouped-repair [document saved native unassigned]
+(defn- collapsed-route-participants [document keyed recorded]
+  (let [collapsed (keep (fn [{:keys [scheme step]}]
+                          (let [[native & others] (keyed (:arrows step))]
+                            (when (and native (empty? others) (reactions/grouped-participants? document step))
+                              (let [members (m/expand-selection document #{[:objects (first (:arrows step))]})
+                                    atoms (m/selection-nodes document members)
+                                    side (some (fn [[role opposite]]
+                                                 (when (and (= [atoms] (mapv set (native role)))
+                                                            (not-any? atoms (mapcat identity (native opposite))))
+                                                   role))
+                                               [[:reactants :products] [:products :reactants]])]
+                                (when (and side (not= (reactions/atom-roles native) (reactions/atom-roles step)))
+                                  {:scope [scheme atoms] :side side :arrows (:arrows step)})))))
+                        recorded)]
+    ;; A native table can use the entire artwork group as a product on
+    ;; one shaft and as a reactant on the next. Confirm both sides of the
+    ;; collapse before replacing an individual step's native assignments.
+    (into {}
+          (for [[[_ atoms] steps] (group-by :scope collapsed)
+                :when (= #{:reactants :products} (set (map :side steps)))
+                {:keys [arrows]} steps]
+            [arrows atoms]))))
+
+(defn- grouped-repair [document saved native unassigned collapsed-route]
   (let [participants (apply set/union (reactions/atom-roles saved))
-        collapsed? #(= participants (set (:atoms %)))
+        collapsed? #(let [atoms (set (:atoms %))]
+                      (or (= participants atoms) (= collapsed-route atoms)))
         conditions (mapcat native m/reaction-condition-roles)
-        added (set/difference (apply set/union (reactions/atom-roles native)) participants)]
+        added (set/difference (apply set/union (reactions/atom-roles native)) (or collapsed-route participants))]
     ;; A native re-save can treat both molecules in the arrow's group as one reagent.
     (when (and (not= (reactions/atom-roles native) (reactions/atom-roles saved))
                (reactions/grouped-participants? document saved)
-               (some collapsed? conditions)
+               (or collapsed-route (some collapsed? conditions))
                (empty? (:pluses native))
                (empty? (reactions/mapped-pairs native))
                (every? @unassigned added))
@@ -307,12 +331,13 @@
                    m/reaction-condition-roles)))))
 
 (defn- grouped-repairs [document keyed recorded unassigned]
-  (into {} (keep (fn [{saved :step}]
-                   (let [[native & others] (keyed (:arrows saved))]
-                     (when (and native (empty? others))
-                       (when-let [repaired (grouped-repair document saved native unassigned)]
-                         [(:id native) repaired])))))
-        recorded))
+  (let [collapsed (collapsed-route-participants document keyed recorded)]
+    (into {} (keep (fn [{saved :step}]
+                     (let [[native & others] (keyed (:arrows saved))]
+                       (when (and native (empty? others))
+                         (when-let [repaired (grouped-repair document saved native unassigned (collapsed (:arrows saved)))]
+                           [(:id native) repaired])))))
+          recorded)))
 
 (defn- off-shaft? [document {:keys [from to]} points]
   (let [[dx dy] (v/normalize (v/displacement from to) 1)

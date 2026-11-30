@@ -212,6 +212,8 @@ The custom-label doublet sheet compares the standalone CDXML download with a Che
 
 The attached-template sheet checks a chair joined through a labelled oxygen and a decalin attached to an ethyl chain. It checks both identities, the bond-to-label gap, bold chair edges and the upright shared bond of the fused ring.
 
+The rotated reaction template shows two vertical shafts with upright conditions. The independent ChemDraw SVG records the artwork. The separate grouped-route ChemDraw re-save exercises recovery after ChemDraw assigns all three molecules in an artwork group as one reaction participant.
+
 The three-chair attachment sheet comes from the standalone walkthrough. It captures the automatic template angle beside two fixed rings and a second attachment aimed by dragging. The tests replay the first join headlessly and compare both ChemDraw 18 re-saves against the authored coordinates, bond displays, and chemical identity.
 
 The Kanamycin A drawing comes from three chair templates placed on a blank canvas and joined at two shared oxygens. The tests compare the command-plan geometry, check 15 assigned centres against ChEBI, and re-open both ChemDraw re-saves. The expected SVG retains the bold chair edges, all drawn stereo marks and the clearance of the left-facing hydroxyl beside the glycosidic oxygen. [ChEBI:17630](https://www.ebi.ac.uk/chebi/CHEBI:17630)

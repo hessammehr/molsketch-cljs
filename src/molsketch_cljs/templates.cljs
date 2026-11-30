@@ -205,24 +205,25 @@
   (when-let [definition (some #(when (= id (:id %)) %) catalog)]
     (catalog-entry definition style)))
 
-(defn positioned [fragment position angle]
-  (let [[left top right bottom] (drawing/bounds fragment)
-        center [(/ (+ left right) 2) (/ (+ top bottom) 2)]]
-    (m/transform-selection fragment #{} #(v/translate position (v/rotate-degrees (v/displacement center %) angle)))))
-
-(defn place [document fragment position angle]
-  (m/append-document document (positioned fragment [0 0] angle) position))
-
-(defn import-pose [fragment position angle]
+(defn- artwork-pose [fragment position angle]
   (let [center (arrange/center (drawing/bounds fragment))]
     [(arrange/rotate fragment #{} angle center) (v/displacement center position)]))
 
 (defn positioned-import [fragment position angle]
-  (let [[fragment offset] (import-pose fragment position angle)]
+  (let [[fragment offset] (artwork-pose fragment position angle)]
     (m/transform-selection fragment #{} #(v/translate % offset))))
 
+(defn positioned [fragment position angle]
+  (if (and (not (zero? angle)) (seq (:objects fragment)))
+    (positioned-import fragment position angle)
+    (let [center (arrange/center (drawing/bounds fragment))]
+      (m/transform-selection fragment #{} #(v/translate position (v/rotate-degrees (v/displacement center %) angle))))))
+
+(defn place [document fragment position angle]
+  (m/append-document document (positioned fragment [0 0] angle) position))
+
 (defn place-import [document fragment position angle]
-  (let [[fragment offset] (import-pose fragment position angle)]
+  (let [[fragment offset] (artwork-pose fragment position angle)]
     (m/append-document document fragment offset)))
 
 (def import-geometry-keys
@@ -376,15 +377,29 @@
     (seq (:overlapping-artwork obstruction)) (str subject " would overlap foreground artwork")
     :else fallback))
 
+(defn- placement-object-ink [document id {:keys [kind] :as object}]
+  (case kind
+    :arrow (drawing/arrow-paint-regions document object)
+    :plus (drawing/plus-paint-regions document object)
+    (when-not (m/background-artwork? document id)
+      (drawing/object-ink-regions document id))))
+
 (defn clear-positioned
   "Position a separate template and check its visible ink against the drawing."
   [document fragment position angle]
   (let [posed (positioned fragment position angle)
-        strokes (into [] (mapcat drawing/bond-shape-regions) (vals (drawing/bond-artwork posed)))
-        ink (into strokes (atom-ink posed (keys (:nodes posed))))
+        ink (into (atom-ink posed (keys (:nodes posed)))
+                  (concat (mapcat drawing/bond-shape-regions (vals (drawing/bond-artwork posed)))
+                          (mapcat (fn [[id object]] (placement-object-ink posed id object)) (:objects posed))))
         bonds (drawing/bond-ink-contact document ink #{})
         atoms (drawing/atom-label-contact document ink #{})
-        artwork (drawing/foreground-artwork-contact document ink)
+        marks (into {}
+                    (keep (fn [[id {:keys [kind] :as object}]]
+                            (when (#{:plus :bracket} kind)
+                              (when-let [obstacle (drawing/painted-obstacle (placement-object-ink document id object))]
+                                [id obstacle]))))
+                    (:objects document))
+        artwork (into (drawing/paint-contacts ink marks) (drawing/foreground-artwork-contact document ink))
         arrows (drawing/paint-contacts ink (drawing/arrow-obstacles document))]
     (when-let [message (cond
                          (seq atoms) "Template would touch an existing atom label"
@@ -394,6 +409,7 @@
       (throw (ex-info message
                       {:feature :template-placement
                        :ring-collision {:template-edges (mapv #(edge-points posed %) (vals (:bonds posed)))
+                                        :template-artwork (when (seq (:objects posed)) posed)
                                         :crossing-bonds bonds :colliding-atoms atoms
                                         :overlapping-artwork artwork :blocking-arrows arrows}})))
     posed))

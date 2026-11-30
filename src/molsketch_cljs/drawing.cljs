@@ -2398,6 +2398,13 @@
     (case kind
       :shape (shape-paint-regions document object)
       :text (mapv paint-region (caption-line-corners document object))
+      :bracket (let [{:keys [polyline curves]} (brackets/geometry object)
+                     ink (style document object)
+                     path (or polyline (curves/samples curves))
+                     labels (keep :box [(bracket-label document id object ink) (bracket-annotation document object)])
+                     body (when (next path) (crossings/stroke-outline path (:line-width ink)))]
+                 (into (if (seq body) [(paint-region body)] [])
+                       (map #(hash-map :box (into [] cat %))) labels))
       (if-some [{:keys [box rectangles] :as outline} (painted-artwork-outline object)]
         (cond
           (seq rectangles) (mapv #(hash-map :box %) rectangles)

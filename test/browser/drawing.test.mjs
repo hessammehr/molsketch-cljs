@@ -32103,6 +32103,168 @@ test("save and reuse selected artwork from the visible template controls in a sh
   await countBonds(12);
 });
 
+test("keep saved reaction arrows and conditions clear when placing a grouped template", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = session;
+  const { midpoint, caption } = await drawCaptionedRoute(session);
+  const first = await midpoint(0);
+  const status = page.getByRole("status");
+  await tool("Bond");
+  await drag([380, 480], [380, 516]);
+  await countBonds(18);
+  const bondTarget = await canvas.locator("[data-bond] line").last().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await tool("Text");
+  await click(725, 595);
+  const place = page.getByRole("dialog", { name: "Place caption", exact: true });
+  await place.getByRole("textbox", { name: "Caption", exact: true }).fill("Control label");
+  await place.getByRole("button", { name: "Place", exact: true }).click();
+  const label = caption("Control label");
+  await label.waitFor();
+  const centre = async locator => {
+    const box = await locator.boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const labelTarget = await centre(label);
+  const originalIds = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.dataset.bond));
+  const base = await lineGeometry(canvas, originalIds);
+  const save = format => saveChainFixture(page, tools, "grouped-route-template", format);
+  await tool("Select");
+  await page.mouse.move(...first);
+  await canvas.press("Shift+Space");
+  await status.getByText("Reaction route selected", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+g");
+  await canvas.locator("[data-group-id]").first().waitFor();
+  const grouped = await save("cdxml");
+  await canvas.press("Shift+t");
+  const library = page.getByRole("dialog", { name: "Drawing templates" });
+  await library.getByRole("textbox", { name: "Template name" }).fill("Two-step control");
+  await library.getByRole("button", { name: "Save selection", exact: true }).click();
+  await library.getByRole("button", { name: "Two-step control", exact: true }).click();
+  await library.waitFor({ state: "detached" });
+
+  const clear = await point([560, 710]);
+  const ghost = canvas.locator("[data-template-free-preview]");
+  await page.mouse.move(...clear);
+  await ghost.waitFor();
+  const shaft = await ghost.locator('path[fill="none"][stroke-width]').first().evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const heat = await centre(ghost.getByText("Heat", { exact: true }));
+  const align = (feature, target) => clear.map((value, i) => value + target[i] - feature[i]);
+  const bondPlacement = align(shaft, bondTarget);
+  const captionPlacement = align(heat, labelTarget);
+  const blocked = canvas.locator("[data-ring-preview=blocked]");
+  await page.mouse.move(...bondPlacement);
+  await blocked.locator("[data-ring-crossing]").waitFor({ state: "attached" });
+  await blocked.locator("[data-template-blocked-artwork]").getByText("Pd/C", { exact: true }).waitFor();
+  await status.getByText(/Template would touch an existing bond/).waitFor();
+  await page.mouse.click(...bondPlacement);
+  await countBonds(18);
+  assert.deepEqual(await lineGeometry(canvas), base);
+  await page.mouse.move(...captionPlacement);
+  await blocked.locator("[data-ring-artwork]").waitFor();
+  await status.getByText(/Template would overlap foreground artwork/).waitFor();
+  await screenshot(page, "grouped-route-template-caption-blocked.png");
+  await page.keyboard.down("Alt");
+  await ghost.waitFor();
+  await blocked.waitFor({ state: "detached" });
+  await page.keyboard.up("Alt");
+  await blocked.locator("[data-ring-artwork]").waitFor();
+
+  await page.mouse.move(...clear);
+  await ghost.waitFor();
+  await page.mouse.click(...clear);
+  await ghost.waitFor({ state: "detached" });
+  await status.getByText("Placed Two-step control", { exact: true }).waitFor();
+  await countBonds(35);
+  const placed = await lineGeometry(canvas);
+  assert.deepEqual(await lineGeometry(canvas, originalIds), base);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(18);
+  assert.deepEqual(await lineGeometry(canvas), base);
+  assert.deepEqual((await save("cdxml")).buffer, grouped.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(35);
+  assert.deepEqual(await lineGeometry(canvas), placed);
+  await screenshot(page, "grouped-route-template-placed.png");
+
+  const checkRoutes = (downloaded, count = 2) => {
+    const xml = new DOMParser().parseFromString(downloaded.buffer.toString(), "application/xml");
+    const captions = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    const routes = Array.from(xml.getElementsByTagName("scheme"));
+    assert.equal(routes.length, count);
+    for (const route of routes) {
+      const [a, b, ...extra] = Array.from(route.getElementsByTagName("step"));
+      assert.ok(a && b && !extra.length);
+      assert.equal(a.getAttribute("ReactionStepProducts"), b.getAttribute("ReactionStepReactants"));
+      assert.equal(captions.get(a.getAttribute("ReactionStepObjectsAboveArrow")), "Pd/C");
+      assert.equal(captions.get(b.getAttribute("ReactionStepObjectsAboveArrow")), "Heat");
+    }
+  };
+  const xml = await save("cdxml");
+  checkRoutes(xml);
+  const file = tools.getByLabel("File", { exact: true });
+  const native = { name: "reused-grouped-route.cdxml", mimeType: "application/octet-stream",
+    buffer: await readFile(new URL("../fixtures/native/reused-grouped-route.cdxml", import.meta.url)) };
+  for (const input of [xml, await save("svg"), await save("cdx"), native]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(35);
+    checkRoutes(await save("cdxml"));
+  }
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await canvas.press("Shift+t");
+  await library.getByRole("button", { name: "Two-step control", exact: true }).click();
+  await library.waitFor({ state: "detached" });
+  const rotated = await point([620, 388]);
+  await page.mouse.move(...rotated);
+  await ghost.waitFor();
+  for (let i = 0; i < 6; i++) await canvas.press("BracketLeft");
+  const shaftAxis = path => {
+    const length = path.getTotalLength();
+    const matrix = path.getScreenCTM();
+    return [0, length].map(at => {
+      const p = path.getPointAtLength(at).matrixTransform(matrix);
+      return [p.x, p.y];
+    });
+  };
+  const clearConditions = async scope => {
+    const shafts = scope.locator('path[fill="none"][stroke-width]');
+    assert.equal(await shafts.count(), 2);
+    for (const [i, text] of ["Pd/C", "Heat"].entries()) {
+      const [[x, y], [endX, endY]] = await shafts.nth(i).evaluate(shaftAxis);
+      assert.ok(Math.abs(endY - y) > 60 && Math.abs(endX - x) < 1, `vertical shaft ${[[x, y], [endX, endY]]}`);
+      const condition = await scope.getByText(text, { exact: true }).boundingBox();
+      assert.ok(condition.x > x + 1 || condition.x + condition.width < x - 1,
+        `${text} stays clear of its rotated shaft`);
+    }
+  };
+  await clearConditions(ghost);
+  await page.mouse.click(...rotated);
+  await ghost.waitFor({ state: "detached" });
+  await countBonds(17);
+  await clearConditions(canvas);
+  await canvas.press("ControlOrMeta+0");
+  await screenshot(page, "grouped-route-template-rotated.png");
+  const saveRotated = format => saveChainFixture(page, tools, "grouped-route-template-rotated", format);
+  for (const input of [await saveRotated("svg"), await saveRotated("cdxml"), await saveRotated("cdx")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await clearConditions(canvas);
+    checkRoutes(await saveRotated("cdxml"), 1);
+  }
+});
+
 test("find heterocycle templates and join quinoline through a written amine", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const library = page.getByRole("dialog", { name: "Drawing templates" });

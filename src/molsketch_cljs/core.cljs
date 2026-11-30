@@ -1802,7 +1802,7 @@
             :data-arrow-condition (when (#{:above :below} kind) (name kind))
             :stroke (when error "#A86B00") :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]))
 
-(defn overlay [document state fill-target]
+(defn overlay [document state fill-target id-prefix]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
         painting-element? (= :element (get-in state [:gesture :mode]))
@@ -1910,7 +1910,8 @@
           (when-let [[from to] link]
             (drawing/line from to {:stroke-dasharray dash :data-ring-link-preview true}))])))
    (when-let [{:keys [points link crossing-bonds overlapping-artwork overlapping-labels enclosed-atoms occupied-face template-edges
-                     chain-edges colliding-atoms mechanism-arrows blocking-arrows double-strokes circle] collision-document :document}
+                     template-artwork chain-edges colliding-atoms mechanism-arrows blocking-arrows double-strokes circle]
+              collision-document :document}
               (or (get-in state [:gesture :chain-collision])
                   (get-in state [:gesture :ring-collision])
                   (get-in state [:gesture :join-preview :ring-collision])
@@ -1928,6 +1929,10 @@
           [:g {:data-ring-blocked-ink true} (highlighted-bond-primitives [:g {} ink] colour)])
         (for [[i [from to]] (map-indexed vector chain-edges)]
           ^{:key i} (drawing/line from to {:stroke-dasharray dash}))
+        (when template-artwork
+          [:g {:data-template-blocked-artwork true :opacity 0.36 :pointer-events "none" :aria-hidden true}
+           (for [id (drawing/object-paint-order template-artwork)]
+             (with-meta (drawing/object template-artwork id (str id-prefix "-blocked-template")) {:key id}))])
         (for [[i [from to]] (map-indexed vector template-edges)]
           ^{:key i} (drawing/line from to {:stroke-dasharray dash :data-template-blocked-edge true}))
         (when-let [[from to] link]
@@ -6296,7 +6301,7 @@
                                                removal [:bonds (:bond removal)]))))
                               (or floating?
                                   (get-in state [:structure-preview :layout-scheme])) (assoc :selection #{}))
-                      fill-target])
+                      fill-target id-prefix])
                    (when-let [{:keys [id panel fields covered-labels]} (:bond-edit state)]
                      [:<>
                       (atom-label-obstruction-overlay document covered-labels :data-bond-length-label zoom)
