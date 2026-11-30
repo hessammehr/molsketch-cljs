@@ -5,7 +5,7 @@
   (some-> (.querySelector menu "summary") .focus))
 
 (defn- commands [menu]
-  (vec (array-seq (.querySelectorAll menu "button[role=menuitem]:not(:disabled)"))))
+  (vec (array-seq (.querySelectorAll menu "button:is([role=menuitem], [role=menuitemradio]):not(:disabled)"))))
 
 (defn- open! [menu last?]
   (set! (.-open menu) true)
@@ -38,7 +38,7 @@
         (do (.preventDefault event) (.stopPropagation event) (open! menu (= step -1)))
         (when closed-key! (closed-key! event))))))
 
-(defn menu [{:keys [label trigger class nested? disabled? closed-key! panel]} & children]
+(defn menu [{:keys [label description trigger class nested? disabled? closed-key! panel]} & children]
   [:details {:class class
              :on-key-down #(key-down! nested? disabled? closed-key! %)
              :on-toggle (fn [event]
@@ -49,7 +49,7 @@
                               target (.-relatedTarget event)]
                           (when-not (and (instance? js/Node target) (.contains menu target))
                             (set! (.-open menu) false))))}
-   [:summary {:role "button" :aria-label label :title label
+   [:summary {:role "button" :aria-label label :title (or description label) :aria-description description
               :aria-haspopup "menu" :aria-expanded false :aria-disabled (when disabled? true)
               :tab-index (when disabled? -1)
               :on-click (fn [event]

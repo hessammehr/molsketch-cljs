@@ -3434,15 +3434,17 @@
 
 (defn arrow-choice [{:keys [app-state]} field label value options]
   [:label [:span label]
-   [:select {:aria-label label :value (name value) :auto-focus (= field :head)
+   [:select {:aria-label label :value (name value)
+             :auto-focus (and (= field :head) (not (get-in @app-state [:arrow-edit :focus-ratio?])))
              :on-change #(swap! app-state editor/preview-arrow field (keyword (.-value (.-target %))))}
     (when (= value :mixed) [:option {:value "mixed" :disabled true} "Mixed"])
     (for [[choice label] options] ^{:key choice} [:option {:value (name choice)} label])]])
 
 (defn arrow-dimension [{:keys [app-state]} field label value]
-  (let [{:keys [ids initial]} (:arrow-edit @app-state)]
+  (let [{:keys [ids initial focus-ratio?]} (:arrow-edit @app-state)]
     [:label [:span label]
      [:input {:type "number" :step "any" :required (nil? ids)
+              :auto-focus (and focus-ratio? (= field :equilibrium-ratio))
               :value (if (= value :mixed) "" value) :placeholder (when (= :mixed (initial field)) "Mixed")
               :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]]))
 
@@ -3452,6 +3454,7 @@
      [sampling-controls session edit "arrow"
       [["Sample stroke…" "Copy a reference arrow’s ink, widths, and shaft pattern" editor/begin-arrow-stroke-match]]])
    [:div.atom-properties
+    (when (:equilibrium-ratio fields) [arrow-dimension session :equilibrium-ratio "Forward to reverse ratio" (:equilibrium-ratio fields)])
     (when (and (:head fields) (not= :retrosynthetic arrow-type))
       [:<>
        [arrow-choice session :head "Head" (:head fields) arrowheads]
@@ -3463,7 +3466,6 @@
     (when (:path-kind fields)
       [arrow-choice session :path-kind "Curve controls" (:path-kind fields)
        [[:bend "Bend handle"] [:bezier "Bézier handles"]]])
-    (when (:equilibrium-ratio fields) [arrow-dimension session :equilibrium-ratio "Forward to reverse ratio" (:equilibrium-ratio fields)])
     (when (:shaft-spacing fields) [arrow-dimension session :shaft-spacing "Shaft gap (pt)" (:shaft-spacing fields)])]
    (when (:head-length fields)
      [:details.arrow-dimensions
@@ -5171,16 +5173,33 @@
      (arrow-obstruction-overlay (or candidate document) (:arrow-obstacles obstacles) zoom)
      (bond-obstruction-overlay document (:bonds obstacles) :data-branch-bond-obstacle)]))
 
-(defn equilibrium-balance [{:keys [app-state svg-element]} state]
-  (when-let [id (editor/selected-equilibrium state)]
-    (let [ratio (get-in (editor/document state) [:objects id :equilibrium-ratio] 1)
-          options [["1" "Balanced"] ["3" "Forward longer"] ["0.33" "Reverse longer"]]
-          value (str ratio)
-          choices (cond-> options (not (some #(= value (first %)) options))
-                    (conj [value "Custom ratio"]))]
-      [menu-choice "Balance" value choices
-       #(do (swap! app-state editor/set-equilibrium-balance (js/Number %))
-            (some-> @svg-element .focus))])))
+(def ^:private equilibrium-balances
+  [[1 "Balanced"] [3 "Forward longer"] [0.33 "Reverse longer"]])
+
+(defn- equilibrium-balance-menu [{:keys [app-state svg-element]} id ratio style]
+  (let [close! #(command-menu/close! (.closest (.-currentTarget %) "details"))
+        custom? (not-any? #(= ratio (first %)) equilibrium-balances)]
+    [command-menu/menu
+     {:class "toolbox-menu equilibrium-balance-menu" :label "Balance" :nested? true
+      :description (str "Forward to reverse ratio " (js/Number (.toPrecision ratio 4)) " to 1")
+      :trigger [:<> (arrow-appearance-icon :equilibrium {:equilibrium-ratio (max 0.33 (min 3 ratio))})
+                [:span.selection-action-label "Balance"]]
+      :panel {:class "toolbox-popover equilibrium-balance-commands" :style style
+              :on-mouse-down focus-pressed-button!}}
+     (for [[value label] equilibrium-balances]
+       ^{:key value}
+       [:button {:type "button" :role "menuitemradio" :tab-index -1 :aria-checked (= value ratio)
+                 :on-click (fn [event]
+                             (close! event)
+                             (swap! app-state editor/set-equilibrium-balance value)
+                             (some-> @svg-element .focus))}
+        label])
+     [:button {:type "button" :role "menuitem" :tab-index -1 :class (when custom? "current-balance")
+               :on-click (fn [event]
+                           (close! event)
+                           (swap! app-state #(-> (editor/begin-arrow-edit % id)
+                                                 (update :arrow-edit assoc :panel :settings :focus-ratio? true))))}
+      "Custom ratio…"]]))
 
 (defn follow-molecules [session state]
   (when-let [{:keys [following?]} (editor/selected-following-step state)]
@@ -5531,7 +5550,7 @@
         reverse (when (and (seq reaction-arrows) (editor/reversible-arrow state))
                   [toolbar-button session [tool-icons/icon :reverse-arrow] nil false editor/reverse-arrow
                    {:description "Reverse arrow"}])
-        balance (when (seq reaction-arrows) (equilibrium-balance session state))
+        equilibrium (when (seq reaction-arrows) (editor/selected-equilibrium state))
         arrow-controls (count (remove nil? [reverse fishhook follow]))
         ring (when selecting? (ring-fills/selected-face document atoms))
         ring-commands (when ring (seq (selected-ring-commands session document ring)))
@@ -5592,22 +5611,19 @@
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
                                (if (seq inspection-atoms) 54 0)
                                (if typography? (if text-control 20 86) 0)
-                               (if reaction-commands 86 0) (* 29 arrow-controls) (if balance 155 0)
+                               (if reaction-commands 86 0) (* 29 arrow-controls) (if equilibrium 80 0)
                                (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
             compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
                                 (if (seq inspection-atoms) 1 0)
                                 (if (= :lone-pair symbol) 1 0)
-                                arrow-controls (if reaction-commands 1 0)
+                                arrow-controls (if reaction-commands 1 0) (if equilibrium 1 0)
                                 (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             short? (and (< canvas-width 400) (< canvas-height 132))
             compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> compact-controls 6)))
             shared-inspection (when (and compact-pane? (seq inspection-atoms)) inspection-atoms)
-            compact-width (cond balance 154
-                                (and (seq reaction-arrows) (> compact-controls 6)) 114
-                                :else 88)
+            compact-width (if (and (seq reaction-arrows) (> compact-controls 6)) 114 88)
             width (min (if compact-pane? compact-width labelled-limit) estimated-width (- canvas-width 12))
-            compact-height (if (and (<= (- compact-controls (if shared-inspection 1 0)) 3)
-                                    (nil? balance)) 38 68)
+            compact-height (if (<= (- compact-controls (if shared-inspection 1 0)) 3) 38 68)
             height (if compact-pane? compact-height (if (> estimated-width width) 68 38))
             grip-radius (/ (+ editor/transform-grip-half-size 2) (get-in state [:view :zoom]))
             grip-box [(- grip-radius) (- grip-radius) grip-radius grip-radius]
@@ -5646,6 +5662,10 @@
                [selection-edit session label text icon action shortcut]
                [typography-menu session nil (menu-style 198 46 false) text-counts]]
               :else [selection-edit session label text icon action shortcut]))
+          (when equilibrium
+            [equilibrium-balance-menu session equilibrium
+             (get-in document [:objects equilibrium :equilibrium-ratio] 1)
+             (menu-style (if compact? 200 218) 78 compact?)])
           (when reaction-commands
             [selection-appearance-menu session "Reaction" :reaction-steps
              (menu-style (if compact? 154 208) (+ 16 (* 31 (count reaction-commands))) compact?)
@@ -5674,7 +5694,6 @@
              (when (and (seq inspection-atoms) (nil? shared-inspection))
                [molecule-menu session document selection inspection-atoms (menu-style 174 80 compact?)])])
           [charge-notation-control session document charge-ids]
-          (when balance [:div.tool-controls.selection-equilibrium balance])
           (when (= :lone-pair symbol)
             [toolbar-button session [:<> (tool-icons/icon :reset) [:span.selection-action-label "Auto position"]]
              nil false editor/reset-lone-pair-position
