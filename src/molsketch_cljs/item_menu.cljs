@@ -255,7 +255,7 @@
                   (swap! app-state dissoc :item-menu))))})
 
 (def ^:private section-labels
-  {:branch "Branch" :align "Align from here" :atom-position "Atom position"})
+  {:branch "Branch" :atom-position "Atom position"})
 
 (defn- section-button [app-state section actions]
   (when (some some? actions)
@@ -452,13 +452,6 @@
                  :on-click #(choose (fn [] (branch-preview! bond-id :flip-alkene)) false)}
         "Flip alkene geometry…"])]))
 
-(defn- bond-alignment-actions [{:keys [app-state] :as session} id]
-  (for [[mode label] [[nil "Orient by this bond…"] [:length "Match bond length…"] [:stroke-style "Match bond stroke…"]]]
-    ^{:key label}
-    [:button {:type "button" :role "menuitem"
-              :on-click #(do (swap! app-state editor/begin-bond-alignment id mode) (close! session))}
-     label]))
-
 (defn- atom-position-actions [{:keys [app-state] :as session} document selection target abbreviation choose]
   (let [id (second target)]
     [(when (editor/positionable-atom document #{target})
@@ -482,8 +475,7 @@
         choose #(choose! session #{target} %1 %2)
         sections (if atom?
                    {:atom-position (atom-position-actions session document selection target abbreviation choose)}
-                   {:branch (branch-actions app-state document selection (second target) choose branch-preview!)
-                    :align (bond-alignment-actions session (second target))})]
+                   {:branch (branch-actions app-state document selection (second target) choose branch-preview!)})]
     (if section
       [section-panel app-state menu-label (sections section)]
       [:<>
@@ -492,7 +484,10 @@
          (section-button app-state :atom-position (sections :atom-position))
          [:<>
           (section-button app-state :branch (sections :branch))
-          (section-button app-state :align (sections :align))])
+          [:button {:type "button" :role "menuitem"
+                    :on-click #(do (swap! app-state editor/begin-bond-alignment (second target))
+                                   (close! session))}
+           "Orient by this bond…"]])
        (when atom?
          [:button {:type "button" :role "menuitem"
                    :on-click #(do (swap! app-state editor/begin-atom-alignment (second target))

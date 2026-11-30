@@ -1538,12 +1538,13 @@
      (when-let [[left top right bottom] reference-box]
        [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
                :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true
-               :stroke (when text-size "#A86B00")
+               :stroke (when (or text-size stroke-style?) "#A86B00")
                :data-caption-size-reference (when text-size true)
                :data-bond-style-reference (when stroke-style? true)
                :data-arrow-style-reference (when arrow-stroke? true)}])
      (when-let [[from to] reference-bond]
        (drawing/line from to {:stroke-width (/ 5 zoom) :stroke-linecap "round" :opacity 0.45
+                              :stroke (when lengths "#A86B00")
                               :data-orientation-reference (when-not lengths true)
                               :data-bond-length-reference (when lengths true)}))
      (when (and a b)
@@ -3232,13 +3233,28 @@
         :else (or (inline-drawer-navigation! event toggle-drawer!)
                   (inline-toolbar-navigation! event))))))
 
-(defn- bond-editor-settings [{:keys [app-state id-prefix] :as session} {:keys [id base fields error-field]} displays]
+(defn- bond-sampling-controls [{:keys [app-state svg-element]} {:keys [id base preview error]}]
+  (let [pending? (or error (and preview (not= base preview)))]
+    [:<>
+     [:div.caption-controls {:role "group" :aria-label "Sample from drawing"
+                             :on-key-down #(when (= "Enter" (.-key %)) (.stopPropagation %))}
+      (for [[mode label title] [[:length "Sample length…" "Scale the molecule around this bond to match a reference length"]
+                                [:stroke-style "Sample stroke…" "Copy a reference bond’s ink, widths, and spacing"]]]
+        ^{:key mode}
+        [:button {:type "button" :title title :disabled (boolean pending?)
+                  :on-click #(do (swap! app-state editor/begin-bond-alignment id mode)
+                                 (some-> @svg-element .focus))}
+         label])]
+     (when pending? [:p.dimension-help "Apply or cancel current bond edits before sampling."])]))
+
+(defn- bond-editor-settings [{:keys [app-state id-prefix] :as session} {:keys [id base fields error-field] :as edit} displays]
   (let [{:keys [order query-order display display2 double-side topology reaction-center reaction-center-hidden?
                 dimensions length fixed]} fields
         [a-id b-id] (m/ends (get-in base [:bonds id]))
         ring-length-help (str id-prefix "-ring-length-help")
         crossed? (m/crossed-double? fields)]
     [:div.atom-label-settings.bond-settings
+     [bond-sampling-controls session edit]
      [:div.atom-properties
       [bond-choice session :order "Order" (or query-order order) bond-order-options]
       [bond-choice session :display "Stroke" display displays]
@@ -6744,12 +6760,13 @@
                            (for [end [:from :to]
                                  :let [[x y] (arrow end)]]
                              ^{:key end} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])])
-             (when (= :stroke-style (:mode alignment))
-               (let [bond (get-in document [:bonds (:bond alignment)])]
+             (when (editor/bond-match-modes (:mode alignment))
+               (let [artwork (or aligned-drawing document)
+                     bond (get-in artwork [:bonds (:bond alignment)])]
                  [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-width (/ 1.2 zoom)
-                      :data-bond-style-target (:bond alignment)}
+                      (if (= :length (:mode alignment)) :data-bond-length-target :data-bond-style-target) (:bond alignment)}
                   (for [id (m/ends bond)
-                        :let [[x y] (get-in document [:nodes id :pos])]]
+                         :let [[x y] (get-in artwork [:nodes id :pos])]]
                     ^{:key id} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])]))
              (when aligned [alignment-overlay aligned zoom])
              [layout-overlap-overlay (:base alignment) (or aligned-drawing document) aligned zoom]
@@ -6958,8 +6975,10 @@
                  (arrange/layout-error aligned) "Choose another alignment or allow the overlap · Esc cancels"
                  (:align-selection? alignment) "Enter applies · Esc cancels"
                  (= :stroke-style (:mode alignment))
-                 (if aligned "Click or press Enter to match strokes · Esc cancels"
-                     "Point at another bond to preview its stroke settings")
+                 (cond
+                   (and aligned (:touch-sample? alignment)) "Apply or tap another bond"
+                   aligned "Click or press Enter to match strokes · Esc cancels"
+                   :else "Point at or tap another bond to preview its stroke settings")
                  (= :arrow-stroke (:mode alignment))
                  (if aligned "Click or press Enter to match strokes · Esc cancels"
                      "Point at an arrow to preview its stroke settings")
@@ -6969,8 +6988,10 @@
                    aligned "Click or press Enter to match the size · Esc cancels"
                    :else "Point at or tap a caption or atom label to preview its size")
                  (= :length (:mode alignment))
-                 (if aligned "Click or press Enter to match bond length · Esc cancels"
-                     "Point at a stationary bond to preview matching its length")
+                 (cond
+                   (and aligned (:touch-sample? alignment)) "Apply or tap another bond"
+                   aligned "Click or press Enter to scale the molecule · Esc cancels"
+                   :else "Point at or tap a bond in another molecule to preview the scale")
                  (:atom alignment)
                  (if aligned "Click or press Enter to align the atoms · Esc cancels"
                      (if (= :y (:mode alignment)) "Point at a stationary atom to align to its row"

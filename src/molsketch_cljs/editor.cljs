@@ -3300,9 +3300,9 @@
       (:transform-edit state) (cancel (track-pointer state point modifiers))
       (:alignment state)
       (let [state (preview-alignment (track-pointer state point modifiers) point)
-            target (get-in state [:alignment :target])]
+            {:keys [target mode]} (:alignment state)]
         (cond
-          (and (:touch? modifiers) (= :text-size (get-in state [:alignment :mode])))
+          (and (:touch? modifiers) (or (= :text-size mode) (bond-match-modes mode)))
           (assoc-in state [:alignment :touch-sample?] true)
           (and target (not (#{:axis :selection} target)))
           (place-alignment state)

@@ -574,9 +574,18 @@ async function textSettings(scope) {
   if (await settings.getAttribute("aria-expanded") !== "true") await settings.click();
 }
 
-async function openBondSettings(dialog) {
+async function openBondSettings(dialog, input = "click") {
   const settings = dialog.getByRole("button", { name: "Bond settings", exact: true });
-  if (await settings.getAttribute("aria-expanded") !== "true") await settings.click();
+  if (await settings.getAttribute("aria-expanded") !== "true") await settings[input]();
+}
+
+async function openBondSampler(page, property, { input = "click", keyboard = false } = {}) {
+  await selectionAction(page, "Bond formatting")[input]();
+  const inspector = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await openBondSettings(inspector, input);
+  const sample = inspector.getByRole("button", { name: `Sample ${property}…`, exact: true });
+  if (keyboard) await sample.press("Enter");
+  else await sample[input]();
 }
 
 async function openArrowSettings(dialog) {
@@ -29141,10 +29150,10 @@ test("match a fused reactant to a stationary bond without rotating it", async t 
   const controls = page.getByRole("toolbar", { name: "Match bond length" });
   const reference = canvas.locator("[data-bond-length-reference]");
   const open = async () => {
-    await page.mouse.click(...anchor, { button: "right" });
-    await openItemSection(page, "Align from here");
-    await page.getByRole("menuitem", { name: "Match bond length…", exact: true }).click();
+    await page.mouse.click(...anchor);
+    await openBondSampler(page, "length", { keyboard: true });
     await controls.waitFor();
+    await canvas.locator("[data-bond-length-target]").waitFor({ state: "attached" });
   };
   const factor = bondLength(initial[10]) / bondLength(initial[2]);
   assert.ok(factor > 1.5);
@@ -29558,6 +29567,10 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
     ["Label margin (pt)", "2.75"], ["Stroke spacing (pt or %)", "9%"]]) {
     await inspector.getByLabel(label, { exact: true }).fill(value);
   }
+  await inspector.getByText("Apply or cancel current bond edits before sampling.", { exact: true }).waitFor();
+  for (const property of ["length", "stroke"]) {
+    assert.ok(await inspector.getByRole("button", { name: `Sample ${property}…`, exact: true }).isDisabled());
+  }
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
   const sampleColour = "#355CAB";
   await page.mouse.click(...await middle(sample));
@@ -29571,9 +29584,8 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
   const identity = (await save("smiles")).buffer.toString().trim();
   assert.match(identity, /C\/C=C\/C/);
   const open = async () => {
-    await page.mouse.click(...coordinate, { button: "right" });
-    await openItemSection(page, "Align from here");
-    await page.getByRole("menuitem", { name: "Match bond stroke…", exact: true }).click();
+    await page.mouse.click(...coordinate);
+    await openBondSampler(page, "stroke");
     await controls.waitFor();
     await canvas.locator("[data-bond-style-target]").waitFor({ state: "attached" });
   };
@@ -29667,6 +29679,57 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
   }
 });
 
+test("preview a sampled bond length before applying it by touch", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 235 }, hasTouch: true, isMobile: true,
+  });
+  const source = `<CDXML BondLength="14.4"><page id="1">
+    <fragment id="2"><n id="3" p="20 44"/><n id="4" p="34.4 44"/><b id="5" B="3" E="4"/></fragment>
+    <fragment id="6"><n id="7" p="87 44"/><n id="8" p="111 44"/><b id="9" B="7" E="8"/></fragment>
+  </page></CDXML>`;
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "sample-bond.cdxml", mimeType: "application/xml", buffer: Buffer.from(source),
+  });
+  await countBonds(2);
+  const original = await lineGeometry(canvas);
+  assert.ok(bondLength(original[1]) > bondLength(original[0]));
+  const toolbar = page.getByRole("toolbar", { name: "Match bond length", exact: true });
+  const apply = toolbar.getByRole("button", { name: "Apply", exact: true });
+  const reference = canvas.locator("[data-bond-length-reference]");
+  const tap = async i => {
+    const [a, b] = await Promise.all([lineEnd(canvas, i, 1), lineEnd(canvas, i, 2)]);
+    await page.touchscreen.tap(...a.map((value, axis) => (value + b[axis]) / 2));
+  };
+  const preview = async () => {
+    await openBondSampler(page, "length", { input: "tap" });
+    await toolbar.waitFor();
+    assert.ok(await apply.isDisabled());
+    await tap(1);
+    await reference.waitFor({ state: "attached" });
+    assert.ok(await apply.isEnabled());
+    const geometry = await lineGeometry(canvas);
+    near(bondLength(geometry[0]), bondLength(original[1]));
+    assert.deepEqual(geometry[1], original[1]);
+    return geometry;
+  };
+
+  await tap(0);
+  const matched = await preview();
+  await screenshot(page, "bond-length-touch-preview.png");
+  await toolbar.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await toolbar.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await preview();
+  await apply.tap();
+  await toolbar.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), matched);
+  await canvas.press("ControlOrMeta+z");
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+});
+
 test("orient a chiral reactant by a bond while its product stays fixed", async t => {
   const { page, canvas, tools, tool, drag, countBonds, point } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
@@ -29752,7 +29815,6 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
 
   const open = async () => {
     await page.mouse.click(...await middle(moving), { button: "right" });
-    await openItemSection(page, "Align from here");
     await page.getByRole("menuitem", { name: "Orient by this bond…" }).click();
     await controls.waitFor();
     await guide.waitFor({ state: "attached" });
@@ -60725,7 +60787,6 @@ test("set an exact bond angle and preview the linked reaction before applying", 
       return [p.x,p.y];
     });
     await page.mouse.click(...at, { button: "right" });
-    await openItemSection(page, "Align from here");
     await page.getByRole("menuitem", { name: "Orient by this bond…", exact: true }).click();
     await controls.waitFor();
     await canvas.press("a");
@@ -70833,9 +70894,9 @@ test("keep a labelled ring visible during scaling and bond length matching", asy
 
   const align = page.getByRole("toolbar", { name: "Match bond length", exact: true });
   await canvas.press("Escape");
-  await page.mouse.click(...await mid(3), { button: "right" });
-  await openItemSection(page, "Align from here");
-  await page.getByRole("menuitem", { name: "Match bond length…", exact: true }).click();
+  await page.mouse.click(...await mid(3));
+  await openBondSampler(page, "length");
+  await align.waitFor();
   await page.mouse.move(...await mid(6));
   await page.getByRole("alert").filter({ hasText: "Atom labels would cover a bond" }).waitFor();
   await covered.first().waitFor({ state: "attached" });
