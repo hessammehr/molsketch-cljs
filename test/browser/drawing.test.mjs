@@ -61,6 +61,11 @@ async function chooseArrangement(page, label, action = "click") {
   await menu.getByRole("menuitem", { name: label, exact: true })[action]();
 }
 
+async function openCleanupPreview(tools, input = "click") {
+  await tools.getByLabel("Tools", { exact: true })[input]();
+  await tools.getByRole("button", { name: "Preview geometry cleanup…", exact: true })[input]();
+}
+
 async function sendArtworkBehind(page, point) {
   const select = page.getByRole("navigation", { name: "Drawing tools" })
     .getByRole("button", { name: "Select", exact: true });
@@ -35381,8 +35386,7 @@ test("build, adjust, export and reopen a bridged alcohol with the pointer", asyn
   }), destination);
   const distorted = await lineGeometry(canvas);
   assert.notDeepEqual(distorted, alcohol);
-  await tools.getByLabel("Tools", { exact: true }).click();
-  await tool("Preview geometry cleanup…");
+  await openCleanupPreview(tools);
   const cleanup = page.getByRole("region", { name: "Geometry cleanup preview" });
   const apply = cleanup.getByRole("button", { name: "Apply cleanup", exact: true });
   await apply.and(cleanup.locator("button:enabled")).waitFor();
@@ -57139,7 +57143,7 @@ test("clean a distorted branch while keeping its fused scaffold and attachment f
 });
 
 test("clean a molecule beside a crowded reaction without crossing its neighbour", async t => {
-  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   await tool("Bond");
   await page.keyboard.down("Alt");
   await drag([402, 270], [418, 270]);
@@ -57175,8 +57179,8 @@ test("clean a molecule beside a crowded reaction without crossing its neighbour"
   const preview = page.getByRole("region", { name: "Geometry cleanup preview" });
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "crowded-reaction-before-cleanup", "cdxml");
   const open = async () => {
-    await page.mouse.click(...await point([410, 270]), { button: "right" });
-    await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
+    await click(410, 270);
+    await openCleanupPreview(tools);
     await preview.getByRole("button", { name: "After", pressed: true, exact: true }).waitFor();
   };
   await open();
@@ -57297,8 +57301,8 @@ test("clean a short reactant beside an embedded panel without moving the panel",
   if (process.env.MOLSKETCH_BROWSER_ARTIFACTS) await saveChainFixture(page, tools, "panel-before-cleanup", "svg");
   const preview = page.getByRole("region", { name: "Geometry cleanup preview" });
   const open = async () => {
-    await page.mouse.click(...await point([410, 280]), { button: "right" });
-    await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
+    await click(410, 280);
+    await openCleanupPreview(tools);
     await preview.getByRole("button", { name: "After", pressed: true, exact: true }).waitFor();
   };
   await open();
@@ -57400,8 +57404,7 @@ test("commit cleanup from the toolbar and keep it when clicking away", async t =
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await lineGeometry(canvas), cleaned);
 
-  await tools.getByLabel("Tools", { exact: true }).click();
-  await tools.locator(".tools-menu").getByRole("button", { name: "Clean geometry", exact: true }).click();
+  await clean.click();
   await status.getByText(/^Cleaned [12] molecules?$/).waitFor();
   const allCleaned = await lineGeometry(canvas);
   assert.notDeepEqual(allCleaned.at(-1), distorted.at(-1));
@@ -57427,6 +57430,80 @@ test("commit cleanup from the toolbar and keep it when clicking away", async t =
   await screenshot(page, "clean-geometry-compact-toolbar.png");
 });
 
+test("preview cleanup of complete molecules from a bond or a group by touch", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: true, isMobile: true,
+  });
+  const xml = `<CDXML BondLength="14.4"><page id="1">
+    <fragment id="2">
+      <n id="3" p="20 40"/><n id="4" p="27 40"/><n id="5" p="35 44"/>
+      <b id="6" B="3" E="4"/><b id="7" B="4" E="5"/>
+    </fragment>
+    <fragment id="8"><n id="9" p="85 49"/><n id="10" p="109 54"/><b id="11" B="9" E="10"/></fragment>
+  </page></CDXML>`;
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "cleanup-selection.cdxml", mimeType: "application/xml", buffer: Buffer.from(xml),
+  });
+  await countBonds(3);
+  const original = await lineGeometry(canvas);
+  const strip = page.getByRole("region", { name: "Geometry cleanup preview", exact: true });
+  const targets = canvas.locator("[data-cleanup-target]");
+  const menu = tools.locator(".tools-menu .toolbox-popover");
+  const trigger = tools.getByLabel("Tools", { exact: true });
+  const canvasTop = (await canvas.boundingBox()).y;
+  const status = page.getByRole("status");
+  const after = strip.getByRole("button", { name: "After", exact: true, pressed: true });
+  const verifyScope = async count => {
+    await after.waitFor();
+    assert.equal(await targets.count(), count);
+    assert.equal((await canvas.boundingBox()).y, canvasTop);
+  };
+  await trigger.tap();
+  await menu.getByText("Whole drawing", { exact: true }).waitFor();
+  await trigger.tap();
+  await menu.waitFor({ state: "hidden" });
+
+  const midpoint = await canvas.locator("[data-bond] line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.touchscreen.tap(...midpoint);
+  await selectionAction(page, "Bond formatting").waitFor();
+  await trigger.tap();
+  await menu.getByText("Complete molecules touched by the selection", { exact: true }).waitFor();
+  await menu.getByRole("button", { name: "Preview geometry cleanup…", exact: true }).tap();
+  await verifyScope(1);
+  await status.getByText("Previewing cleanup for 1 molecule", { exact: true }).waitFor();
+  const prepared = await lineGeometry(canvas);
+  assert.notDeepEqual(prepared.slice(0, 2), original.slice(0, 2));
+  assert.deepEqual(prepared[2], original[2]);
+  await screenshot(page, "cleanup-partial-selection-touch.png");
+  await strip.getByRole("button", { name: "Before", exact: true }).tap();
+  await strip.getByRole("button", { name: "Before", exact: true, pressed: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await strip.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await strip.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await canvas.press("ControlOrMeta+a");
+  await canvas.press("ControlOrMeta+g");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  await canvas.press("Escape");
+  await page.touchscreen.tap(...midpoint);
+  await openCleanupPreview(tools, "tap");
+  await verifyScope(2);
+  const cleaned = await lineGeometry(canvas);
+  assert.notDeepEqual(cleaned[2], original[2]);
+  await strip.getByRole("button", { name: "Apply cleanup", exact: true }).tap();
+  await strip.waitFor({ state: "detached" });
+  await status.getByText("Cleaned 2 molecules", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), cleaned);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+});
+
 test("fit a cleaned molecule so its attached mechanism arrow clears nearby artwork", async t => {
   const context = await drawing(t);
   const { page, canvas, tools, tool, click, point, countBonds } = context;
@@ -57446,8 +57523,8 @@ test("fit a cleaned molecule so its attached mechanism arrow clears nearby artwo
   const originalShaft = await samples();
   await tool("Select");
   const donor = await point([389, 265]);
-  await page.mouse.click(...donor, { button: "right" });
-  await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
+  await page.mouse.click(...donor);
+  await openCleanupPreview(tools);
   const comparison = page.getByRole("region", { name: "Geometry cleanup preview" });
   await comparison.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
   const normal = await samples();
@@ -57558,8 +57635,8 @@ test("preview geometry cleanup from a bond and keep its mechanism arrow attached
   const panel = page.getByRole("region", { name: "Geometry cleanup preview" });
   const canvasTop = (await canvas.boundingBox()).y;
   const open = async () => {
-    await page.mouse.click(...await point([552, 295]), { button: "right" });
-    await page.getByRole("menuitem", { name: "Clean up molecule…", exact: true }).click();
+    await click(552, 295);
+    await openCleanupPreview(tools);
     await panel.getByRole("button", { name: "After", exact: true, pressed: true }).waitFor();
     assert.equal((await canvas.boundingBox()).y, canvasTop, "opening the comparison keeps the drawing in place");
   };

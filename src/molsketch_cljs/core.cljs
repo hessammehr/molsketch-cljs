@@ -471,7 +471,7 @@
       (message! session pending-label))
     (-> (js/Promise.resolve nil)
         (.then #(operation base selection))
-        (.then (fn [{:keys [document changed? summary inspection-aromatic chair-options]}]
+        (.then (fn [{:keys [document changed? summary preview-label inspection-aromatic chair-options]}]
                  (swap! app-state
                         (fn [state]
                           (cond
@@ -483,6 +483,7 @@
                                        "The drawing changed. Start the edit again."))
                             (and request changed?)
                             (cond-> (editor/preview-structure state document summary)
+                              preview-label (assoc-in [:structure-preview :preview-label] preview-label)
                               (some? inspection-aromatic) (assoc-in [:structure-preview :inspection-aromatic] inspection-aromatic)
                               (seq chair-options) (editor/set-chair-options chair-options))
                             changed? (assoc (editor/commit state document) :message summary)
@@ -518,20 +519,30 @@
                    {:document chair :changed? (or (not= document chair) (some? opposite))
                     :chair-options chairs :summary "Drew ring as a chair"}))))))
 
+(defn- cleanup-scope-label [selection]
+  (if (seq selection) "Complete molecules touched by the selection" "Whole drawing"))
+
 (defn clean! [{:keys [app-state] :as session} & [preview?]]
   (when-not (:cleaning? @app-state)
     (when-not preview? (swap! app-state assoc :cleaning? true))
-    (let [result
+    (let [selection (:selection @app-state)
+          document (current session)
+          result
           (run-structure-edit! session preview?
             {:title "Geometry cleanup" :apply-label "Apply cleanup" :pending-label "Checking molecular geometry…"
-             :failure-label "Could not clean up structure" :apply-after-on-dismiss? true}
+             :failure-label "Could not clean up structure" :apply-after-on-dismiss? true
+             :scope-label (when preview? (cleanup-scope-label selection))
+             :cleanup-targets (when (and preview? (seq selection))
+                                (chemistry/property-components document (m/expand-selection document selection)))}
             (fn [base selection]
               (-> (chemistry/cleanup-result base selection)
                   (.then (fn [{:keys [document cleaned skipped]}]
-                           (let [skipped-note (when (seq skipped)
+                           (let [count-label (str cleaned (if (= cleaned 1) " molecule" " molecules"))
+                                 skipped-note (when (seq skipped)
                                                 (str " · Skipped " (count skipped) ": " (:error (first skipped))))]
                              {:document document :changed? (pos? cleaned)
-                              :summary (str (cond (pos? cleaned) (str "Cleaned " cleaned (if (= cleaned 1) " molecule" " molecules"))
+                              :preview-label (when (pos? cleaned) (str "Previewing cleanup for " count-label skipped-note))
+                              :summary (str (cond (pos? cleaned) (str "Cleaned " count-label)
                                                   (seq skipped) "No geometry changed"
                                                   :else "Molecular geometry is already clean") skipped-note)}))))))]
       (if preview? result (.finally result #(swap! app-state dissoc :cleaning?))))))
@@ -539,7 +550,7 @@
 (defn- molecules-available? [state document]
   (and (not (editor/editing? state))
        (if (seq (:selection state))
-         (seq (m/selection-nodes document (:selection state)))
+         (seq (m/selection-nodes document (m/expand-selection document (:selection state))))
          (seq (:nodes document)))))
 
 (defn- clean-available? [state document]
@@ -548,7 +559,7 @@
 (defn- check-structure! [{:keys [app-state] :as session}]
   (let [base (current session)
         request (js-obj)
-        selection (:selection @app-state)
+        selection (m/expand-selection base (:selection @app-state))
         finish! (fn [message issue]
                   (swap! app-state
                          (fn [state]
@@ -4642,7 +4653,11 @@
        [:div.toolbox-pair
         [menu-action session "Zoom in" #(zoom-at! session nil 1.25) {:title "⌘/Ctrl-+"}]
         [menu-action session "Zoom out" #(zoom-at! session nil (/ 1 1.25)) {:title "⌘/Ctrl--"}]]
-       [menu-action session "Preview geometry cleanup…" #(clean! session true) {:disabled (not (clean-available? state document))}]
+       [menu-action session
+        [:<> "Preview geometry cleanup…" [:small.geometry-cleanup-scope (cleanup-scope-label selection)]]
+        #(clean! session true)
+        {:aria-label "Preview geometry cleanup…" :title (cleanup-scope-label selection)
+         :disabled (not (clean-available? state document))}]
        [menu-action session "Check structure" #(check-structure! session)
         {:disabled (or (:chemistry-check state) (not (molecules-available? state document)))}]
        (when (and (empty? selection) (seq (:nodes document)))
@@ -6428,8 +6443,9 @@
 
 (defn structure-preview-controls [{:keys [app-state] :as session}
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label
-                                          atom-labels error hint apply-after-on-dismiss? chair-options chair-index]}]
+                                          atom-labels error hint scope-label apply-after-on-dismiss? chair-options chair-index]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")
+                                         :aria-description scope-label
                                          :class (when chair-options "chair-preview")}
    (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
    (when atom-labels [selected-atom-fields session atom-labels error])
@@ -6856,9 +6872,18 @@
                                        (when-not before?
                                          (cond insertion [:nodes (:atom insertion)]
                                                removal [:bonds (:bond removal)]))))
-                              (or floating?
+                              (or floating? (:apply-after-on-dismiss? structure-preview)
                                   (get-in state [:structure-preview :layout-scheme])) (assoc :selection #{}))
                       fill-target id-prefix])
+                   (when-let [targets (seq (:cleanup-targets structure-preview))]
+                     [:g {:pointer-events "none" :aria-hidden true :fill "none" :stroke "#367d80"
+                          :stroke-width (/ 1.1 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}
+                      (for [atoms targets
+                            :let [id (apply min atoms)
+                                  [l t r b] (drawing/bounds document atoms [])
+                                  pad (/ 4 zoom)]]
+                        ^{:key id} [:rect {:x (- l pad) :y (- t pad) :width (+ (- r l) (* 2 pad))
+                                           :height (+ (- b t) (* 2 pad)) :rx pad :data-cleanup-target id}])])
                    (when-let [{:keys [id panel fields covered-labels]} (:bond-edit state)]
                      [:<>
                       (atom-label-obstruction-overlay document covered-labels :data-bond-length-label zoom)
@@ -6947,7 +6972,7 @@
           (cond
             (:reaction-caption menu) [item-menu/reaction-caption-panel menu-session menu]
             (:atom-mark menu) [item-menu/atom-mark-panel menu-session menu]
-            :else [item-menu/panel menu-session menu #(clean! session true) #(begin-branch-preview! session %1 %2)])))]
+            :else [item-menu/panel menu-session menu #(begin-branch-preview! session %1 %2)])))]
      (when (:template-panel state) [template-panel/panel session])
      (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
        [template-panel/join-site-picker session (:template state)])
@@ -7034,11 +7059,11 @@
              (get-in state [:gesture :drag-hint])
              (get-in state [:nudge :obstruction])
              (:reaction-spacing-message (or motion (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
-             (when-let [{:keys [preview summary pending-label layout-scheme]} (:structure-preview state)]
+             (when-let [{:keys [preview summary preview-label pending-label layout-scheme]} (:structure-preview state)]
                (cond ring-fill-edit "Choose a fill · Enter applies · Esc cancels"
                      circle-edit "Enter applies · Esc cancels"
                      layout-scheme (if preview "Enter applies · Esc cancels" "Esc closes the layout preview")
-                     :else (if preview summary pending-label)))
+                     :else (if preview (or preview-label summary) pending-label)))
              (when (get-in state [:gesture :connect-to])
                (if (= :chain (get-in state [:gesture :mode]))
                  "Release to join · Shift flips · Alt allows overlap · Esc cancels"

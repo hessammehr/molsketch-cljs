@@ -50,6 +50,7 @@
 :where(.molsketch-editor) .toolbox-popover h3 { margin: 4px 6px; font-size: 13px; color: #52605c; font-weight: 650; }
 :where(.molsketch-editor) .toolbox-popover button { display: block; min-width: 0; border-color: transparent; background: transparent; text-align: left; white-space: normal; }
 :where(.molsketch-editor) .toolbox-popover button:hover { background: #edf3ef; }
+:where(.molsketch-editor) .geometry-cleanup-scope { display: block; color: #52605c; font-size: 12px; }
 :where(.molsketch-editor) .file-submenu > summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 32px; padding: 6px 10px; border-radius: 5px; cursor: pointer; list-style: none; }
 :where(.molsketch-editor) .file-submenu > summary::-webkit-details-marker { display: none; }
 :where(.molsketch-editor) .file-submenu > summary::after { content: ''; width: 6px; height: 6px; margin-inline-end: 3px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
