@@ -39,7 +39,7 @@ npm run build
 
 The production build is a static site in resources/public. No server, installed helper, or native wrapper is required for editing or export.
 
-After a build, run the standalone drawing walkthroughs with `npm run test:browser`. Install the default browser once with `npx playwright install chromium`. To run a walkthrough in WebKit, install it with `npx playwright install webkit` and set `MOLSKETCH_BROWSER_ENGINE=webkit`. Set `MOLSKETCH_BROWSER_URL` to test an already running standalone build.
+Run `npm run build` before `npm run test:browser` so the standalone drawing walkthroughs exercise the optimized bundle. Install the default browser once with `npx playwright install chromium`. To run a walkthrough in WebKit, install it with `npx playwright install webkit` and set `MOLSKETCH_BROWSER_ENGINE=webkit`. Set `MOLSKETCH_BROWSER_URL` to test an already running standalone build.
 
 ## React embedding
 
