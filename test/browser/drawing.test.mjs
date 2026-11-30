@@ -39364,9 +39364,21 @@ test("balance and set an exact ratio on a linked equilibrium arrow in a short to
   const endpoints = () => canvas.locator('[data-arrow-handle=":from"], [data-arrow-handle=":to"]')
     .evaluateAll(nodes => nodes.map(node => [node.cx.baseVal.value, node.cy.baseVal.value]));
   const ends = await endpoints();
-  const start = await svgCirclePoint(grip("forward"));
-  const end = await balanceDragTarget(shafts.first(), start, 0.38);
   const cdp = browser.browserType().name() === "chromium" ? await page.context().newCDPSession(page) : null;
+  const start = cdp ? await grip("forward").evaluate(node => {
+    const stem = node.parentElement.querySelector("line");
+    const screen = node.getScreenCTM();
+    const anchor = new DOMPoint(stem.x1.baseVal.value, stem.y1.baseVal.value).matrixTransform(screen);
+    const centre = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(screen);
+    const offset = 11 / Math.hypot(centre.x - anchor.x, centre.y - anchor.y);
+    const x = centre.x + offset * (centre.x - anchor.x);
+    const y = centre.y + offset * (centre.y - anchor.y);
+    const hit = document.elementFromPoint(x, y);
+    if (!node.ownerSVGElement.contains(hit) || hit.closest("[data-arrow-handle]"))
+      throw new Error("Expected the offset touch to land on the canvas clear of grip and toolbar");
+    return [x, y];
+  }) : await svgCirclePoint(grip("forward"));
+  const end = await balanceDragTarget(shafts.first(), start, 0.38);
   const touch = (type, point) => cdp.send("Input.dispatchTouchEvent", {
     type, touchPoints: point ? [{ x: point[0], y: point[1] }] : [],
   });

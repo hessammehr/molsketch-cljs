@@ -2480,10 +2480,10 @@
   (into (arrows/handles object)
         (arrows/equilibrium-handles object (drawing/style document object) zoom)))
 
-(defn handle-at [state point]
+(defn handle-at [state point & [touch?]]
   (when (and point (#{:select :lasso :arrow} (:tool state)))
     (let [zoom (get-in state [:view :zoom])
-          radius (/ 7 zoom)
+          radius (/ (if touch? 15 7) zoom)
           doc (document state)
           candidates (sort-by first
                        (for [[kind id] (:selection state) :when (= kind :objects)
@@ -2612,7 +2612,7 @@
         pending (pending-arrow state)
         frame (when-not (or pending (:pan modifiers)) (selection-frame state))
         grip (transform-handle state frame point)
-        handle (when-not (or frame pending) (handle-at state point))
+        handle (when-not (or frame pending) (handle-at state point (:touch? modifiers)))
         pressed (cond (or grip pending (= :shape (:tool state))) nil
                       handle [:objects (first handle)]
                       (= :ring (:tool state)) (ring-target state point)

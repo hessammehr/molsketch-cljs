@@ -239,6 +239,9 @@
     (is (= [1 :bend [20 0]] (e/handle-at state [24 0])))
     (is (nil? (e/handle-at state [26 0])))
     (is (= [1 :bend [20 0]] (e/handle-at state [20 6])))
+    (is (nil? (e/handle-at state [20 11])))
+    (is (= [1 :bend [20 0]] (e/handle-at state [20 11] true)))
+    (is (nil? (e/handle-at state [31 0] true)))
     (is (nil? (e/handle-at (assoc-in state [:history :present] nearby) [20 6])))))
 
 (deftest shift-click-adds-bond-under-a-transform-grip
