@@ -119,7 +119,41 @@
                      (is (= (:bonds document) (:bonds result)))
                      (is (= "Recovered SVG cells · Omitted hidden or collapsed diagram items"
                             (m/import-notice result))))
-                   (is (= "This draw.io diagram has no readable visible SVG cells." (some-> hidden .-reason .-message)))))
+                   (is (= "This draw.io diagram has no readable visible artwork." (some-> hidden .-reason .-message)))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
+(deftest drawio-imports-native-artwork-without-image-cells
+  (async done
+    (let [diagram (xml/hiccup
+                   [:mxGraphModel [:root
+                    [:mxCell {:id "0"}] [:mxCell {:id "1" :parent "0"}]
+                    [:mxCell {:id "group" :parent "1" :vertex 1 :style "group;"}
+                     [:mxGeometry {:x 40 :y 50 :width 90 :height 60}]]
+                    [:mxCell {:id "oval" :parent "group" :vertex 1 :value "Workup"
+                              :style "ellipse;fillColor=#DCF0E4;strokeColor=#32845A;rotation=90;"}
+                     [:mxGeometry {:x 10 :y 20 :width 60 :height 40}]]
+                    [:mxCell {:id "panel" :parent "1" :vertex 1 :value "<b>Formatted</b>"
+                              :style "rounded=1;absoluteArcSize=1;arcSize=12;fillColor=#F2E9DC;"}
+                     [:mxGeometry {:x 140 :y 50 :width 90 :height 60}]]
+                    [:mxCell {:id "routed" :parent "1" :edge 1 :source "oval" :target "panel"
+                              :style "edgeStyle=orthogonalEdgeStyle;"}]
+                    [:mxCell {:id "hidden" :parent "1" :vertex 1 :visible 0}
+                     [:mxGeometry {:width 60 :height 40}]]]])]
+      (-> (drawio/read-drawing diagram)
+          (.then (fn [result]
+                   (let [[oval panel] (map val (sort-by key (:objects result)))
+                         markup (svg/write result)]
+                     (is (empty? (:nodes result)))
+                     (is (and oval panel (= 2 (count (:objects result)))))
+                     (is (= [:svg-artwork :svg-artwork] (mapv :kind [oval panel])))
+                     (is (< (v/distance (v/displacement (:center oval) (:center panel)) [78.75 -7.5]) 1e-8))
+                     (is (< (abs (- (v/distance (:center oval) (:major oval)) 23.25)) 1e-8))
+                     (is (str/includes? markup ">Workup</text>"))
+                     (is (str/includes? markup "rx=\"6\""))
+                     (is (not (str/includes? markup ">Formatted<")))
+                     (is (= "Preserved draw.io artwork · Skipped 2 diagram items · Omitted hidden or collapsed diagram items"
+                            (m/import-notice result))))))
           (.catch #(is false (str %)))
           (.finally done)))))
 

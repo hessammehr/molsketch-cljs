@@ -20,6 +20,8 @@ For draw.io Desktop, choose **File → Copy → draw.io** and then **Edit → Pa
 
 Back in Molsketch, open the `.drawio` file or paste its copied cells to recover visible editable chemistry and embedded SVG artwork. Show hidden layers or expand collapsed groups in draw.io to bring their contents over. Cell positions, proportional resizing, and rotation carry over. Atom labels stay upright. If a cell has been stretched or mirrored, Molsketch keeps the editable chemistry proportional and preserves its handedness. The import message reports these adjustments and any omitted diagram items.
 
+Direct import also keeps rectangles, ellipses, simple single-line labels, and supported free connectors as vector artwork in their original stacking order. For automatically routed connectors, formatted labels, and custom shapes, export an SVG with the diagram included. [Draw.io style reference](https://www.drawio.com/docs/reference/diagram-generation/style-reference/)
+
 An SVG exported from draw.io with **Include a copy of my diagram** also reopens as editable chemistry. Molsketch recovers the visible image cells at the authored diagram scale and keeps surrounding shapes and connectors in the order they were painted. You can edit exposed chemistry through a backdrop and change the layer of imported artwork. Draw.io labels that use an image fallback keep that image. [draw.io SVG export](https://www.drawio.com/docs/manual/export/export-to-svg/)
 
 In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Word stores it as an embedded, scalable graphic.

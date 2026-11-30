@@ -2403,7 +2403,7 @@ test("round-trip a reaction through draw.io vector image cells", async t => {
         <mxGeometry as="geometry" x="12" y="0" width="40" height="24"/>
       </mxCell>
     </UserObject>
-    <mxCell id="5" parent="1" vertex="1" value="draw.io annotation">
+    <mxCell id="5" parent="1" vertex="1" value="draw.io annotation" style="shape=swimlane;">
       <mxGeometry as="geometry" x="40" y="0" width="120" height="24"/>
     </mxCell>
     <mxCell id="6" parent="0" visible="0"/>
@@ -2597,6 +2597,72 @@ test("recover editable chemistry between rear and front artwork in a draw.io SVG
   reopened.offset.forEach((value, index) => near(value, initial.offset[index], 0.001));
   assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
   await screenshot(page, "drawio-mixed-reaction.png");
+});
+
+test("open and paste the original draw.io diagram with artwork in cell order", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const fixture = await readFile(resolve(import.meta.dirname, "../fixtures/native/drawio-layered-reaction.svg"), "utf8");
+  const diagram = new DOMParser().parseFromString(fixture, "application/xml").documentElement.getAttribute("content");
+  const panel = canvas.locator("[data-svg-artwork] rect[fill='#ede2f5']");
+  const save = format => saveChainFixture(page, tools, "drawio-diagram-artwork", format);
+  const open = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await countBonds(34);
+  };
+  const artworkLayout = () => canvas.evaluate(svg => {
+    const layer = svg.querySelector("[data-canvas-layer]");
+    const rear = layer.querySelector("[data-svg-artwork] rect[rx='32.4']");
+    const mid = layer.querySelector("[data-svg-artwork] rect[fill='#ede2f5']");
+    const front = layer.querySelector("[data-svg-artwork] path[stroke='#a35e31'][fill='none']");
+    const bonds = [...layer.querySelectorAll("[data-bond]")];
+    const follows = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const project = (node, pt) => pt.matrixTransform(layer.getScreenCTM().inverse().multiply(node.getScreenCTM()));
+    const corner = rect => project(rect, new DOMPoint(rect.x.baseVal.value, rect.y.baseVal.value));
+    const origin = corner(rear);
+    const relative = ({ x, y }) => [x - origin.x, y - origin.y];
+    return { order: [follows(rear, bonds[0]), follows(bonds[16], mid), follows(mid, bonds[17]), follows(bonds[33], front)],
+      positions: [...relative(corner(mid)), ...relative(project(front, front.getPointAtLength(0)))] };
+  });
+  const assertArtwork = async () => {
+    await panel.waitFor({ timeout: 2500 });
+    await canvas.locator("[data-svg-artwork] text").filter({ hasText: "Reaction overview" }).waitFor();
+    const { order, positions } = await artworkLayout();
+    assert.deepEqual(order, [true, true, true, true]);
+    [222, 26.25, 240, 88.5].forEach((value, index) => near(positions[index], value, 0.001));
+  };
+
+  await open({ name: "desktop-artwork.drawio", mimeType: "application/vnd.jgraph.mxfile", buffer: Buffer.from(diagram) });
+  await assertArtwork();
+  await status.getByText("Preserved draw.io artwork", { exact: false }).waitFor();
+  const original = await lineGeometry(canvas);
+  const reaction = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
+  await tool("Select");
+  await page.mouse.move(...await lineEnd(canvas, 8, 1));
+  await canvas.press("1");
+  await countBonds(35);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(34);
+  await assertArtwork();
+  await open(await save("svg"));
+  await assertArtwork();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await screenshot(page, "drawio-diagram-artwork.png");
+
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await canvas.evaluate((element, model) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", encodeURIComponent(model));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, diagram);
+  await countBonds(34);
+  await assertArtwork();
+  assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
 });
 
 test("preserve and edit overlapping draw.io cells in SVG paint order", async t => {

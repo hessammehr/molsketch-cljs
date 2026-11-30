@@ -65,6 +65,7 @@
                :collapsed? (contains? #{"1" "true"} (attribute cell "collapsed"))
                :vertex? (= "1" (attribute cell "vertex"))
                :edge? (= "1" (attribute cell "edge"))
+               :connected? (or (attribute cell "source") (attribute cell "target"))
                :label (or (attribute entry "label") (attribute cell "value"))
                :style (attribute cell "style")
                :geometry (first (children cell "mxGeometry"))}))
@@ -86,19 +87,24 @@
 (defn- coordinate [element key]
   (js/Number (or (attribute element key) "0")))
 
-(defn- cell-frame [cells {:keys [id parent geometry]}]
+(defn- parent-offset [cells {:keys [id parent]}]
+  (loop [offset [0 0] parent parent seen #{id}]
+    (if (nil? parent)
+      offset
+      (when-let [{next-parent :parent geometry :geometry edge? :edge?} (get cells parent)]
+        (let [origin [(coordinate geometry "x") (coordinate geometry "y")]]
+          (when (and (not (seen parent)) (not edge?) (not= "1" (attribute geometry "relative"))
+                     (every? js/Number.isFinite origin))
+            (recur (v/translate offset origin) next-parent (conj seen parent))))))))
+
+(defn- cell-frame [cells {:keys [geometry] :as cell}]
   (let [width (coordinate geometry "width") height (coordinate geometry "height")
         x (coordinate geometry "x") y (coordinate geometry "y")]
     (when (and (every? js/Number.isFinite [x y width height]) (pos? width) (pos? height)
                (not= "1" (attribute geometry "relative")))
-      (loop [centre [(+ x (/ width 2)) (+ y (/ height 2))] parent parent seen #{id}]
-        (if (nil? parent)
-          {:centre (v/scale centre 0.75) :size (v/scale [width height] 0.75)}
-          (when-let [{next-parent :parent geometry :geometry edge? :edge?} (get cells parent)]
-            (let [offset [(coordinate geometry "x") (coordinate geometry "y")]]
-              (when (and (not (seen parent)) (not edge?) (not= "1" (attribute geometry "relative"))
-                         (every? js/Number.isFinite offset))
-                (recur (v/translate centre offset) next-parent (conj seen parent))))))))))
+      (when-let [offset (parent-offset cells cell)]
+        {:centre (v/scale (v/translate offset [(+ x (/ width 2)) (+ y (/ height 2))]) 0.75)
+         :size (v/scale [width height] 0.75)}))))
 
 (defn- read-image [cell rendered-source]
   (when-let [source (image-source (:style cell))]
@@ -114,6 +120,154 @@
                    (let [[key value] (str/split field #"=" 2)]
                      (when value [key value]))))
         (str/split (or style "") #";")))
+
+(defn- style-number [fields key fallback]
+  (let [n (js/Number (fields key fallback))]
+    (if (js/Number.isFinite n) n fallback)))
+
+(defn- ink-colour [fields key fallback]
+  (let [value (fields key)]
+    (if (and value (re-matches #"(?:#[\da-fA-F]{3,8}|none)" value)) value fallback)))
+
+(defn- opacity [fields key]
+  (/ (min 100 (max 0 (style-number fields key 100))) 100))
+
+(defn- stroke [fields]
+  (let [width (max 0 (style-number fields "strokeWidth" 1))
+        dash (str/split (str/trim (fields "dashPattern" "3 3")) #"\s+")]
+    (cond-> {:stroke (ink-colour fields "strokeColor" "#000000") :stroke-width width
+             :stroke-opacity (opacity fields "strokeOpacity") :stroke-miterlimit 10}
+      (and (= "1" (fields "dashed")) (every? #(re-matches #"\d+(?:\.\d+)?" %) dash))
+      (assoc :stroke-dasharray (str/join " " (map #(* (js/Number %) (if (= "1" (fields "fixDash")) 1 width)) dash))))))
+
+(defn- vector-cell [centre [left top right bottom] paint]
+  (let [w (- right left) h (- bottom top)
+        svg (xml/hiccup [:svg {:xmlns "http://www.w3.org/2000/svg" :width w :height h
+                               :viewBox (str/join " " [left top w h])} paint])
+        [item omitted?] (artwork/from-source svg)]
+    {:document (assoc-in m/blank [:objects 1] item) :source-centre (:center item)
+     :centre centre :native? true :partial? omitted?}))
+
+(defn- simple-label [fields text [w h]]
+  (when (and text (not (str/blank? text)) (not= "0" (fields "horizontal"))
+             (not-any? fields ["labelPosition" "verticalLabelPosition" "labelBackgroundColor" "labelBorderColor" "textRotation"])
+             (not (re-find #"[\r\n]|<[^>]+>|&[\w#]+;" text)))
+    (let [size (style-number fields "fontSize" 12)
+          flags (style-number fields "fontStyle" 0)
+          inset #(let [spacing (style-number fields "spacing" 2)] (+ spacing (style-number fields % 0)))
+          left (inset "spacingLeft") right (inset "spacingRight") top (inset "spacingTop") bottom (inset "spacingBottom")
+          alignment (fields "align" "center")
+          attrs {:font-size size :font-family (fields "fontFamily" "Helvetica")
+                 :font-weight (when (bit-test flags 0) "bold") :font-style (when (bit-test flags 1) "italic")
+                 :text-decoration (when (bit-test flags 2) "underline")}
+          {width :width [asc desc] :cell} (geometry/measure-text attrs text)
+          y (case (fields "verticalAlign" "middle")
+              "top" (- (+ 5 top) asc)
+              "bottom" (- h bottom desc 5)
+              (/ (- (+ h top) bottom asc desc) 2))]
+      (when (and (pos? size) (not (bit-test flags 3)) (<= width (- w left right)) (<= 0 (+ y asc) (+ y desc) h))
+        [:text (merge attrs {:y y :fill (ink-colour fields "fontColor" "#000000")
+                             :opacity (opacity fields "textOpacity")
+                             :x (case alignment "left" left "right" (- w right) (/ (- (+ w left) right) 2))
+                             :text-anchor (case alignment "left" "start" "right" "end" "middle")}) text]))))
+
+(defn- native-vertex [cells {:keys [style label] :as cell} fields]
+  (let [named (remove #(or (str/blank? %) (str/includes? % "=")) (str/split (or style "") #";"))
+        shape (fields "shape" (or (last named) "rectangle"))
+        show-label? (and label (not= "1" (fields "noLabel")))]
+    (when (and (#{"rectangle" "ellipse" "text"} shape)
+               (every? #{"rectangle" "ellipse" "text"} named)
+               (not-any? #(= "1" (fields %)) ["shadow" "sketch" "glass" "multiple"])
+               (not-any? fields ["direction" "image"])
+               (contains? #{nil "none"} (fields "gradientColor")))
+      (when-let [{:keys [centre size]} (cell-frame cells cell)]
+        (let [[w h :as size] (v/scale size (/ 1 0.75))
+              [rx ry] (v/scale size 0.5)
+              stroke (stroke fields)
+              fill {:fill (ink-colour fields "fillColor" (if (= "text" shape) "none" "#ffffff"))
+                    :fill-opacity (opacity fields "fillOpacity")}
+              style (merge stroke fill (when (= "text" shape) {:stroke (ink-colour fields "strokeColor" "none")}))
+              rounded (when (= "1" (fields "rounded"))
+                        (max 0 (min rx ry (if (= "1" (fields "absoluteArcSize"))
+                                             (/ (style-number fields "arcSize" 20) 2)
+                                             (* (min w h) (/ (style-number fields "arcSize" 15) 100))))))
+              outline (if (= "ellipse" shape)
+                        [:ellipse (assoc style :cx rx :cy ry :rx rx :ry ry)]
+                        (when (or (not= "none" (:fill style)) (not= "none" (:stroke style)))
+                          [:rect (assoc style :x 0 :y 0 :width w :height h :rx rounded)]))
+              caption (when show-label? (simple-label fields label size))
+              pad (max 1 (/ (:stroke-width style) 2))
+              angle (style-number fields "rotation" 0)]
+          (when (or outline caption)
+            (let [item (vector-cell centre [(- pad) (- pad) (+ w pad) (+ h pad)]
+                                    [:g {:opacity (opacity fields "opacity")} outline caption])
+                  pivot (:source-centre item)
+                  turn #(v/transform-with-origin (fn [p] (v/rotate-degrees p (- angle))) % pivot)]
+              (cond-> item
+                (and show-label? (nil? caption)) (assoc :partial? true)
+                (not (zero? angle)) (update-in [:document :objects 1] m/transform-object turn)))))))))
+
+(defn- edge-marker [fields end tip neighbour style]
+  (let [key (if (= end :start) "start" "end")
+        kind (fields (str key "Arrow") (if (= end :start) "none" "classic"))
+        width (:stroke-width style)
+        size (max 0 (style-number fields (str key "Size") 6))]
+    (when-not (= "none" kind)
+      (let [[ux uy :as unit] (v/normalize (v/displacement neighbour tip) 1)
+            slim? (str/ends-with? kind "Thin")
+            classic? (str/starts-with? kind "classic")
+            reach (+ size width)
+            apex (v/translate tip (v/scale unit (* -1.118 width)))
+            base (v/translate apex (v/scale unit (- reach)))
+            shaft (v/translate apex (v/scale unit (* (if classic? -0.75 -1) reach)))
+            offset (v/scale [(- uy) ux] (/ reach (if slim? 3 2)))
+            points (cond-> [apex (v/translate base offset)] classic? (conj shaft)
+                           true (conj (v/displacement offset base)))]
+        {:shaft shaft :points points
+         :paint [:polygon (assoc (dissoc style :stroke-dasharray) :points (drawing/points points)
+                                 :fill (if (= "0" (fields (str key "Fill"))) "none" (:stroke style))
+                                 :fill-opacity (:stroke-opacity style))]}))))
+
+(defn- connector-path [[start & tail] curved?]
+  (str "M " (drawing/points [start]) " "
+       (if (and curved? (next tail))
+         (let [controls (butlast tail)
+               joins (map (fn [[a b]] (v/scale (v/translate a b) 0.5)) (partition 2 1 controls))]
+           (str/join " " (map (fn [control end] (str "Q " (drawing/points [control end])))
+                              controls (concat joins [(last tail)]))))
+         (str "L " (drawing/points tail)))))
+
+(defn- native-connector [cells {:keys [connected? geometry label] :as cell} fields]
+  (when (and (not connected?) (or (contains? #{nil "none"} (fields "edgeStyle")) (= "1" (fields "noEdgeStyle")))
+             (contains? #{nil "connector"} (fields "shape"))
+             (not-any? #(= "1" (fields %)) ["rounded" "shadow" "sketch"])
+             (every? #(contains? #{nil "none" "classic" "classicThin" "block" "blockThin"} (fields %))
+                     ["startArrow" "endArrow"]))
+    (let [point #(mapv (partial coordinate %) ["x" "y"])
+          ends (into {} (map (juxt #(attribute % "as") point)) (children geometry "mxPoint"))
+          bends (first (filter #(= "points" (attribute % "as")) (children geometry "Array")))
+          points (mapv first (partition-by identity (concat [(ends "sourcePoint")] (map point (children bends "mxPoint"))
+                                                           [(ends "targetPoint")])))
+          offset (parent-offset cells cell)
+          style (stroke fields)]
+      (when (and offset (ends "sourcePoint") (ends "targetPoint") (next points) (every? js/Number.isFinite (mapcat identity points))
+                 (pos? (:stroke-width style)) (not= "none" (:stroke style)))
+        (let [last-index (dec (count points))
+              start (edge-marker fields :start (first points) (second points) style)
+              end (edge-marker fields :end (peek points) (points (dec last-index)) style)
+              route (cond-> points start (assoc 0 (:shaft start)) end (assoc last-index (:shaft end)))
+              box (v/points-box (concat route (:points start) (:points end)))
+              pad (+ 1 (* 5 (:stroke-width style)))
+              [l t r b] (mapv + box [(- pad) (- pad) pad pad])
+              art (vector-cell (v/scale (v/translate offset [(/ (+ l r) 2) (/ (+ t b) 2)]) 0.75) [l t r b]
+                               [:g {:opacity (opacity fields "opacity")}
+                                [:path (assoc style :fill "none" :d (connector-path route (= "1" (fields "curved"))))]
+                                (:paint start) (:paint end)])]
+          (cond-> art label (assoc :partial? true)))))))
+
+(defn- read-native-cell [cells {:keys [edge? style] :as cell}]
+  (let [fields (style-fields style)]
+    (if edge? (native-connector cells cell fields) (native-vertex cells cell fields))))
 
 (def ^:private style-dimensions
   (into [:bond-length :line-width :bold-width :bond-spacing-abs :margin :hash-spacing :font-size :line-spacing]
@@ -193,6 +347,20 @@
                 (first (m/append-document canvas document offset))))
             original (rest images))))
 
+(declare place-cell-bands)
+
+(defn- place-diagram-cells [items]
+  (let [first-image (first (remove :native? items))
+        [_ _ banded] (reduce (fn [[next-band rear? entries] {:keys [document native?] :as item}]
+                               (let [[document following] (place-cell-bands document next-band)
+                                     document (cond-> document
+                                                (and rear? native?) (assoc-in [:objects 1 :layer] -1))]
+                                 [following (and rear? native?) (conj entries (assoc item :document document))]))
+                             [0 (boolean first-image) []] items)
+        ;; Use the same drawing origin as an image-only import, even with a backdrop.
+        [rear anchored] (split-with :native? banded)]
+    (place-on-page (if first-image (concat anchored rear) banded))))
+
 (defn- read-page [model & [visible]]
   (when model
     (when-not (= "mxGraphModel" (.-nodeName model))
@@ -203,19 +371,26 @@
                            [(filter (comp visible :id) entries)]
                            (let [by-visibility (group-by (partial visible-cell? cells) entries)]
                              [(by-visibility true) (by-visibility false)]))
-          {:keys [images skipped]}
+          {:keys [items skipped]}
           (reduce (fn [page {:keys [id vertex? style label] :as cell}]
                     (if-let [image (when vertex? (read-image cell (get visible id)))]
-                      (cond-> (update page :images conj (assoc (orient-image image (cell-frame cells cell) style) :id id))
+                      (cond-> (update page :items conj (assoc (orient-image image (cell-frame cells cell) style) :id id))
                         label (update :skipped inc))
-                      (cond-> page (diagram-item? cell) (update :skipped inc))))
-                  {:images [] :skipped 0} shown)
-          missing-positions? (and (next images) (some (comp nil? :centre) images))]
+                      (if (diagram-item? cell)
+                        (if-let [art (when-not visible (read-native-cell cells cell))]
+                          (cond-> (update page :items conj art) (:partial? art) (update :skipped inc))
+                          (update page :skipped inc))
+                        page)))
+                  {:items [] :skipped 0} shown)
+          images (remove :native? items)
+          artwork? (boolean (some :native? items))
+          missing-positions? (and (next items) (some (comp nil? :centre) items))]
       {:document (cond
-                   (empty? images) nil
-                   missing-positions? (arrange-in-row (map :document images))
+                   (empty? items) nil
+                   missing-positions? (arrange-in-row (map :document items))
+                   artwork? (place-diagram-cells items)
                    :else (place-on-page images))
-       :skipped skipped :omitted? (some diagram-item? hidden)
+       :skipped skipped :omitted? (some diagram-item? hidden) :artwork? artwork?
        :proportional? (some :proportional? images)
        :unmirrored? (some :unmirrored? images) :missing-size? (some :missing-size? images)
        :missing-positions? missing-positions?
@@ -239,7 +414,9 @@
 (defn- finish-import [results]
   (let [documents (keep :document results)
         skipped (reduce + (keep :skipped results))
-        notice (str/join " · " (cond-> ["Recovered SVG cells"]
+        notice (str/join " · " (cond-> []
+                                 (some (comp seq :images) results) (conj "Recovered SVG cells")
+                                 (some :artwork? results) (conj "Preserved draw.io artwork")
                                  (pos? skipped) (conj (str "Skipped " skipped " diagram item" (when (> skipped 1) "s")))
                                  (some :omitted? results) (conj "Omitted hidden or collapsed diagram items")
                                  (some :proportional? results) (conj "Kept editable chemistry proportional in stretched cells")
@@ -248,7 +425,7 @@
                                  (some :missing-positions? results) (conj "Placed cells with unresolved positions in a row")))]
     (if (seq documents)
       (m/with-import-notice (arrange-in-row documents) notice)
-      (throw (ex-info "This draw.io diagram has no readable visible SVG cells." {})))))
+      (throw (ex-info "This draw.io diagram has no readable visible artwork." {})))))
 
 (defn read-drawing [source]
   (.then (read-pages source read-page) finish-import))
