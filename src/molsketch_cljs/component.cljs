@@ -161,7 +161,7 @@
                  (when-not (editor/editing? after) (refresh!))))
     #(remove-watch app-state :chemistry-toolkit)))
 
-(defn listen-for-window-blur! [{:keys [app-state standalone? rendered-area] :as session}]
+(defn listen-for-window-events! [{:keys [app-state standalone? rendered-area] :as session}]
   (let [blur (fn [_]
                ;; A window switch can interrupt a held gesture between events.
                ;; Inline drafts stay available when the user returns.
@@ -171,18 +171,21 @@
                             (cond-> (:nudge state) editor/cancel-nudge)
                             editor/pointer-leave
                             (dissoc :item-menu :space :space-panned?)))))
+        release (partial core/finish-box-release! session)
         keyboard #(when (identical? (.-target %) (.-body js/document))
                     (case (.-type %)
                       "keydown" (core/key-down! session %)
                       "keyup" (core/key-up! session %)
                       "paste" (core/paste! session %)))]
     (.addEventListener js/window "blur" blur)
+    (.addEventListener js/window "pointerup" release true)
     ;; Preserve standalone shortcuts when browser focus returns to the page body.
     (when standalone?
       (doseq [event ["keydown" "keyup" "paste"]]
         (.addEventListener js/window event keyboard)))
     (fn []
       (.removeEventListener js/window "blur" blur)
+      (.removeEventListener js/window "pointerup" release true)
       (when standalone?
         (doseq [event ["keydown" "keyup" "paste"]]
           (.removeEventListener js/window event keyboard))))))
@@ -254,7 +257,7 @@
      (fn []
        (when (:standalone? session) (some-> @(:svg-element session) .focus))
        (raster-ink/prepare-document! (editor/document @(:app-state session)))
-       (listen-for-window-blur! session))
+       (listen-for-window-events! session))
      #js [session])
     (react/useEffect
      (fn []

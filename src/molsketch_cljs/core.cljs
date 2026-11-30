@@ -5253,6 +5253,20 @@
 (defn- canvas-point [state canvas event]
   (some->> (events/svg-point canvas event) (editor/view-point (:view state))))
 
+(defn finish-box-release! [{:keys [app-state svg-element rendered-area] :as session} ^js event]
+  (let [{:keys [touch gesture] :as state} @app-state]
+    (when (and (not touch) (= :box (:mode gesture)) (previewed-area-drag? gesture)
+               (= (:pointer-id gesture) (.-pointerId event)) (= 0 (.-button event)))
+      ;; A release can reach the window without reaching the captured SVG.
+      ;; Finish from the preview even if the release cannot be projected.
+      (let [canvas @svg-element
+            target (.-target event)
+            position (when (and canvas (some-> target .-nodeType) (.contains canvas target))
+                       (canvas-point state canvas event))]
+        (swap! app-state #(cond-> (finish-area-drag % @rendered-area)
+                            position (editor/track-pointer position (modifiers session event))
+                            (nil? position) editor/pointer-leave))))))
+
 (def ^:private edge-pan-interval 33)
 
 (defn- tick-edge-pan! [{:keys [app-state svg-element] :as session} canvas id token previous]
@@ -5379,11 +5393,9 @@
                           (when owner? (track-edge-pan! session canvas id)))
                   :up (when owner?
                         (swap! app-state
-                               #(if (and (= :box (:mode gesture)) (previewed-area-drag? gesture))
-                                  (-> % (finish-area-drag @rendered-area) (editor/track-pointer position mods))
-                                  (cond-> (editor/pointer-up % position mods)
-                                    (= 0 (.-button event))
-                                    (remember-area-drag (area-drag? gesture client)))))))))))))))
+                               #(cond-> (editor/pointer-up % position mods)
+                                  (= 0 (.-button event))
+                                  (remember-area-drag (area-drag? gesture client))))))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)

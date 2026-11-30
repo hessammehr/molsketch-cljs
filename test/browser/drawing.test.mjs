@@ -24708,6 +24708,54 @@ test("keep the box preview when the mouse releases and only capture loss reaches
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
+test("commit a highlighted box when release is delivered outside the canvas", async t => {
+  const { page, canvas, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(275, 215);
+  await click(450, 215);
+  await countBonds(12);
+  await tool("Select");
+  const start = await point([196, 141]);
+  const end = await point([522, 276]);
+  const frame = canvas.locator("[data-transform-frame]");
+  const preview = canvas.locator("[data-atom-highlight]");
+  const region = canvas.locator("[data-selection-region=rect]");
+  const before = await lineGeometry(canvas);
+  await canvas.evaluate(svg => {
+    svg.addEventListener("pointerdown", event => { svg.dataset.testPointer = event.pointerId; });
+  });
+  const startBox = async () => {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end);
+    await preview.nth(11).waitFor({ state: "attached" });
+  };
+  await startBox();
+  await page.mouse.up();
+  await frame.waitFor();
+  const expected = await frame.boundingBox();
+  await canvas.press("Escape");
+  await frame.waitFor({ state: "detached" });
+
+  await startBox();
+  const releaseOutside = offset => canvas.evaluate((svg, offset) => {
+    document.body.dispatchEvent(new PointerEvent("pointerup", {
+      bubbles: true, pointerId: Number(svg.dataset.testPointer) + offset,
+      pointerType: "mouse", button: 0, buttons: 0,
+    }));
+  }, offset);
+  await releaseOutside(1);
+  await region.waitFor({ state: "attached" });
+  await releaseOutside(0);
+  try {
+    await frame.waitFor({ timeout: 2000 });
+    assert.deepEqual(await frame.boundingBox(), expected);
+  } finally {
+    await page.mouse.up();
+  }
+  assert.deepEqual(await lineGeometry(canvas), before);
+});
+
 test("commit the highlighted box when the final events arrive before the next render", async t => {
   const { page, canvas, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
@@ -24797,7 +24845,7 @@ test("keep the highlighted box selection when the browser interrupts the pointer
   await frame.waitFor();
   const expected = await frame.boundingBox();
 
-  for (const interruption of ["pointermove", "pointercancel", "blur", "window blur"]) {
+  for (const interruption of ["pointermove", "pointercancel", "lostpointercapture", "blur", "window blur"]) {
     await startBox();
     await canvas.evaluate((svg, { interruption, start: [clientX, clientY] }) => {
       if (interruption === "window blur") window.dispatchEvent(new FocusEvent("blur"));
