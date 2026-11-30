@@ -171,7 +171,7 @@
                             (cond-> (:nudge state) editor/cancel-nudge)
                             editor/pointer-leave
                             (dissoc :item-menu :space :space-panned?)))))
-        release (partial core/finish-box-release! session)
+        release (partial core/finish-area-release! session)
         keyboard #(when (identical? (.-target %) (.-body js/document))
                     (case (.-type %)
                       "keydown" (core/key-down! session %)

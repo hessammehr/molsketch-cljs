@@ -24960,6 +24960,86 @@ test("keep the highlighted box selection when the browser interrupts the pointer
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
+test("commit the highlighted lasso when release misses the visible trace", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  await tool("Benzene");
+  await click(340, 280);
+  await countBonds(6);
+  const [a, b] = await Promise.all([lineEnd(canvas, 0, 1), lineEnd(canvas, 0, 2)]);
+  await page.mouse.move((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
+  await canvas.press("5");
+  await countBonds(10);
+  await tool("Ring");
+  await click(650, 280);
+  await countBonds(16);
+  const bonds = await lineGeometry(canvas);
+
+  const trace = await Promise.all([[240, 166], [450, 166], [450, 396], [240, 396]].map(point));
+  const jump = await point([750, 220]);
+  const region = canvas.locator("[data-selection-region=polygon]");
+  const frame = canvas.locator("[data-transform-frame]");
+  const highlighted = canvas.locator("[data-atom-highlight]");
+  const save = (format, selection = false) => saveChainFixture(page, tools, "fast-lasso-fused-ring", format, selection);
+  await canvas.evaluate(svg => {
+    svg.addEventListener("pointerdown", event => { svg.dataset.testPointer = event.pointerId; });
+  });
+  const startLasso = async () => {
+    await page.mouse.move(...trace[0]);
+    await page.mouse.down();
+    for (const corner of trace.slice(1)) await page.mouse.move(...corner);
+    await region.waitFor({ state: "attached" });
+    await highlighted.nth(8).waitFor({ state: "attached" });
+    assert.equal(await highlighted.count(), 9);
+  };
+  const release = (where, pointerOffset = 0) => canvas.evaluate((svg, { where, jump: [clientX, clientY], pointerOffset }) => {
+    const pointer = { bubbles: true, pointerId: Number(svg.dataset.testPointer) + pointerOffset, pointerType: "mouse" };
+    if (where === "pending move") {
+      svg.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX, clientY, button: -1, buttons: 1 }));
+      if (svg.querySelectorAll("[data-atom-highlight]").length !== 9)
+        throw new Error("The lasso preview changed before release");
+    }
+    (where === "outside canvas" ? document.body : svg).dispatchEvent(new PointerEvent("pointerup", {
+      ...pointer, clientX, clientY, button: 0,
+    }));
+  }, { where, jump, pointerOffset });
+  await tool("Lasso");
+  await startLasso();
+  await page.mouse.up();
+  await frame.waitFor();
+  const expected = await frame.boundingBox();
+  for (const where of ["canvas", "pending move", "outside canvas"]) {
+    await canvas.press("Escape");
+    await tool("Lasso");
+    await startLasso();
+    if (where === "outside canvas") {
+      await release(where, 1);
+      await region.waitFor({ state: "attached" });
+    }
+    try {
+      await release(where);
+      await region.waitFor({ state: "detached", timeout: 2000 });
+      await frame.waitFor({ timeout: 2000 });
+      assert.deepEqual(await frame.boundingBox(), expected, where);
+    } finally {
+      await page.mouse.up();
+    }
+  }
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "fast-lasso-fused-ring.png");
+  assert.equal((await save("smiles", true)).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const exports = [];
+  for (const format of ["svg", "cdx", "cdxml"]) exports.push(await save(format, true));
+  for (const exported of exports) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(10);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+  }
+});
+
 test("keep the lasso preview and its selection in sync when a trace doubles back", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");

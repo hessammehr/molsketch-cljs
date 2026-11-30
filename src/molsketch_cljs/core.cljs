@@ -1405,19 +1405,19 @@
 (defn- previewed-area-drag? [{:keys [area-dragged? selection-preview]}]
   (and area-dragged? (some? selection-preview)))
 
-(defn- use-visible-box-selection [{:keys [gesture] :as state} shown]
+(defn- use-visible-area-selection [{:keys [gesture] :as state} shown]
   ;; Native move, modifier and release events can arrive between renders.
-  ;; Allow a pending move to complete an expanding box. Keep the drawn
+  ;; Allow a pending move to include more items. Keep the drawn
   ;; selection when a pending move would drop items still highlighted.
   (let [visible (:selection-preview shown)]
     (cond-> state
-      (and (= :box (:mode gesture)) (previewed-area-drag? gesture)
+      (and (previewed-area-drag? gesture)
            (identical? (:start gesture) (:start shown)) (not-every? (:selection-preview gesture) visible))
       (assoc-in [:gesture :selection-preview] visible))))
 
 (defn- finish-area-drag [state rendered]
   (-> state
-      (use-visible-box-selection rendered)
+      (use-visible-area-selection rendered)
       editor/finish-area-selection
       (remember-area-drag true)))
 
@@ -5253,12 +5253,12 @@
 (defn- canvas-point [state canvas event]
   (some->> (events/svg-point canvas event) (editor/view-point (:view state))))
 
-(defn finish-box-release! [{:keys [app-state svg-element rendered-area] :as session} ^js event]
+(defn finish-area-release! [{:keys [app-state svg-element rendered-area] :as session} ^js event]
   (let [{:keys [touch gesture] :as state} @app-state]
-    (when (and (not touch) (= :box (:mode gesture)) (previewed-area-drag? gesture)
+    (when (and (not touch) (previewed-area-drag? gesture)
                (= (:pointer-id gesture) (.-pointerId event)) (= 0 (.-button event)))
-      ;; A release can reach the window without reaching the captured SVG.
-      ;; Finish from the preview even if the release cannot be projected.
+      ;; Commit the preview even if the window release misses the captured SVG
+      ;; or reports a point outside the traced region.
       (let [canvas @svg-element
             target (.-target event)
             position (when (and canvas (some-> target .-nodeType) (.contains canvas target))
