@@ -14502,8 +14502,21 @@ test("finish a caption or bond edit by opening another item's context menu", asy
   };
   await checkFirstAction();
   await screenshot(page, "context-click-compact-menu.png");
+  await selectBond.evaluate(button => {
+    const menu = button.closest("[role=menu]");
+    const editor = menu.closest(".molsketch-editor");
+    const observer = new MutationObserver(() => {
+      if (editor.dataset.paneSize !== "[280 184]") return;
+      observer.disconnect();
+      const item = button.getBoundingClientRect();
+      const popup = menu.getBoundingClientRect();
+      window.bondActionFitsOnResize = item.top >= popup.top && item.bottom <= popup.bottom;
+    });
+    observer.observe(editor, { attributeFilter: ["data-pane-size"] });
+  });
   await page.setViewportSize({ width: 280, height: 184 });
   await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+  assert.equal(await page.evaluate(() => window.bondActionFitsOnResize), true);
   await checkFirstAction();
   await selectBond.click();
   await selectBond.waitFor({ state: "detached" });

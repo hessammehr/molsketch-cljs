@@ -173,16 +173,17 @@
            :else state))
        (if fit-bounds (fit state size) state)))))
 
-(defn- sync-compact-viewport [{:keys [app-state svg-element]} compact?]
+(defn- sync-viewport-layout [{:keys [app-state svg-element]} pane-width pane-height compact?]
   (useLayoutEffect
    (fn []
-     ;; The toolbar can change the SVG origin during this commit, before the resize callback.
-     (when (not= compact? (get-in @app-state [:canvas-layout :compact?] false))
-       (when-let [svg @svg-element]
-         (swap! app-state measure-viewport svg)
-         (r/flush)))
+     ;; Measure again after the responsive toolbar has committed its new height.
+     (when-let [svg @svg-element]
+       (let [{:keys [view size]} @app-state
+             measured (swap! app-state measure-viewport svg)]
+         (when (or (not= view (:view measured)) (not= size (:size measured)))
+           (r/flush))))
      js/undefined)
-   #js [compact?])
+   #js [pane-width pane-height compact?])
   nil)
 
 (defn new-drawing! [{:keys [app-state svg-element]}]
@@ -6697,7 +6698,8 @@
                                        (when (.-relatedTarget %) (dismiss-menus! (.-currentTarget %) nil))
                                        (leave-editor! app-state (some? (.-relatedTarget %)) @rendered-area))
                            :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
-     [:f> sync-compact-viewport session (boolean (and compact-inline? (or (nil? reaction) destination-choice)))]
+     [:f> sync-viewport-layout session pane-width pane-height
+      (boolean (and compact-inline? (or (nil? reaction) destination-choice)))]
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
        (:similar-selection state) [similar-selection-controls session (:similar-selection state)]
