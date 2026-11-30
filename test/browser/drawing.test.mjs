@@ -2218,7 +2218,28 @@ test("transfer nested SVG symbols with a separate inherited colour for each plac
   await artwork.locator('use[x="176"]').waitFor({ state: "attached" });
   await click(1000, 580);
 
-  const saved = await saveChainFixture(page, tools, "benzene-with-reused-svg-paint", "svg");
+  const save = format => saveChainFixture(page, tools, "benzene-with-reused-svg-paint", format);
+  const emf = emfRecords((await save("emf")).buffer);
+  const status = page.getByRole("status");
+  await status.getByText(/sampled partly transparent SVG solid paint/).waitFor();
+  await status.getByText(/composited SVG opacity groups/).waitFor();
+  const brushes = emf.filter(({ kind }) => kind === 39).map(({ bytes }) => bytes.readUInt32LE(16));
+  assert.ok(brushes.includes(0x337711) && brushes.includes(0x3247c9), "The green tiles and red dots stay vector");
+  assert.equal(emf.filter(({ kind }) => kind === 95).length, 9, "Six benzene bonds and three inner lines stay vector");
+  assert.ok(!emf.some(({ kind }) => kind === 81), "The export does not flatten the figure to an opaque image");
+  const centrePixels = emf.filter(({ kind }) => kind === 114).map(({ bytes }) => {
+    const offset = bytes.readUInt32LE(92);
+    const width = bytes.readUInt32LE(100), height = bytes.readUInt32LE(104);
+    return bytes.readUInt32LE(offset + 4 * (width * Math.floor(height / 2) + Math.floor(width / 2)));
+  });
+  assert.deepEqual(centrePixels, [
+    0x80003366, 0,       // Blue fill and open centre of its stroke
+    0x40001a33,          // Blue fill in the separately composited half-opacity symbol
+    0x805d2f0a, 0,       // Ochre fill and open centre of its stroke
+    0x804a1632, 0x803a2357, // Rose and purple reused rectangles
+  ]);
+
+  const saved = await save("svg");
   const figure = await page.evaluate(output => {
     const root = new DOMParser().parseFromString(output, "image/svg+xml").documentElement;
     const artwork = root.querySelector("[data-svg-artwork] svg");
