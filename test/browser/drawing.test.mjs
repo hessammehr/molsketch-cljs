@@ -5361,7 +5361,7 @@ test("fit two drawn rings into a visible spiro join from their vertices", async 
   assert.equal(await smiles(), "C1CCC2(CC1)CCOCC2");
 });
 
-test("fit a spiro join with its live caption clear of foreground artwork", async t => {
+test("fit a grouped spiro join with its live caption clear of foreground artwork", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
   const formula = value => canvas.locator("text").filter({ hasText: `Chemical Formula: ${value}` });
@@ -5404,6 +5404,13 @@ test("fit a spiro join with its live caption clear of foreground artwork", async
   assert.ok(intersects(natural), "the panel is in the path of the carried caption");
 
   await tool("Select");
+  await click(950, 410);
+  await page.mouse.dblclick(...source);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await svgGlyphPoint(before));
+  await page.keyboard.up("Shift");
+  await chooseArrangement(page, "Group");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
   await click(950, 410);
   const original = await save("cdx", "before-captioned-spiro-join");
   await save("svg", "before-captioned-spiro-join");

@@ -640,6 +640,16 @@
     (is (= 10 (count (:nodes fused))))
     (is (= 11 (count (:bonds fused))))))
 
+(deftest join-anchor-accepts-a-molecule-grouped-with-its-attached-caption
+  (let [caption [:objects 6]
+        target [:nodes 3]
+        annotated (assoc-in ethanol caption {:kind :text :pos [0 30] :text "Chemical Formula: C2H6O"
+                                             :analysis-basis {:atoms #{1 2 3}}})
+        [grouped selection] (m/group-items annotated #{target caption})
+        fixed (assoc-in grouped (conj caption :analysis-basis :page-fixed?) true)]
+    (is (= 3 (e/movable-join-anchor grouped selection target)))
+    (is (nil? (e/movable-join-anchor fixed selection target)))))
+
 (deftest click-and-shortcuts-add-visible-heteroatom-bonds
   (doseq [[elem label hydrogens] [[:O "OH" 1] [:N "NH2" 2]]]
     (let [length (:bond-length m/reference-style)

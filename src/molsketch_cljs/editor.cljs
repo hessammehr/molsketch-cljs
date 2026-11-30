@@ -2564,11 +2564,16 @@
         :else state))
     state))
 
+(defn- joinable-attachments? [document selection atoms]
+  (let [objects (filter #(= :objects (first %)) selection)]
+    (or (empty? objects) (every? (m/attached-object-items document atoms) objects))))
+
 (defn movable-join-anchor [document selection [kind id :as target]]
   (when (and (= :nodes kind)
              (or (= #{target} selection)
-                 (and (not-any? #(= :objects (first %)) selection)
-                      (= (m/component document id) (m/selection-nodes document selection)))))
+                 (let [atoms (m/component document id)]
+                   (and (= atoms (m/selection-nodes document selection))
+                        (joinable-attachments? document selection atoms)))))
     id))
 
 (defn in-selection? [document selection [kind id :as item]]
@@ -3410,8 +3415,8 @@
           proposed (v/translate (get-in document [:nodes anchor :pos]) delta)
           component (delay (m/component document anchor))
           fit? (delay (and (templates/fitted-join-anchor? document anchor)
-                           (not-any? (fn [[kind]] (= :objects kind)) selection)
-                           (or terminal (= @component moving))))
+                           (or terminal (= @component moving))
+                           (joinable-attachments? document selection @component)))
           candidate-at (fn [point]
                          (first (for [id (join-hits document moving point (/ 8 zoom))
                                       :when (not (moving id))
