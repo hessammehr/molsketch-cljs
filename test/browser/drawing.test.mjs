@@ -32357,6 +32357,24 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await repeatLabel.waitFor();
   assert.equal(await brackets.count(), 4);
 
+  const keptLabel = canvas.getByText("n", { exact: true });
+  await page.mouse.click(...await svgGlyphPoint(keptLabel));
+  await remove.waitFor();
+  await page.mouse.click(...await bracketPoint(), { button: "right" });
+  await bracketOptions.waitFor();
+  const removePointed = bracketOptions.getByRole("menuitem", { name: "Remove repeat unit", exact: true });
+  assert.equal(await removePointed.count(), 1);
+  await screenshot(page, "remove-repeat-unit-context.png");
+  await removePointed.click();
+  await repeatLabel.waitFor({ state: "detached" });
+  await keptLabel.waitFor();
+  await remove.waitFor();
+  assert.equal(await brackets.count(), 2);
+  assert.deepEqual(await lineGeometry(canvas), beforeRemoval);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await repeatLabel.waitFor();
+
   await page.mouse.dblclick(...await bracketPoint());
   await label.fill("");
   await inspector.getByRole("alert").getByText("Enter a repeat label").waitFor();

@@ -5849,7 +5849,7 @@
                [typography-menu session nil (menu-style 198 46 false) text-counts]]
               :else [selection-edit session label text icon action shortcut]))
           (when remove-repeat?
-            [toolbar-button session [:<> (tool-icons/icon :eraser) [:span.selection-action-label "Remove"]]
+            [toolbar-button session [:<> (tool-icons/icon :trash) [:span.selection-action-label "Remove"]]
              nil false editor/remove-repeat
              {:description "Remove repeat unit" :title "Remove repeat brackets and keep the atoms and bonds"}])
           (when reaction-commands
@@ -6501,7 +6501,7 @@
          [:button {:type "button" :aria-label "Remove repeat unit" :title "Remove repeat brackets and keep the atoms and bonds"
                    :on-click #(do (swap! app-state editor/remove-repeat)
                                   (events/focus-canvas! @svg-element))}
-          (tool-icons/icon :eraser)])
+          (tool-icons/icon :trash)])
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)}
