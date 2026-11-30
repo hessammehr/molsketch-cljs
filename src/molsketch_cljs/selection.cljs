@@ -21,7 +21,9 @@
   (when (seq atoms)
     (m/expand-selection document (m/molecular-items document (set atoms)))))
 
-(defn- chemical-type [kind item]
+(defn chemical-type
+  "The element or normalised bond style used by chemical matching."
+  [kind item]
   (when item
     (case kind
       :nodes (let [element (:elem item :C)]

@@ -180,7 +180,7 @@
         (dissoc :gesture :symbol-hover :ring-interior-hover :symbol-selection :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :text-edit :caption-format :repeat-edit
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
-                :structure-search :chemistry-issue :chemistry-check :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?
+                :structure-search :similar-selection :chemistry-issue :chemistry-check :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?
                 :pending-arrow)
         (update :selection #(m/expand-selection document (set/intersection % items)))
         (update :hover #(when (items %) %))
@@ -249,11 +249,12 @@
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :condense-edit :molecular-properties :sdf-edit :structure-search
                   :paste-placement? :chemistry-issue :chemistry-check :bond-preview-paused :import-drop :blocked-arrow-message :arrow-preview-paused?
-                  :pending-arrow)
+                  :pending-arrow :similar-selection)
     (get-in state [:message :open-result]) dismiss-open-result
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
+    (:similar-selection state) (assoc :tool (get-in state [:similar-selection :tool]) :hover nil :message nil)
     (:alignment state) (assoc :message (case (get-in state [:alignment :mode])
                                         (:stroke-style :arrow-stroke) "Stroke match cancelled"
                                         :text-size (if (get-in state [:alignment :includes-labels?])
@@ -274,7 +275,7 @@
   (and (or (seq (:selection state)) (:symbol-selection state)) (#{:select :lasso} (:tool state))
        (not-any? state [:gesture :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit :reaction-edit :reaction-extension :template-panel
                         :condense-edit :text-edit :caption-format :math-edit :repeat-edit :transform-edit :alignment :branch-edit
-                        :structure-input :structure-preview :alternative-edit :number-edit :sdf-edit :structure-search])))
+                        :structure-input :structure-preview :alternative-edit :number-edit :sdf-edit :structure-search :similar-selection])))
 
 (defn editing? [state]
   (boolean
@@ -282,7 +283,7 @@
        (some state [:gesture :nudge :atom-edit :bond-edit :style-edit :arrow-edit :stereo-edit
                     :text-edit :caption-format :math-edit :repeat-edit :transform-edit :alignment :branch-edit :reaction-extension :reaction-edit
                     :template-panel :template-preview :condense-edit :structure-input :structure-preview :alternative-edit :number-edit
-                    :sdf-edit :structure-search]))))
+                    :sdf-edit :structure-search :similar-selection]))))
 
 (defn place-analysis-caption [state show]
   (let [{:keys [base data selection]} (:molecular-properties state)]
@@ -1700,6 +1701,36 @@
           (cons primary
                 (map second (sort-by first (for [[kind hits] by-kind [distance id] hits]
                                              [distance [kind id]])))))))
+
+(defn- similar-reference? [document [kind :as item]]
+  (when item (selection/chemical-type kind (get-in document item))))
+
+(defn set-similar-reference [state reference scope]
+  (let [{:keys [base selection] :as draft} (:similar-selection state)]
+    (assoc state :similar-selection
+           (assoc draft :reference reference :scope scope
+                  :matches (selection/chemical-matches base reference (when (= scope :selection) selection))))))
+
+(defn begin-similar-selection [state]
+  (let [base (document state)
+        selected (:selection state)
+        single (when (= (count selected) 1) (first selected))
+        reference (when (similar-reference? base single) single)
+        scope (if (and (seq selected) (nil? reference)) :selection :drawing)
+        ready (assoc (dissoc state :hover :item-menu :symbol-hover :ring-interior-hover :pending-arrow)
+                     :tool (if (= :lasso (:tool state)) :lasso :select) :message nil
+                     :similar-selection {:base base :selection selected :tool (:tool state)})]
+    (set-similar-reference ready reference scope)))
+
+(defn- pick-similar-reference [state point]
+  (let [base (document state)
+        choices (into [] (filter #(similar-reference? base %)) (targets-at state point))
+        scope (get-in state [:similar-selection :scope])]
+    (if-let [reference (first choices)]
+      (-> state (assoc :hover nil)
+          (assoc-in [:similar-selection :choices] choices)
+          (set-similar-reference reference scope))
+      state)))
 
 (defn- begin-alignment [state]
   (let [state (cancel state)]
@@ -3250,6 +3281,7 @@
           (begin-gesture dismissed point modifiers)
           dismissed))
       (:number-edit state) (pick-atom-number (track-pointer state point modifiers) point)
+      (:similar-selection state) (pick-similar-reference (track-pointer state point modifiers) point)
       (:alternative-edit state) (pick-alternative-port (track-pointer state point modifiers) point)
       (:transform-edit state) (cancel (track-pointer state point modifiers))
       (:alignment state)
@@ -4701,6 +4733,9 @@
     (let [state (track-pointer (dissoc state :symbol-hover :ring-interior-hover) point modifiers)]
       (cond
         (:number-edit state) (assoc state :hover (numbering-target state point))
+        (:similar-selection state)
+        (let [item (hover-target state point)]
+          (assoc state :hover (when (similar-reference? (document state) item) item)))
         (:alternative-edit state) (assoc-in state [:alternative-edit :hover] (alternative-pick-at state point))
         (:alignment state) (preview-alignment (update state :alignment dissoc :in-toolbar?) point)
         (:branch-edit state) (preview-branch state point modifiers)
@@ -5027,7 +5062,7 @@
         doc (document state)
         moved? (> (v/distance start point) click-radius)]
     (case mode
-      :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit :pending-arrow])
+      :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit :pending-arrow :similar-selection])
                       (dissoc state :gesture) (cancel state)))
       :reaction-map (let [{:keys [map-dragged? map-preview map-atom] :as gesture} (:gesture state)
                           state (dissoc state :gesture)]
@@ -5520,12 +5555,16 @@
 (defn select-ring-items [state items message]
   (assoc (choose-chemical-items state items message) :tool :select))
 
-(defn select-matching-chemistry [state target in-selection?]
-  (if-let [items (not-empty (selection/chemical-matches (document state) target (when in-selection? (:selection state))))]
-    (let [amount (count items)
-          noun (if (= :nodes (first target)) "atom" "bond")]
-      (choose-chemical-items state items (str amount " matching " noun (when (< 1 amount) "s") " selected")))
-    state))
+(defn apply-similar-selection [state]
+  (let [{:keys [base matches reference]} (:similar-selection state)]
+    (cond
+      (not (identical? base (document state))) (cancel state)
+      (seq matches)
+      (let [amount (count matches)
+            noun (if (= :nodes (first reference)) "atom" "bond")]
+        (choose-chemical-items (dissoc state :similar-selection)
+                               matches (str amount " matching " noun (when (< 1 amount) "s") " selected")))
+      :else state)))
 
 (defn invert-selection [state]
   (let [items (selection/invert-items (document state) (:selection state))]

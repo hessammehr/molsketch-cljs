@@ -449,6 +449,14 @@ async function openSelectionColours(page) {
   return openColours(actions, "Selection colour");
 }
 
+async function openSimilarSelection(page, tools, action = "click") {
+  await tools.getByLabel("Tools", { exact: true })[action]();
+  await tools.getByRole("button", { name: "Select similar…", exact: true })[action]();
+  const panel = page.getByRole("region", { name: "Select similar", exact: true });
+  await panel.waitFor();
+  return panel;
+}
+
 async function fillColour(tools, value) {
   const palette = await openColours(tools, "Ring fill colours");
   await palette.getByRole("button", { name: value, exact: true }).click();
@@ -37918,6 +37926,20 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   await canvas.press("Control+Shift+z");
   await copySmiles("C=C.CO");
 
+  const similar = await openSimilarSelection(page, tools);
+  const crossingStrokeY = await canvas.locator(`[data-bond="${behindId}"] :is(line, path, polygon)`).first().evaluate(stroke => {
+    const { x, y, height } = stroke.getBBox();
+    return new DOMPoint(x, y + height / 2).matrixTransform(stroke.getScreenCTM()).y;
+  });
+  await page.mouse.click(crossing[0], crossingStrokeY);
+  const reference = similar.getByRole("combobox", { name: "Reference", exact: true });
+  await reference.selectOption({ label: "Double C–C bond" });
+  await canvas.locator(`[data-selection-preview] [data-bond-highlight="${behindId}"]`).waitFor({ state: "attached" });
+  await similar.getByRole("button", { name: "Select 1 bond", exact: true }).waitFor();
+  await screenshot(page, "select-similar-crossing.png");
+  await similar.getByRole("button", { name: "Cancel", exact: true }).click();
+  await similar.waitFor({ state: "detached" });
+
   await tool("Text");
   await click(385, 265);
   const place = page.getByRole("dialog", { name: "Place caption", exact: true });
@@ -47161,6 +47183,32 @@ test("replace the elements at two selected sites in a mapped route", async t => 
   }
 });
 
+test("choose a chemical reference by touch in a short pane", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: true, isMobile: true,
+  });
+  await tools.getByRole("button", { name: "Ring", exact: true }).tap();
+  await canvas.tap({ position: { x: 122, y: 42 } });
+  await countBonds(6);
+  await tools.getByRole("button", { name: "Select", exact: true }).tap();
+  await canvas.press("Escape");
+  const panel = await openSimilarSelection(page, tools, "tap");
+  const scope = panel.getByRole("combobox", { name: "Scope", exact: true });
+  assert.equal(await scope.inputValue(), "drawing");
+  assert.equal(await scope.locator('option[value="selection"]').evaluate(option => option.disabled), true);
+  await page.touchscreen.tap(...await lineEnd(canvas, 0, 1));
+  await panel.getByText("C atoms", { exact: true }).waitFor();
+  const select = panel.getByRole("button", { name: "Select 6 atoms", exact: true });
+  await select.waitFor();
+  const [area, box] = await Promise.all([canvas.boundingBox(), panel.boundingBox()]);
+  assert.ok(box.height <= 72 && box.y + box.height <= area.y);
+  assert.ok(area.height >= 85);
+  await screenshot(page, "select-similar-short-pane.png");
+  await select.tap();
+  await panel.waitFor({ state: "detached" });
+  await page.getByRole("status").getByText("6 matching atoms selected", { exact: true }).waitFor();
+});
+
 test("match atoms and bond types in a selected reaction without changing the control", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   for (const [name, x, y] of [["Ring", 210, 310], ["Ring", 540, 310], ["5-ring", 880, 310], ["Ring", 770, 495]]) {
@@ -47197,6 +47245,10 @@ test("match atoms and bond types in a selected reaction without changing the con
 
   const status = page.getByRole("status");
   const atomMenu = page.getByRole("menu", { name: "Atom options" });
+  const similar = page.getByRole("region", { name: "Select similar", exact: true });
+  const scope = similar.getByLabel("Scope", { exact: true });
+  const openSimilar = () => openSimilarSelection(page, tools);
+  const atomsShown = canvas.locator("[data-selection-preview] [data-text-highlight]");
   const route = async () => {
     await page.mouse.click(...await midpoint(shafts.first()), { button: "right" });
     await page.getByRole("menu", { name: "Arrow options" })
@@ -47204,27 +47256,38 @@ test("match atoms and bond types in a selected reaction without changing the con
     await status.getByText("Reaction route selected", { exact: true }).waitFor();
   };
   await click(1100, 540);
-  await page.mouse.move(...await svgGlyphPoint(oxygen.first()));
-  await canvas.press("Shift+F10");
-  const all = atomMenu.getByRole("menuitem", { name: "Select matching atoms", exact: true });
-  await all.focus();
-  await canvas.locator("[data-selection-preview] [data-text-highlight]").nth(2).waitFor({ state: "attached" });
-  await all.press("Escape");
-  await canvas.locator("[data-selection-preview]").waitFor({ state: "detached" });
   await page.mouse.click(...await svgGlyphPoint(oxygen.first()), { button: "right" });
-  await all.click();
+  await atomMenu.waitFor();
+  assert.equal(await atomMenu.getByRole("menuitem", { name: /matching atoms/i }).count(), 0);
+  await atomMenu.press("Escape");
+  await page.mouse.click(...await svgGlyphPoint(oxygen.first()));
+  await openSimilar();
+  assert.equal(await scope.inputValue(), "drawing");
+  await atomsShown.nth(2).waitFor({ state: "attached" });
+  await scope.press("Escape");
+  await similar.waitFor({ state: "detached" });
+  await canvas.locator("[data-selection-preview]").waitFor({ state: "detached" });
+  assert.equal(await canvas.locator("[data-text-highlight]").count(), 1);
+  await openSimilar();
+  await similar.getByRole("button", { name: "Select 3 atoms", exact: true }).waitFor();
+  await canvas.press("Enter");
+  await similar.waitFor({ state: "detached" });
   await status.getByText("3 matching atoms selected", { exact: true }).waitFor();
 
   const save = format => saveChainFixture(page, tools, "matching-selection-reaction", format);
   const before = await save("cdx");
   await route();
-  await page.mouse.click(...await svgGlyphPoint(oxygen.first()), { button: "right" });
-  const narrow = atomMenu.getByRole("menuitem", { name: "Keep matching atoms in selection", exact: true });
-  await narrow.hover();
-  const shown = canvas.locator("[data-selection-preview] [data-text-highlight]");
-  await shown.nth(1).waitFor({ state: "attached" });
-  assert.equal(await shown.count(), 2);
-  await narrow.click();
+  await openSimilar();
+  assert.equal(await scope.inputValue(), "selection");
+  await similar.getByText("Pick an atom or bond", { exact: true }).waitFor();
+  await page.mouse.click(...await svgGlyphPoint(oxygen.first()));
+  await atomsShown.nth(1).waitFor({ state: "attached" });
+  assert.equal(await atomsShown.count(), 2);
+  await scope.selectOption("drawing");
+  await atomsShown.nth(2).waitFor({ state: "attached" });
+  await scope.selectOption("selection");
+  await atomsShown.nth(2).waitFor({ state: "detached" });
+  await similar.getByRole("button", { name: "Select 2 atoms", exact: true }).click();
   await status.getByText("2 matching atoms selected", { exact: true }).waitFor();
   await canvas.press("Enter");
   const atoms = page.getByRole("region", { name: "Edit selected atoms preview" });
@@ -47240,16 +47303,17 @@ test("match atoms and bond types in a selected reaction without changing the con
   await canvas.press("ControlOrMeta+Shift+z");
   await isotope.nth(1).waitFor();
 
-  const bond = canvas.locator("[data-bond]").nth(23);
+  const bond = canvas.locator("[data-bond]").nth(25);
   await route();
-  await page.mouse.click(...await midpoint(bond.locator("line").first()), { button: "right" });
-  const filter = page.getByRole("menu", { name: "Bond options" })
-    .getByRole("menuitem", { name: "Keep matching bonds in selection", exact: true });
-  await filter.hover();
+  await openSimilar();
+  await page.mouse.click(...await midpoint(bond.locator("line").first()));
+  const controlBond = await bond.getAttribute("data-bond");
+  await canvas.locator(`[data-similar-reference='[:bonds ${controlBond}]']`).waitFor({ state: "attached" });
+  assert.equal(await canvas.locator(`[data-selection-preview] [data-bond-highlight="${controlBond}"]`).count(), 0);
   await canvas.locator("[data-selection-preview] [data-bond-highlight]").nth(1).waitFor({ state: "attached" });
   assert.equal(await canvas.locator("[data-selection-preview] [data-bond-highlight]").count(), 2);
   await screenshot(page, "filter-matching-reaction-bonds.png");
-  await filter.click();
+  await similar.getByRole("button", { name: "Select 2 bonds", exact: true }).click();
   await status.getByText("2 matching bonds selected", { exact: true }).waitFor();
   await canvas.press("Enter");
   const bonds = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
@@ -62352,7 +62416,7 @@ test("invert a mapped route selection and move only the grouped artwork outside 
     saveChainFixture(page, tools, name, format, selection);
   const parse = file => new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
   const original = await save("cdx", false, "inverted-selection-before");
-  const edit = tools.getByLabel("Edit", { exact: true });
+  const more = tools.getByLabel("Tools", { exact: true });
   const invert = tools.getByRole("button", { name: "Invert selection", exact: true });
   const complement = async () => {
     const xml = parse(await save("cdxml", true, "inverted-selection-control"));
@@ -62364,7 +62428,7 @@ test("invert a mapped route selection and move only the grouped artwork outside 
   await page.mouse.move(...await midpoint(0));
   await canvas.press("Shift+Space");
   await status.getByText("Reaction route selected", { exact: true }).waitFor();
-  await edit.click();
+  await more.click();
   await invert.click();
   await status.getByText("Selection inverted", { exact: true }).waitFor();
   await complement();

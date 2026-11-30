@@ -12,7 +12,6 @@
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
-            [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.shortcuts :as shortcuts]
             [molsketch-cljs.templates :as templates]
@@ -148,7 +147,7 @@
       (when shortcut
         (.querySelector root (str "button[aria-keyshortcuts='" shortcut "']"))))))
 
-(defn- key-down! [{:keys [app-state open-shortcuts! edit-pointed!] :as session} event]
+(defn- key-down! [{:keys [app-state open-shortcuts! edit-pointed!] :as session} ^js event]
   (.stopPropagation event)
   (allow-overlap! app-state event)
   (let [key (.-key event)
@@ -350,24 +349,6 @@
                                            (fn [] (swap! app-state editor/select-ring-items items message)) false))
         label])]))
 
-(defn- chemical-match-actions [{:keys [app-state] :as session} document target selected]
-  (when-let [matches (selection/chemical-matches document target)]
-    (let [scoped (when (next selected) (selection/chemical-matches document target selected))
-          atom? (= :nodes (first target))
-          noun (if atom? "atoms" "bonds")
-          criterion (if atom? (str "element " (name (get-in document (conj target :elem) :C))) "order and bond type")]
-      [:<>
-       (for [[items in-selection? label scope] [[matches false (str "Select matching " noun) "in the drawing"]
-                                               [scoped true (str "Keep matching " noun " in selection") "in the selection"]]
-             :when (and (seq items) (not= items selected)
-                        (if in-selection? (and (items target) (not= matches scoped)) (next matches)))]
-         ^{:key label}
-         [:button (assoc (selection-preview-attrs app-state items)
-                         :type "button" :role "menuitem"
-                         :title (str (count items) " with the same " criterion " " scope)
-                         :on-click #(choose! session nil (fn [] (swap! app-state editor/select-matching-chemistry target in-selection?)) false))
-          label])])))
-
 (defn- molecule-actions [{:keys [app-state] :as session} document target clean! properties! & [autofocus?]]
   (let [choose #(choose! session #{target} %1 %2)]
     [:<>
@@ -412,7 +393,6 @@
         choose #(choose! session #{target} %1 %2)]
     [:<>
      order-actions
-     [chemical-match-actions session document target selection]
      (when (and atom? (not (:ports abbreviation)))
        [branch-sprout-action app-state (second target) choose])
      (when center
@@ -530,7 +510,7 @@
   (let [atom (get-in document [:nodes id])]
     (or (:label atom) (name (:elem atom :C)))))
 
-(defn- target-label [document [kind id :as item]]
+(defn target-label [document [kind id :as item]]
   (let [entity (get-in document item)]
     (case kind
       :nodes (str (atom-symbol document id) " atom")

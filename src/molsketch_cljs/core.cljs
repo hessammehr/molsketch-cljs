@@ -904,6 +904,10 @@
   (swap! app-state (if apply? editor/place-alignment editor/cancel))
   (when-not (:alignment @app-state) (some-> @svg-element .focus)))
 
+(defn- finish-similar-selection! [{:keys [app-state svg-element]} apply?]
+  (swap! app-state (if apply? editor/apply-similar-selection editor/cancel))
+  (when-not (:similar-selection @app-state) (some-> @svg-element .focus)))
+
 (defn finish-alternative-group! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-alternative-group editor/cancel))
   (some-> @svg-element .focus))
@@ -1162,7 +1166,7 @@
           toolbox-menu? (some-> (.-target event)
                                 (.closest "nav.toolbox details.toolbox-menu[open], .selection-colour-menu[open]"))]
       ;; Toolbar menus keep drawing shortcuts from reaching the canvas.
-      (when (or open-edit? toolbox-menu?)
+      (when (or open-edit? toolbox-menu? (:similar-selection state))
         (.preventDefault event)
         (.stopPropagation event)
         (when-not (or (.-repeat event) (.. event -nativeEvent -isComposing))
@@ -1234,6 +1238,7 @@
                     true)
                 :else (placement-key session event key lower command finish-alignment!)))
             (:alternative-edit state) (placement-key session event key lower command finish-alternative-group!)
+            (:similar-selection state) (placement-key session event key lower command finish-similar-selection!)
             (:number-edit state) (placement-key session event key lower command finish-numbering!)
             (:branch-edit state)
             (if-let [direction (when-not command ({"ArrowLeft" 1 "ArrowRight" -1} key))]
@@ -1820,7 +1825,8 @@
         existing-bond (get-in state [:gesture :bond-target :bond])
         painting-bond? (or existing-bond (get-in state [:gesture :painted-bonds]))
         menu (:item-menu state)
-        menu-selection-preview (:selection-preview menu)
+        similar (:similar-selection state)
+        selection-preview (or (:selection-preview menu) (:matches similar))
         branch-preview? (:add-branches? menu)
         menu-target (when (next (:targets menu)) (or (:preview menu) (:target menu)))
         selecting-area? (#{:box :lasso} (get-in state [:gesture :mode]))
@@ -1834,7 +1840,7 @@
         editing-artwork (when (= :artwork-size (get-in state [:transform-edit :kind]))
                           (get-in state [:transform-edit :selection]))
         selected (cond
-                   menu-selection-preview menu-selection-preview
+                   selection-preview selection-preview
                    editing-arrows (into #{} (map #(vector :objects %)) editing-arrows)
                    formatting-captions (into #{} (map #(vector :objects %)) formatting-captions)
                    (seq editing-bonds) (into #{} (map #(vector :bonds %)) editing-bonds)
@@ -1847,13 +1853,13 @@
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
         exact-transform? (or editing-artwork (= :transform (get-in state [:transform-edit :kind])))
-        frame (when-not (or menu-selection-preview (seq editing-bonds) editing-arrows formatting-captions editing-repeat moving-mark? (:math-edit state) branch-preview?)
+        frame (when-not (or selection-preview similar (seq editing-bonds) editing-arrows formatting-captions editing-repeat moving-mark? (:math-edit state) branch-preview?)
                 (when-let [frame (editor/selection-frame (cond-> state editing-artwork (assoc :selection editing-artwork)))]
                   (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
-        [active-arrow active-grip] (when-not (or frame branch-preview? exact-transform?) (editor/active-arrow-handle state))
+        [active-arrow active-grip] (when-not (or frame similar branch-preview? exact-transform?) (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (cond
-                (or menu-selection-preview (every? #(= :bonds (first %)) selected)) selected
+                (or selection-preview (every? #(= :bonds (first %)) selected)) selected
                 (not frame) (groups/roots (:groups document) selected))
         editing? (or (:atom-edit state) (:text-edit state) (:math-edit state))
         curve-start (:curve-start state)
@@ -1867,7 +1873,7 @@
         contact-state (if (or (get-in state [:gesture :curve-error]) (get-in state [:arrow-placement :error]))
                         "blocked" true)
         bond-preview (:bond-hover-preview state)
-        hover (when-not (or selecting-area? menu-selection-preview bridge? editing? editing-bonds editing-arrows formatting-captions
+        hover (when-not (or selecting-area? selection-preview bridge? editing? editing-bonds editing-arrows formatting-captions
                             painting-bond? curve-start pending-source reaction-source menu-target (:existing? bond-preview))
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
@@ -2015,13 +2021,20 @@
      (when-let [shape (item-highlight document hover zoom true)]
        [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
      (when-not editing?
-       (if menu-selection-preview
+       (if selection-preview
          [:g {:data-selection-preview true :aria-hidden true}
           [selected-item-outlines document roots nil zoom false nil nil]]
          [selected-item-outlines document roots hover zoom selecting-area?
           (when (and drop-join? (get-in state [:template-preview :document]))
             (get-in state [:template-preview :target]))
           (when selecting-area? (raster-ink/revision))])))
+   (when-let [reference (:reference similar)]
+     (let [box (arrange/bounds document #{reference})
+           colour "#A86B00"]
+       [:g {:data-similar-reference (pr-str reference) :stroke colour}
+        (text-highlight box zoom nil colour)]))
+   (when (and similar (:hover state) (not= (:hover state) (:reference similar)) selection-preview)
+     (item-highlight document (:hover state) zoom false))
    (when frame [transform-overlay frame (get-in state [:view :zoom])])
    (when bridge? [bridge-overlay document state zoom])
    (when-let [[a b] (editor/bridge-guide state)]
@@ -2088,7 +2101,7 @@
                 {:key (str "alignment" axis)}))
    (when-let [spacing (get-in state [:gesture :spacing])]
      [spacing-overlay spacing zoom])
-   (for [[kind id] (when (and (not frame) (#{:select :lasso :arrow} (:tool state))) selected)
+   (for [[kind id] (when (and (not frame) (not similar) (#{:select :lasso :arrow} (:tool state))) selected)
          :when (= kind :objects)
          :let [object (get-in document [:objects id])] :when (= :arrow (:kind object))
          {:keys [key point]} (arrows/handles object)
@@ -4072,9 +4085,6 @@
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
       (when-not selected?
         [menu-action session "Place atom…" #(edit-item! session) {:dialog? true :title "Enter"}])
-      [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document)) {:title "⌘/Ctrl-A"}]
-      [menu-action session "Invert selection" #(swap! app-state editor/invert-selection)
-       {:title "⌘/Ctrl-Shift-I" :disabled (not (some seq ((juxt :nodes :bonds :objects) document)))}]
       [menu-action session "Find structure…" #(search-panel/open! app-state)
        {:dialog? true :title "⌘/Ctrl-F" :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
       [menu-action session "Cut selection" #(cut! session) {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]
@@ -4503,6 +4513,7 @@
 (defn tools-menu [{:keys [app-state] :as session} state document compact? narrow-toolbar?]
   (let [selection (:selection state)
         arrow-selected? (seq (reaction-edit/selected-arrows document selection))
+        items? (some seq ((juxt :nodes :bonds :objects) document))
         aromatic-disabled? (if (seq selection)
                              (empty? (m/selection-nodes document selection))
                              (empty? (:nodes document)))
@@ -4517,6 +4528,16 @@
        (when compact?
          [menu-action session "Keyboard shortcuts…" #(open-shortcuts! session)
           {:title "?" :dialog? true}])
+       [:h3 "Selection"]
+       [menu-action session "Select similar…" #(swap! app-state editor/begin-similar-selection)
+        {:title "Select atoms of the same element or bonds of the same type"
+         :disabled (or (empty? (:nodes document)) (editor/editing? state))}]
+       [:div.toolbox-pair
+        [menu-action session "Select all" #(swap! app-state assoc :selection (m/all-items document))
+         {:title "⌘/Ctrl-A" :disabled (not items?)}]
+        [menu-action session "Invert selection" #(swap! app-state editor/invert-selection)
+         {:title "⌘/Ctrl-Shift-I" :disabled (not items?)}]]
+       [:div.toolbox-rule]
        [:h3 "Draw"]
        (when narrow-toolbar?
          [:<>
@@ -4572,6 +4593,61 @@
      {:aria-label "Tools" :title (if compact? "Edit, tools and shortcuts" "Tools")
       :on-key-down (when compact? open-edit-menu!)}
      {:on-toggle (when compact? reset-arrange-menu!)}]))
+
+(defn- similar-reference-label [document [kind :as reference]]
+  (case kind
+    :nodes (str (name (get-in document (conj reference :elem) :C)) " atoms")
+    :bonds (let [[order display query second-stroke] (picking/chemical-type kind (get-in document reference))
+                 order-name ({1 "single" 1.5 "aromatic" 2 "double" 3 "triple"} order)
+                 display-name (case display
+                                :solid nil
+                                :hash "hashed wedge"
+                                :hollow "hollow wedge"
+                                :dash "dashed"
+                                :dative "coordinate"
+                                (some-> display name (str/replace "-" " ")))]
+             (if query "Same bond query"
+               (str (str/capitalize (str/join " " (remove nil? [order-name display-name "bonds"])))
+                    (when (and (= :dash second-stroke) (not= :dash display)) " · dashed second stroke"))))
+    "Pick an atom or bond"))
+
+(defn- similar-selection-controls [{:keys [app-state] :as session} {:keys [base reference scope selection matches choices]}]
+  (let [amount (count matches)
+        choice (str (.indexOf (to-array choices) reference))
+        action (cond
+                 (nil? reference) "Select matches"
+                 (zero? amount) "No matches"
+                 :else (str "Select " amount (if (= :nodes (first reference)) " atom" " bond")
+                            (when (> amount 1) "s")))]
+    [:section.reaction-panel.reaction-row.similar-selection
+     {:aria-label "Select similar"
+      :on-key-down (fn [event]
+                     (when (= "Escape" (.-key event))
+                       (.preventDefault event)
+                       (.stopPropagation event)
+                       (finish-similar-selection! session false)))}
+     [:div.similar-reference
+      [:span {:title "Click an atom or bond to change the reference"}
+       (similar-reference-label base reference)]
+      (when (next choices)
+        [:select {:aria-label "Reference" :value choice
+                  :on-change #(swap! app-state editor/set-similar-reference
+                                     (get choices (js/Number (.. % -target -value))) scope)}
+         (for [[index item] (map-indexed vector choices)]
+           ^{:key item} [:option {:value (str index)} (item-menu/target-label base item)])])]
+     [:label.similar-scope
+      [:span "Scope"]
+      [:select {:aria-label "Scope" :value (name scope)
+                :on-change #(swap! app-state editor/set-similar-reference reference (keyword (.. % -target -value)))}
+       [:option {:value "drawing"} "Drawing"]
+       [:option {:value "selection" :disabled (empty? selection)} "Current selection"]]]
+     [:div.similar-actions
+      [:button {:type "button" :aria-label "Cancel" :title "Cancel (Esc)"
+                :on-click #(finish-similar-selection! session false)}
+       (tool-icons/icon :cancel)]
+      [:button {:type "button" :title "Select the highlighted matches (Enter)" :disabled (zero? amount)
+                :on-click #(finish-similar-selection! session true)}
+       action]]]))
 
 (defn shortcuts-menu [{:keys [svg-element]} overlay-height & [default-context]]
   (r/with-let [query (r/atom "") context (r/atom default-context) origin (volatile! nil)]
@@ -5534,9 +5610,10 @@
 (defn- open-item-menu! [app-state point & [allow-overlap?]]
   (when (some @app-state [:molecular-properties :sdf-edit])
     (swap! app-state dissoc :molecular-properties :sdf-edit))
-  (if (:reaction-edit @app-state)
-    (item-menu/open-reaction-caption! app-state point)
-    (item-menu/open! app-state (editor/targets-at @app-state point) point allow-overlap?)))
+  (when-not (:similar-selection @app-state)
+    (if (:reaction-edit @app-state)
+      (item-menu/open-reaction-caption! app-state point)
+      (item-menu/open! app-state (editor/targets-at @app-state point) point allow-overlap?))))
 
 (defn- schedule-touch-menu! [{:keys [app-state svg-element]} canvas id start]
   (js/setTimeout
@@ -6210,6 +6287,7 @@
                            :on-pointer-down-capture #(dismiss-on-pointer-down! session %)}
      (cond
        (:alternative-edit state) [alternative-controls session (:alternative-edit state)]
+       (:similar-selection state) [similar-selection-controls session (:similar-selection state)]
        (:apply-after-on-dismiss? structure-preview)
        [:div.cleanup-comparison
         [toolbox session state document true narrow-toolbar?]
@@ -6281,7 +6359,7 @@
                     :on-pointer-up #(canvas-pointer-change! session % :up)
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
                     :on-lost-pointer-capture #(canvas-pointer-change! session % :capture-lost)
-                    :on-double-click #(when-not (some @app-state [:structure-search :number-edit]) (canvas-double-click! session %))
+                    :on-double-click #(when-not (some @app-state [:structure-search :number-edit :similar-selection]) (canvas-double-click! session %))
                     :on-drag-over #(hover-import-drop! session %)
                     :on-drag-leave #(leave-import-drop! session %)
                     :on-drop #(drop! session %)}
@@ -6567,6 +6645,11 @@
              (when reaction (reaction-panel/feedback reaction (editor/map-gesture state)))
              (when-let [drop (:import-drop state)] (import-drop-hint drop))
              (when-let [edit (:alternative-edit state)] (alternative-hint edit))
+             (when-let [similar (:similar-selection state)]
+               (cond
+                 (seq (:matches similar)) "Click another reference · Enter selects · Esc cancels"
+                 (:reference similar) "Choose another reference or scope · Esc cancels"
+                 :else "Esc cancels"))
              (:error alignment)
              (when alignment
                (cond
