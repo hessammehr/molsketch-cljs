@@ -209,33 +209,58 @@ test("edit the atom and bond scopes from the automatic selection toolbar", async
   await bond.waitFor({ state: "detached" });
 });
 
-test("fit the selection toolbar to its wrapped controls", async t => {
+test("fit the filled-ring toolbar to its controls at desktop and narrow widths", async t => {
   const { page, canvas, tool, point, click, countBonds } = await drawing(t, {
     viewport: { width: 1000, height: 625 },
   });
   await tool("Benzene");
-  await click(600, 260);
+  await click(180, 190);
   await countBonds(6);
   await tool("Select");
-  await page.mouse.dblclick(...await point([600, 260]));
+  await page.mouse.dblclick(...await point([180, 190]));
   const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  await toolbar.getByRole("button", { name: "Ring fill", exact: true }).click();
+  const fill = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+  await fill.getByRole("button", { name: "#F5E7DE", exact: true }).click();
+  await fill.getByRole("button", { name: "Apply", exact: true }).click();
   const arrange = toolbar.getByRole("button", { name: "Arrange selection", exact: true });
   await arrange.waitFor();
-  const fit = await toolbar.evaluate(bar => {
-    const children = Array.from(bar.firstElementChild.children, element => element.getBoundingClientRect());
-    const box = bar.getBoundingClientRect();
-    return { rows: new Set(children.map(child => Math.round(child.top))).size,
-      spare: box.right - Math.max(...children.map(child => child.right)) };
-  });
-  assert.equal(fit.rows, 2);
-  assert.ok(fit.spare >= 3 && fit.spare <= 8, `unexpected space after controls: ${fit.spare}px`);
+  const assertFit = async () => {
+    const fit = await toolbar.evaluate(bar => {
+      const controls = Array.from(bar.firstElementChild.children, element => element.getBoundingClientRect());
+      const box = bar.getBoundingClientRect();
+      return { rows: new Set(controls.map(control => Math.round(control.top))).size,
+        spare: box.right - Math.max(...controls.map(control => control.right)),
+        bottom: box.bottom - Math.max(...controls.map(control => control.bottom)) };
+    });
+    assert.equal(fit.rows, 2);
+    assert.ok(fit.spare >= 3 && fit.spare <= 8, `unexpected space after controls: ${fit.spare}px`);
+    assert.ok(fit.bottom >= 3, "the last row is entirely visible");
+  };
+  await assertFit();
   await screenshot(page, "benzene-toolbar-after.png");
   await arrange.press("ArrowDown");
   const menu = toolbar.getByRole("menu", { name: "Arrange selection", exact: true });
   await menu.getByRole("menuitem", { name: "Fit selection", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
+
+  await page.setViewportSize({ width: 280, height: 375 });
+  const compact = toolbar.getByRole("button", { name: "Selection options", exact: true });
+  await compact.waitFor();
+  await assertFit();
+  await screenshot(page, "benzene-toolbar-narrow.png");
+  await compact.click();
+  await toolbar.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
+  const properties = page.getByRole("region", { name: "Molecular properties", exact: true });
+  await properties.getByText("C₆H₆", { exact: true }).waitFor();
+  await properties.getByRole("button", { name: "Close molecular properties" }).click();
+
+  await page.setViewportSize({ width: 1000, height: 625 });
+  await arrange.waitFor();
+  await assertFit();
   assert.equal(await canvas.locator("[data-bond]").count(), 6);
+  assert.equal(await canvas.locator("[data-ring-fill]").getAttribute("fill"), "#F5E7DE");
 });
 
 test("start a blank drawing with Bond and save the first reaction", async t => {
@@ -23775,7 +23800,7 @@ test("recolour one fused ring from the floating toolbar", async t => {
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitem", { name: "Edit ring fill…", exact: true }).count(), 0);
   await selectPointedRing(page);
-  await selectionAction(page, "Ring fill").click();
+  await chooseSelectionCommand(page, "Selected ring options", "Fill…");
   await fill(blue).waitFor();
   await clear.click();
   await fill(blue).waitFor({ state: "detached" });
