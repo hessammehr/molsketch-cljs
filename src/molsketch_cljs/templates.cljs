@@ -861,18 +861,36 @@
                 {:fixed-orders (changed-cycle-orders (:bonds fixed) fixed-edges doubles)
                  :moving-orders (changed-cycle-orders (:bonds moving) moving-edges doubles)})))))
 
-(defn- preserve-fused-circles [document fixed moving faces remap]
-  (if-let [[fixed-face moving-face] faces]
-    (let [sources (for [[source face node-id] [[fixed fixed-face identity] [moving moving-face remap]]
-                        :when (seq (:aromatic source))
-                        :let [edges (set (aromatic/edges face))]
-                        system (mapcat :systems (m/aromatic-entries source))
-                        :when (some #(= edges (set (aromatic/edges %))) (drawing/aromatic-faces source system))]
-                    {:document source :system system :node-id node-id})]
-      (if (seq sources)
-        (circle-style/fuse-systems document [fixed-face (mapv remap moving-face)] sources)
-        document))
-    document))
+(defn- saturated-fusion-edge? [document edge]
+  (let [seam (m/ends (get-in document [:bonds edge]))]
+    (and (= 1 (fusion-bond-order (get-in document [:bonds edge])))
+         (some (fn [{:keys [face]}]
+                 (every? (fn [[a b]]
+                           (let [bond (get-in document [:bonds (construction/edge-id document a b)])]
+                             (and (= 1 (fusion-bond-order bond)) (nil? (:query-order bond)))))
+                         (aromatic/paired face)))
+               (vals (ring-fills/edge-faces document seam))))))
+
+(defn- preserve-fused-circles [document fixed moving target edge aromatic-faces remap]
+  (let [[fixed-face moving-face]
+        (or aromatic-faces
+            (when (or (seq (:aromatic fixed)) (seq (:aromatic moving)))
+              ;; Sharing a single edge with a saturated face leaves the existing pi path.
+              [(when (and (seq (:aromatic fixed)) (saturated-fusion-edge? moving edge))
+                 (:face (aromatic-fusion-ring fixed target)))
+               (when (and (seq (:aromatic moving)) (saturated-fusion-edge? fixed target))
+                 (:face (aromatic-fusion-ring moving edge)))]))
+        sources (for [[source face node-id] [[fixed fixed-face identity] [moving moving-face remap]]
+                      :when (and face (seq (:aromatic source)))
+                      :let [edges (set (aromatic/edges face))]
+                      system (mapcat :systems (m/aromatic-entries source))
+                      :when (some #(= edges (set (aromatic/edges %))) (drawing/aromatic-faces source system))]
+                  {:document source :system system :node-id node-id})]
+    (if (seq sources)
+      (circle-style/fuse-systems document (cond-> []
+                                           fixed-face (conj fixed-face)
+                                           moving-face (conj (mapv remap moving-face))) sources)
+      document)))
 
 (defn fusion-poses [document fragment target edge & [include-blocked?]]
   (let [host (get-in document [:bonds target])
@@ -951,7 +969,7 @@
                         {:bond target}))))
     (let [placed (-> (m/transform-selection fragment #{} transform) (apply-cycle-orders moving-orders))
           [appended selection ids] (m/append-document (apply-cycle-orders document fixed-orders) placed [0 0] shared)
-          appended (preserve-fused-circles appended document fragment aromatic-faces #(ids [:nodes %]))]
+          appended (preserve-fused-circles appended document fragment target (:edge pose) aromatic-faces #(ids [:nodes %]))]
       {:document (m/retain-groups appended) :selection selection :fusion target :side side})))
 
 (defn- ring-side [document bond]
@@ -1005,7 +1023,7 @@
             merged (-> document (m/transform-selection items transform)
                        (apply-cycle-orders fixed-orders) (apply-cycle-orders moving-orders)
                        (m/merge-atom-pairs pairs {edge target}))
-            merged (preserve-fused-circles merged stationary fragment aromatic-faces #(get pairs % %))
+            merged (preserve-fused-circles merged stationary fragment target edge aromatic-faces #(get pairs % %))
             receiving (set (vals pairs))
             merged (drawing/reflow-imported-labels document merged receiving)
             merged (mechanism-arrows/refit-merged-anchors document merged receiving)

@@ -1903,20 +1903,22 @@
       (> (number-prop incoming 0x501 0) (number-prop host 0x501 0))
       (assoc-in (conj host-path :properties 0x501) (prop incoming 0x501)))))
 
-(defn merge-connection-table [tree imported host-path incoming-path children]
+(defn- connection-child? [circles {:keys [tag id]}]
+  (or (contains? #{0x8004 0x8005} tag) (and (= 0x8007 tag) (contains? circles id))))
+
+(defn merge-connection-table [tree imported host-path incoming-path children circles]
   (let [incoming (get-in imported incoming-path)
         host (get-in tree host-path)
         remap #(source/replace-reference % (:id incoming) (:id host))
-        {nodes-and-bonds true others false}
-        (group-by #(contains? #{0x8004 0x8005} (:tag %)) (map remap children))
-        tree (append-connection-children tree host-path incoming nodes-and-bonds)
+        {connected true others false} (group-by (partial connection-child? circles) (map remap children))
+        tree (append-connection-children tree host-path incoming connected)
         imported (cond-> (remap imported)
                    (seq others) (assoc-in (conj incoming-path :children) others)
                    (empty? others) (update-in (pop incoming-path)
                                               #(filterv (fn [object] (not= (:id object) (:id incoming))) %)))]
     [tree imported]))
 
-(defn merge-fused-source [tree imported shared]
+(defn merge-fused-source [tree imported shared circles]
   (let [bond (some (fn [[[kind _] id]] (when (= kind :bonds) id)) shared)
         atoms (sort (keep (fn [[[kind _] id]] (when (= kind :nodes) id)) shared))
         shared-ids (set (vals shared))
@@ -1929,14 +1931,14 @@
                       (some #(fragment-containing tree 0x8004 %) atoms))
         children (filterv #(not (shared-ids (:id %))) (:children incoming))]
     (if host-path
-      (merge-connection-table tree imported host-path incoming-path children)
+      (merge-connection-table tree imported host-path incoming-path children circles)
       [tree (assoc-in imported (conj incoming-path :children) children)])))
 
-(defn merge-attached-source [tree imported document [bond target anchor]]
+(defn merge-attached-source [tree imported document [bond target anchor] circles]
   (let [host-path (fragment-containing tree 0x8004 target)
         incoming-path (fragment-containing imported 0x8004 anchor)]
     (if (and host-path incoming-path (= #{target anchor} (get-in document [:bonds bond :nodes])))
-      (merge-connection-table tree imported host-path incoming-path (get-in imported (conj incoming-path :children)))
+      (merge-connection-table tree imported host-path incoming-path (get-in imported (conj incoming-path :children)) circles)
       [tree imported])))
 
 (defn rewired-atom-references [document baseline]
@@ -1965,8 +1967,7 @@
 
 (defn- editable-connection-table? [{:keys [properties children xml]} circles]
   (and (every? (into fragment-styles [0xa 0x204 0x501]) (keys properties))
-       (every? (fn [{:keys [tag id]}]
-                 (or (#{0x8004 0x8005} tag) (and (= 0x8007 tag) (contains? circles id)))) children)
+       (every? (partial connection-child? circles) children)
        (every? #{"id" "Z" "BoundingBox" "Absolute" "color" "bgcolor" "BondLength" "BondSpacing" "BondSpacingAbs"
                  "LineWidth" "BoldWidth" "MarginWidth" "HashSpacing"} (keys (:attrs xml)))
        (not-any? #(and (map? %) (not (contains? % :object))) (:children xml))))
@@ -2127,12 +2128,12 @@
                                          (update :properties merge (select-keys (get-in first-source [:tree :properties])
                                                                                [0x800 0x801 0x802])))))
           start (max (source/maximum-id initial) (m/next-id document) reserved-id)
-          [tree additions _]
+          [tree additions _ imported-circles]
           (reduce
-           (fn [[tree additions last-id] {:keys [ids offset shared attachment inherit-drawing-style?] fragment :document}]
+           (fn [[tree additions last-id circles] {:keys [ids offset shared attachment inherit-drawing-style?] fragment :document}]
              (if-not (some (fn [[[kind _ :as item] new-id]]
                              (and (not (contains? shared item)) (get-in document [kind new-id]))) ids)
-               [tree additions last-id]
+               [tree additions last-id circles]
                ;; Rebuild nested copy records with the same placeholders used
                ;; by the outer native export and keep their baseline in sync.
                (let [fragment (cond-> (drawing/with-artwork-placeholders fragment)
@@ -2150,9 +2151,14 @@
                                                  (source/stereo-group-map tree original)
                                                  (when-not inherit-drawing-style?
                                                    (inherited-copy-properties document fragment original)))
+                     ;; A fused seam can temporarily have only the host bond's order.
+                     ;; Keep the known ownership until the final ring writer runs.
+                     source-circles (into {} (map (fn [[bonds id]] [(into #{} (map mapping) bonds) (mapping id)]))
+                                          (:written-aromatic-circles original))
+                     circle-ids (set (vals source-circles))
                      [merged imported] (cond
-                                         (seq shared) (merge-fused-source (:tree resources) imported shared)
-                                         attachment (merge-attached-source (:tree resources) imported document attachment)
+                                         (seq shared) (merge-fused-source (:tree resources) imported shared circle-ids)
+                                         attachment (merge-attached-source (:tree resources) imported document attachment circle-ids)
                                          :else [(:tree resources) imported])
                      page (page-path merged)
                      ;; Page wrappers are layout, not chemical groups. ChemDraw
@@ -2167,8 +2173,8 @@
                                   (if (and (#{:nodes :bonds :objects} kind) (not (contains? shared item)))
                                     (assoc-in result [kind new-id] (m/copied-entity fragment kind id ids offset))
                                     result)) additions ids)]
-                 [tree additions last-id])))
-           [initial {} start] (:cdx-imports document))
+                 [tree additions last-id (merge circles source-circles)])))
+           [initial {} start {}] (:cdx-imports document))
           paths (read tree)
           baseline (reduce (fn [baseline kind]
                              (reduce-kv (fn [baseline id entity]
@@ -2193,7 +2199,7 @@
                      (seq (:ring-fills paths)) (assoc :ring-fills (:ring-fills paths)))]
       (-> document (dissoc :cdx-imports)
           (assoc :cdx-source {:tree tree :baseline baseline :partial? (get-in document [:cdx-source :partial?])
-                              :aromatic-graphics (get-in paths [:cdx-source :aromatic-graphics])
+                              :aromatic-graphics (merge imported-circles (get-in paths [:cdx-source :aromatic-graphics]))
                               :ring-fill-graphics (get-in paths [:cdx-source :ring-fill-graphics])})))))
 
 (defn allocate-fragments [tree page document baseline]

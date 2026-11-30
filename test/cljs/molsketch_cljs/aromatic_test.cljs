@@ -283,6 +283,7 @@
         local-ink (m/style-items benzene #{[:bonds bond]} {:line-width 1.25 :color "#21773F"})
         resized (circle-style/change-circle ink ids {:radius 6.7})
         shifted (m/transform-selection benzene #{} #(v/translate [25 13] %))
+        turned (m/transform-selection benzene #{} #(v/rotate-degrees % 90))
         imported (first (m/append-document ink benzene [68 27]))]
     (is (seq (geometry before)))
     (doseq [[document expected] [[ink "#E54438"] [local-ink "#000000"]]
@@ -301,10 +302,15 @@
         (is (= 6 (count (filter #(and (= 0x8005 (:tag %))
                                       (= 128 (chemdraw/number-prop % 0x600 1)))
                                 (source/objects tree)))))))
-    (doseq [edited [resized shifted]]
+    (doseq [edited [resized turned]]
       (is (empty? (native-circles (chemdraw/write edited))))
       (is (= (set (keys (:bonds benzene)))
              (set (keys (circular/marked-bond-presentations (cdxml/read (cdxml/write edited))))))))
+    (let [[circle :as circles] (native-circles (chemdraw/write shifted))]
+      (is (= 1 (count circles)))
+      (doseq [tag [0x20d 0x20e 0x20f]]
+        (is (= (v/translate [25 13] (circular/native-point3 before tag))
+               (circular/native-point3 circle tag)))))
     (let [[host copy :as retained] (sort-by #(first (circular/native-point3 % 0x20d))
                                            (native-circles (chemdraw/write imported)))]
       (is (= 2 (count retained)))
@@ -313,25 +319,32 @@
         (is (= (v/translate [68 27] (circular/native-point3 before tag))
                (circular/native-point3 copy tag)))))))
 
-(deftest joined-aromatic-circle-survives-native-resaves
+(deftest joined-and-fused-aromatic-circles-survive-native-resaves
   (async done
-    (let [file "test/fixtures/native/joined-aromatic-circle"
-          documents [(chemdraw/read (cdx/read (fs/readFileSync (str file ".cdx"))))
-                     (cdxml/read (fs/readFileSync (str file ".cdxml") "utf8"))]]
-      (doseq [document documents
+    (let [cases [{:name "joined-aromatic-circle" :size [12 13] :centre [196 89]
+                  :smiles "c1ccc(C2CCCCC2)cc1"}
+                 {:name "fused-aromatic-circle" :size [10 11] :centre [137.94000244140625 89]
+                  :smiles "c1ccc2c(c1)CCCC2"}]
+          controls (for [{:keys [name] :as check} cases
+                         :let [path (str "test/fixtures/native/" name)]
+                         document [(chemdraw/read (cdx/read (fs/readFileSync (str path ".cdx"))))
+                                   (cdxml/read (fs/readFileSync (str path ".cdxml") "utf8"))]]
+                     [document check])]
+      (doseq [[document {:keys [size centre]}] controls
               :let [tree (get-in document [:cdx-source :tree])
                     fragments (filter #(= 0x8003 (:tag %)) (source/objects tree))
                     [circle :as circles] (native-circles tree)
                     [_ attrs] (printed-mark document)]]
-        (is (= [1 12 13 1] [(count fragments) (count (:nodes document)) (count (:bonds document)) (count circles)]))
-        (is (= [196 89] (circular/native-point3 circle 0x20d)))
-        (is (= [196 89 6.8600006103515625 1.25] (mapv attrs [:cx :cy :r :stroke-width])))
-        (is (= {128 6 1 7}
-               (into {} (frequencies (for [b (:children (first fragments)) :when (= 0x8005 (:tag b))]
-                                       (chemdraw/number-prop b 0x600 1)))))))
-      (-> (js/Promise.all (to-array (map chemistry/write-smiles documents)))
+        (is (= [1 1] [(count fragments) (count circles)]))
+        (is (= size [(count (:nodes document)) (count (:bonds document))]))
+        (is (= centre (circular/native-point3 circle 0x20d) (mapv attrs [:cx :cy])))
+        (is (= [6.8600006103515625 1.25] (mapv attrs [:r :stroke-width])))
+        (is (= {128 6 1 (- (second size) 6)}
+               (frequencies (for [b (:children (first fragments)) :when (= 0x8005 (:tag b))]
+                              (chemdraw/number-prop b 0x600 1))))))
+      (-> (js/Promise.all (to-array (map (comp chemistry/write-smiles first) controls)))
           (.then (fn [smiles]
-                   (is (= ["c1ccc(C2CCCCC2)cc1" "c1ccc(C2CCCCC2)cc1"] (vec smiles)))
+                   (is (= (mapv (comp :smiles second) controls) (vec smiles)))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
 

@@ -178,17 +178,22 @@
            (< 6.95 r 7.05)
            (> (apply min clearances) (* 0.995 (apply max clearances)))))))
 
-(defn- source-geometry? [document baseline {:keys [boundary bonds shape]} original]
-  ;; Only compare the unchanged aromatic ring. An external single bond
-  ;; may have been added or removed after the source circle was recorded.
+(defn- source-circle-offset [document baseline {:keys [boundary bonds shape]} original]
+  ;; A rigid translation preserves the ring and the orientation of the
+  ;; native oval. Rotation, scaling and an edited pi system can change
+  ;; the way ChemDraw interprets this artwork.
   (when (and original baseline)
     (let [signature #(m/aromatic-signature (update % :bonds select-keys bonds) boundary)
-          points (positions document boundary)]
-      (when (and (= points (positions baseline boundary))
+          before (positions baseline boundary)
+          after (positions document boundary)]
+      (when (and (every? some? before)
                  (= (signature baseline) (signature document)))
-        (when-let [radius (match-circle {:points points} original)]
-          (and (< (abs (- radius (:r shape))) 0.01)
-               (< (v/distance (native-point3 original 0x20d) [(:cx shape) (:cy shape)]) 0.01)))))))
+        (let [offset (v/displacement (first before) (first after))]
+          (when (every? #(< % 1e-14) (map #(v/distance-squared (v/translate %1 offset) %2) before after))
+            (when-let [radius (match-circle {:points before} original)]
+              (when (and (< (abs (- radius (:r shape))) 0.01)
+                         (< (v/distance (v/translate (native-point3 original 0x20d) offset) [(:cx shape) (:cy shape)]) 0.01))
+                offset))))))))
 
 (defn- circle-object [id attrs color-id original retain-geometry?]
   (let [{:keys [cx cy r stroke stroke-width]} attrs
@@ -309,15 +314,18 @@
         placements (for [{:keys [bonds shape] :as system} systems
                          :when (and shape (supported-ring? document system))
                          :let [original (source-graphics (get old-graphics bonds))
-                               retain-geometry? (source-geometry? document baseline system original)]
-                         :when (or retain-geometry? (verified-pyrrole? document system))
+                               offset (source-circle-offset document baseline system original)]
+                         :when (or offset (verified-pyrrole? document system))
                          :let [parent (some (fn [[id ids]] (when (set/subset? bonds ids) id)) fragments)] :when parent]
-                     (assoc system :parent parent :original original :retain-geometry? retain-geometry?))
+                     (assoc system :parent parent
+                            :original (cond-> original (and offset (some #(not (zero? %)) offset)) (source/translate-tree offset))
+                            :retain-geometry? (some? offset)))
         drawn (set (map :bonds placements))
         fallback (bond-tags tag-prefix (remove #(drawn (:bonds %)) systems))
         markers (into (bond-tags hidden-prefix hidden) fallback)
         faces (face-tags (concat systems hidden))
         next-id (atom (source/maximum-id tree))
+        written (volatile! {})
         exported (into #{} (mapcat :bonds) placements)
         former (into #{} cat (keys old-graphics))
         circles (group-by :parent placements)]
@@ -327,9 +335,10 @@
                     children (into (into [] (comp (remove #(or (old-ids (:id %))
                                                                (and visible-bond? (depiction-tag? %))))
                                                   (map visit)) (:children object))
-                                   (map (fn [{:keys [shape original retain-geometry?]}]
-                                          (circle-object (or (:id original) (swap! next-id inc))
-                                                         shape color-id original retain-geometry?)))
+                                   (map (fn [{:keys [bonds shape original retain-geometry?]}]
+                                          (let [id (or (:id original) (swap! next-id inc))]
+                                            (vswap! written assoc bonds id)
+                                            (circle-object id shape color-id original retain-geometry?))))
                                    (circles id))]
                 (cond-> (assoc object :children children)
                   (and (= 0x8005 (:tag object)) (markers id)) (update :children into (cons (markers id) (faces id)))
@@ -338,5 +347,6 @@
                   (and (= 0x8005 (:tag object)) (exported id))
                   (update :properties #(assoc (dissoc % 0x602 0x603) 0x600 [128 0])))))]
       (cond-> (dissoc (if (or (seq systems) (seq markers) (seq old-ids) (some depiction-tag? (source/objects tree)))
-                        (visit tree) tree) :aromatic-omissions)
-        (seq fallback) (assoc :aromatic-omissions true)))))
+                        (visit tree) tree) :aromatic-omissions :written-aromatic-circles)
+        (seq fallback) (assoc :aromatic-omissions true)
+        (seq @written) (assoc :written-aromatic-circles @written)))))

@@ -30648,6 +30648,16 @@ test("join two native molecules with one bond and save one editable connection t
   assert.deepEqual((await save("smiles")).buffer.toString().trim().split(".").sort(), ["C1CCCCC1", "c1ccccc1"]);
 });
 
+async function nativeBenzeneCircle() {
+  const bytes = await readFile(new URL("../fixtures/native/native-aromatic-ink.cdxml", import.meta.url));
+  const source = new DOMParser().parseFromString(bytes.toString(), "application/xml");
+  const page = source.getElementsByTagName("page")[0];
+  const benzene = page.getElementsByTagName("fragment")[0];
+  for (const child of [...page.childNodes]) page.removeChild(child);
+  page.appendChild(benzene);
+  return source;
+}
+
 test("copy, join and split a native molecule with an aromatic circle", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
@@ -30661,13 +30671,8 @@ test("copy, join and split a native molecule with an aromatic circle", async t =
     await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
     await countBonds(count);
   };
-  const source = parse(await readFile(new URL("../fixtures/native/native-aromatic-ink.cdxml", import.meta.url)));
-  const sourcePage = source.getElementsByTagName("page")[0];
-  const nativeBenzene = sourcePage.getElementsByTagName("fragment")[0];
-  for (const child of [...sourcePage.childNodes]) sourcePage.removeChild(child);
-  sourcePage.appendChild(nativeBenzene);
   await open({ name: "native-benzene-circle.cdxml", mimeType: "application/xml",
-    buffer: Buffer.from(new XMLSerializer().serializeToString(source)) }, 6);
+    buffer: Buffer.from(new XMLSerializer().serializeToString(await nativeBenzeneCircle())) }, 6);
   await ring.waitFor({ state: "attached" });
   const [radius, width, colour] = await ring.evaluate(mark =>
     [mark.r.baseVal.value, Number(mark.getAttribute("stroke-width")), mark.getAttribute("stroke")]);
@@ -30749,6 +30754,126 @@ test("copy, join and split a native molecule with an aromatic circle", async t =
   await countBonds(12);
   await checked(12, 2);
   assert.equal((await save("split-native-circle", "smiles")).buffer.toString().trim(), "C1CCCCC1.c1ccccc1");
+});
+
+test("shift-drop a native aromatic circle directly onto a molecule", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const picker = page.getByRole("button", { name: "Choose join site…", exact: true });
+  const circle = canvas.locator("circle[data-delocalized]");
+  const source = await nativeBenzeneCircle();
+  const serializer = new XMLSerializer();
+  const input = serializer.serializeToString(source);
+  const host = source.cloneNode(true);
+  const [drawingPage] = host.getElementsByTagName("page");
+  const [oval] = drawingPage.getElementsByTagName("graphic");
+  oval.parentNode.removeChild(oval);
+  for (const bond of drawingPage.getElementsByTagName("b")) bond.removeAttribute("Order");
+  for (const node of [...drawingPage.getElementsByTagName("b"), ...drawingPage.getElementsByTagName("n")])
+    node.removeAttribute("color");
+  const points = Array.from(drawingPage.getElementsByTagName("n"), atom => atom.getAttribute("p").split(/\s+/).map(Number));
+  const bottom = points.reduce((a, b) => a[1] > b[1] ? a : b);
+  const side = points.reduce((a, b) => a[0] > b[0] ? a : b);
+  const open = async (copy, bonds) => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(copy);
+    await status.getByText(`Opened ${copy.name}`, { exact: false }).waitFor();
+    await countBonds(bonds);
+  };
+  const saturated = { name: "native-saturated-ring.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from(serializer.serializeToString(host)) };
+  await open(saturated, 6);
+  async function drop(target, site) {
+    const position = await canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+      const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+      return [p.x, p.y];
+    }, target);
+    await page.mouse.move(...position);
+    await page.keyboard.down("Shift");
+    await canvas.evaluate((svg, { input, position: [clientX, clientY] }) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File([input], "droppable-native-circle.cdxml", { type: "application/xml" }));
+      svg.dispatchEvent(new DragEvent("drop", { dataTransfer, bubbles: true, cancelable: true,
+        shiftKey: true, clientX, clientY }));
+    }, { input, position });
+    await picker.waitFor();
+    await page.keyboard.up("Shift");
+    await picker.click();
+    const choice = page.getByRole("dialog", { name: "Imported join site" })
+      .getByRole("button", { name: site, exact: true });
+    if (site.startsWith("Ring bond")) {
+      const contact = await choice.locator("line").evaluate(line => {
+        const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+        return [point.x, point.y];
+      });
+      await page.mouse.click(...contact);
+    } else {
+      await choice.click();
+    }
+  }
+  async function attach(target) {
+    await drop(target, "C atom 1");
+    await status.getByText(/Click or press Enter to attach/).waitFor();
+    await countBonds(13);
+    await circle.waitFor({ state: "attached" });
+    await canvas.press("Enter");
+    await picker.waitFor({ state: "detached" });
+    await countBonds(13);
+  }
+  const save = (name, format) => saveChainFixture(page, tools, name, format);
+  const inspect = output => new DOMParser().parseFromString(output.buffer.toString(), "application/xml");
+  const circleCount = xml => [...xml.getElementsByTagName("graphic")].filter(g => g.getAttribute("OvalType") === "Circle").length;
+  const expected = "c1ccc(C2CCCCC2)cc1";
+  await attach(bottom);
+  await screenshot(page, "directly-attached-native-circle.png");
+  const native = await save("directly-attached-native-circle", "cdxml");
+  const exported = inspect(native);
+  assert.equal(exported.getElementsByTagName("fragment").length, 1);
+  assert.equal(circleCount(exported), 1, "A translated circle should stay native in the joined fragment");
+  assert.equal([...exported.getElementsByTagName("b")].filter(b => b.getAttribute("Order") === "1.5").length, 6);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  await circle.waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await circle.waitFor({ state: "attached" });
+  for (const output of [native, await save("directly-attached-native-circle", "cdx"), await save("directly-attached-native-circle", "svg")]) {
+    await open(output, 13);
+    await circle.waitFor({ state: "attached" });
+    assert.equal((await save("directly-attached-native-circle", "smiles")).buffer.toString().trim(), expected);
+  }
+
+  await open(saturated, 6);
+  await attach(side);
+  const rotated = await save("rotated-attached-circle", "cdxml");
+  assert.equal(inspect(rotated).getElementsByTagName("fragment").length, 1);
+  assert.equal(circleCount(inspect(rotated)), 0, "A turned ring uses the native bond-line fallback");
+  await open(rotated, 13);
+  await circle.waitFor({ state: "attached" });
+  assert.equal((await save("rotated-attached-circle", "smiles")).buffer.toString().trim(), expected);
+
+  await open(saturated, 6);
+  const seam = points[1].map((coordinate, axis) => (coordinate + points[2][axis]) / 2);
+  await drop(seam, "Ring bond 5–6");
+  await status.getByText(/Click or press Enter to fuse/).waitFor();
+  await countBonds(11);
+  await canvas.press("Enter");
+  await picker.waitFor({ state: "detached" });
+  const fused = await save("fused-native-circle", "cdxml");
+  const fusedXML = inspect(fused);
+  assert.equal(fusedXML.getElementsByTagName("fragment").length, 1);
+  assert.equal(fusedXML.getElementsByTagName("n").length, 10);
+  assert.equal(fusedXML.getElementsByTagName("b").length, 11);
+  assert.equal(circleCount(fusedXML), 1);
+  const fusedBinary = await save("fused-native-circle", "cdx");
+  for (const output of [fused, fusedBinary]) {
+    await open(output, 11);
+    await circle.waitFor({ state: "attached" });
+    const [radius, stroke] = await circle.evaluate(mark => [mark.r.baseVal.value, Number(mark.getAttribute("stroke-width"))]);
+    near(radius, 6.86, 0.001);
+    near(stroke, 1.25, 0.001);
+    assert.equal((await save("fused-native-circle", "smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCCC2");
+  }
 });
 
 test("join molecules dropped from differently styled ChemDraw drawings", async t => {

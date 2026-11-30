@@ -51,7 +51,9 @@
             face-styles (into {} (keep (fn [{:keys [face bonds]}]
                                         (when-let [style (styles (face-edges face))] [bonds style])))
                               (drawing/aromatic-face-bonds document system))
-            styled (cond-> system (seq face-styles) (assoc :face-styles face-styles)
+            styled (cond-> system
+                     (and (:fused? system) (seq face-styles)) (assoc :face-styles face-styles)
+                     (and (not (:fused? system)) (get face-styles bonds)) (assoc :circle-style (get face-styles bonds))
                      (every? :hidden? mapped) (assoc :hidden? true))]
         (replace-systems document [system] [styled]))
       document)))
