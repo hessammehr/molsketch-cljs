@@ -4458,10 +4458,10 @@
           points (conj (or samples []) point)
           state (track-pointer state point modifiers)
           same-aim? (and edge-aim
-                         ;; A revealed bridge endpoint can now be far from the
-                         ;; pointer. Small movements should not drop the preview.
+                         ;; A revealed endpoint can be offset from the pointer.
+                         ;; Small movements should not drop the preview.
                          (< (v/distance-squared (:offset edge-aim) (:pointer-offset state))
-                            (if (= mode :bridge) 9 1e-6)))
+                            (if (#{:bridge :reaction-map} mode) 9 1e-6)))
           aim (if same-aim? (:point edge-aim) point)
           state (cond-> state
                   (not drag-pan) (assoc-in [:gesture :last] point)
@@ -4472,7 +4472,7 @@
                   (and edge-aim (not same-aim?)) (update :gesture dissoc :edge-aim))]
       (case (if drag-pan :drag-pan mode)
         :drag-pan (pan-during-drag state drag-pan)
-        :reaction-map (preview-map-drag state gesture point)
+        :reaction-map (preview-map-drag state gesture aim)
         :move (if (and (:branch-side gesture) (not (:alt modifiers)))
                 (preview-branch-drag state gesture point modifiers)
                 (preview-translation state gesture delta modifiers))
@@ -4586,10 +4586,12 @@
                  (or (nil? eligible?) (eligible? id))))
           (:nodes document))))
 
-(defn- pan-to-preview [{:keys [gesture view size]} delta]
-  (when-let [bounds (:preview-bounds gesture)]
-    (let [[left top right bottom] @bounds
-          {:keys [x y zoom]} view
+(defn- pan-to-preview [{:keys [gesture view size] :as state} delta]
+  (when-let [[left top right bottom]
+             (or (some-> (:preview-bounds gesture) deref)
+                 (when-let [point (get-in (document state) [:nodes (:map-target gesture) :pos])]
+                   (into point point)))]
+    (let [{:keys [x y zoom]} view
           screen #(v/scale (v/displacement [x y] %) zoom)
           inset 12
           limit (fn [d near far extent]
@@ -4599,7 +4601,8 @@
 
 (defn- anchored-edge-preview? [gesture]
   (or (anchored-ring-or-template? gesture)
-      (and (= :bridge (:mode gesture)) (:preview-bounds gesture))))
+      (and (= :bridge (:mode gesture)) (:preview-bounds gesture))
+      (get-in gesture [:map-preview :pair])))
 
 (defn drag-edge-direction [{:keys [gesture view size pointer-offset pointer-modifiers touch] :as state}]
   (let [{:keys [pointer-id mode start last drag-pan handle grip target base edge-pan bridge-start bridge-result]} gesture

@@ -51757,30 +51757,44 @@ test("map a reaction atom beyond the canvas edge without zooming out", async t =
   const preview = canvas.locator("[data-map-preview]");
   const markers = canvas.locator("[data-atom-map]");
   const panning = panel.getByRole("status").getByText(/Panning at canvas edge/);
-  const edge = (await canvas.boundingBox()).width - 3;
-  const revealAndAim = async () => {
-    const bounds = await canvas.boundingBox();
-    const zoom = await layer.evaluate(g => g.getScreenCTM().a);
+  const bounds = await canvas.boundingBox();
+  const zoom = await layer.evaluate(g => g.getScreenCTM().a);
+  const edge = bounds.x + bounds.width - 8;
+  const targetPreview = canvas.locator('[data-map-target="add"]');
+  const targetBefore = x => page.waitForFunction(({ target, x }) => new DOMPoint(...target)
+    .matrixTransform(document.querySelector("[data-canvas-layer]").getScreenCTM()).x <= x,
+  { target, x });
+  const reveal = async () => {
     assert.ok((await screen(target))[0] > bounds.x + bounds.width + 30);
     await page.mouse.move(...await screen(source));
     await page.mouse.down();
-    await page.mouse.move(bounds.x + edge, (await screen(target))[1], { steps: 5 });
+    await page.mouse.move(edge, (await screen(target))[1], { steps: 5 });
     await panning.waitFor();
-    await page.waitForFunction(({ target, x }) => new DOMPoint(...target)
-      .matrixTransform(document.querySelector("[data-canvas-layer]").getScreenCTM()).x < x,
-    { target, x: bounds.x + edge - 60 });
-    await page.mouse.move(bounds.x + edge - 40, (await screen(target))[1]);
-    await panning.waitFor({ state: "detached" });
-    await page.mouse.move(...await screen(target));
-    await canvas.locator('[data-map-target="add"]').waitFor();
+    await targetPreview.waitFor();
+    await targetBefore(bounds.x + bounds.width - 11.99);
+    const parked = await screen(target);
+    // A held pointer must stay over the same atom through subsequent pan ticks.
+    await page.waitForTimeout(150);
+    assert.deepEqual(await screen(target), parked);
+    await targetPreview.waitFor();
+    near(Number(await targetPreview.getAttribute("cx")), target[0], 0.01);
+    near(Number(await targetPreview.getAttribute("cy")), target[1], 0.01);
     assert.equal(await markers.count(), 0);
     assert.deepEqual(await canvas.boundingBox(), bounds);
     assert.equal(await layer.evaluate(g => g.getScreenCTM().a), zoom);
     assert.deepEqual(await lineGeometry(canvas), geometry);
   };
 
-  await revealAndAim();
+  await reveal();
   await screenshot(page, "map-atom-after-edge-pan.png");
+  const clear = (await screen(target))[1] + 48;
+  await page.mouse.move(edge, clear);
+  await panning.waitFor();
+  await targetBefore(edge - 60);
+  await page.mouse.move(edge - 40, clear);
+  await panning.waitFor({ state: "detached" });
+  await page.mouse.move(...await screen(target));
+  await targetPreview.waitFor();
   await canvas.press("Escape");
   await page.mouse.up();
   await preview.waitFor({ state: "detached" });
@@ -51790,7 +51804,8 @@ test("map a reaction atom beyond the canvas edge without zooming out", async t =
   await page.mouse.wheel((await screen(target))[0] - 766, 0);
   await page.waitForFunction(target => new DOMPoint(...target)
     .matrixTransform(document.querySelector("[data-canvas-layer]").getScreenCTM()).x > 750, target);
-  await revealAndAim();
+  await reveal();
+  await page.mouse.move(edge + 1, (await screen(target))[1] + 1);
   await page.mouse.up();
   await markers.nth(1).waitFor();
   assert.equal(await markers.count(), 2);
