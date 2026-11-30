@@ -25551,6 +25551,46 @@ test("commit the highlighted box when the final events arrive before the next pa
     assert.deepEqual(await frame.boundingBox(), expected);
   }
 
+  await canvas.press("Escape");
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(end[0], start[1]);
+  await canvas.locator("[data-selection-region=rect]").waitFor({ state: "attached" });
+  await canvas.evaluate((svg, { start, end }) => new Promise(resolve => {
+    const pointer = { bubbles: true, pointerId: Number(svg.dataset.testPointer), pointerType: "mouse" };
+    const send = (type, [clientX, clientY], buttons) => svg.dispatchEvent(new PointerEvent(type, {
+      ...pointer, clientX, clientY, button: buttons ? -1 : 0, buttons,
+    }));
+    const frame = window.requestAnimationFrame;
+    const pending = [];
+    const highlighted = () => svg.querySelector("[data-atom-highlight]");
+    // Allow the first highlights to paint while their frame bookkeeping is delayed.
+    window.requestAnimationFrame = callback => highlighted() ? pending.push(callback) : frame(callback);
+    const observe = callback => {
+      const observer = new MutationObserver(() => callback(observer));
+      observer.observe(svg, { childList: true, subtree: true });
+    };
+    observe(observer => {
+      if (!highlighted()) return;
+      observer.disconnect();
+      window.requestAnimationFrame = frame;
+      frame(() => frame(() => {
+        observe(empty => {
+          if (highlighted()) return;
+          empty.disconnect();
+          send("pointerup", start, 0);
+          pending.forEach(callback => frame(callback));
+          resolve();
+        });
+        send("pointermove", start, 1);
+      }));
+    });
+    send("pointermove", end, 1);
+  }), { start, end });
+  await page.mouse.up();
+  await frame.waitFor({ timeout: 2500 });
+  assert.deepEqual(await frame.boundingBox(), expected);
+
   await startBox();
   await page.mouse.move(...start);
   await preview.first().waitFor({ state: "detached" });

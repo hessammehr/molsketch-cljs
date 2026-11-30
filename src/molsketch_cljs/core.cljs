@@ -1410,32 +1410,34 @@
 (defn- previewed-area-drag? [{:keys [area-dragged? selection-preview]}]
   (and area-dragged? (some? selection-preview)))
 
-(defn- record-area-preview! [rendered gesture]
-  ;; An animation frame callback runs before paint. Keep the previous
-  ;; highlights until the browser has had a frame to paint their replacement.
-  (let [preview (select-keys gesture [:start :selection-preview :selection-operation])
-        {:keys [frame-pending?]} (vswap! rendered assoc :latest preview)]
-    (when-not frame-pending?
-      (vswap! rendered assoc :frame-pending? true)
-      (js/requestAnimationFrame
-       (fn []
-         (let [{:keys [latest]} (vswap! rendered dissoc :frame-pending?)]
-           (js/requestAnimationFrame #(vswap! rendered assoc :shown latest))))))))
+(defn- same-area-preview? [drag preview]
+  (and (identical? (:start drag) (:start preview))
+       (= (:selection-operation drag) (:selection-operation preview))))
 
-(defn- use-visible-area-selection [{:keys [gesture] :as state} {:keys [shown latest]}]
-  ;; A committed empty update can clear the DOM before it clears the screen.
-  ;; For other changes, use the most recent committed highlights as usual.
-  (let [{:keys [base start selection-operation selection-preview]} gesture
-        matches? #(and (identical? start (:start %)) (= selection-operation (:selection-operation %)))
-        preview (if (and (matches? shown)
-                         (matches? latest)
-                         (empty? (:selection-preview latest))
-                         (empty? selection-preview))
-                  shown latest)
+(defn- record-area-preview! [rendered gesture]
+  (let [preview (select-keys gesture [:start :selection-preview :selection-operation])
+        previous @rendered]
+    (if (and (empty? (:selection-preview preview))
+             (seq (:selection-preview previous))
+             (same-area-preview? gesture previous))
+      (when-not (:clearing? previous)
+        ;; Remember the highlights at commit time. Even a brief preview can
+        ;; paint before a frame callback runs. Give the empty box its own frame.
+        (let [pending (assoc previous :clearing? true)]
+          (vreset! rendered pending)
+          (js/requestAnimationFrame
+           (fn []
+             (js/requestAnimationFrame
+              #(when (identical? @rendered pending) (vreset! rendered preview)))))))
+      (vreset! rendered preview))))
+
+(defn- use-visible-area-selection [{:keys [gesture] :as state} preview]
+  (let [{:keys [base selection-preview]} gesture
         visible (:selection-preview preview)]
     (cond-> state
       (and (previewed-area-drag? gesture)
-           (matches? preview)
+           (same-area-preview? gesture preview)
+           (or (not (:clearing? preview)) (empty? selection-preview))
            (not-every? #(editor/in-selection? base selection-preview %) visible))
       (assoc-in [:gesture :selection-preview] visible))))
 
