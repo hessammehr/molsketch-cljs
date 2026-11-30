@@ -995,13 +995,43 @@
                                  :outline outline})))))
           spokes)))
 
+(defn- axial-branch-patches [origin spokes]
+  (let [color (:color (first spokes))]
+    (when (and (opaque-bond-colour? color) (every? #(= color (:color %)) spokes))
+      (into []
+            (keep (fn [[{a :axis left-width :width :as left} {b :axis right-width :width :as right}]]
+                    (let [corner (junction-corner false left right)
+                          gap? (if corner
+                                 (or (< (v/inner-product a corner) -1e-8)
+                                     (< (v/inner-product b corner) -1e-8))
+                                 (< (crossings/cross a b) -1e-8))]
+                      ;; Forward intersections are already inside the two strokes.
+                      ;; At a gap, overlap their shoulders to keep the ink continuous.
+                      (when gap?
+                        (let [edge-a (first (junction-edge left 1))
+                              edge-b (first (junction-edge right -1))
+                              overlap (* 0.25 (min left-width right-width))
+                              shoulder-a (v/translate edge-a (v/scale a overlap))
+                              shoulder-b (v/translate edge-b (v/scale b overlap))
+                              edge (if corner [corner] [edge-a edge-b])]
+                          {:paint [color true] :axial? true
+                           :opposites [(:opposite left) (:opposite right)]
+                           :outline (mapv (partial v/translate origin)
+                                          (into [shoulder-a] (concat edge [shoulder-b [0 0]])))})))))
+            (map vector spokes (concat (rest spokes) [(first spokes)]))))))
+
 (defn- seam-underlay [patches]
   (when (seq patches)
     (with-meta
-      [:g {:data-stereo-junction true}
-       (for [[[color :as key] seams] (sort-by key (group-by :paint patches))]
-         (let [paths (map (comp outline-path positive-outline :outline) seams)]
-           (with-meta [:path {:fill color :d (str/join " " paths)}] {:key (str key)})))]
+      (if (:axial? (first patches))
+        [:g {:data-bond-junction true}
+         (map-indexed (fn [i {[color] :paint :keys [outline]}]
+                        (with-meta [:polygon {:fill color :points (points outline)}] {:key i}))
+                      patches)]
+        [:g {:data-stereo-junction true}
+         (for [[[color :as key] seams] (sort-by key (group-by :paint patches))]
+           (let [paths (map (comp outline-path positive-outline :outline) seams)]
+             (with-meta [:path {:fill color :d (str/join " " paths)}] {:key (str key)})))])
       {::seam-patches patches})))
 
 (defn- mixed-axial-junction? [document bonds]
@@ -1015,8 +1045,10 @@
            painted (remove :hidden? incident)
            stereo? (some (comp (some-fn filled-wedges hashed-wedges) :display) painted)
            mixed-axial? (mixed-axial-junction? document painted)
+           axial-branch? (and (not stereo?) (not mixed-axial?) (<= 3 (count painted))
+                              (not-any? m/crossed-double? painted))
            hidden-branch? (and (not stereo?) (= 3 (count incident)) (= 2 (count painted)))]
-       (when (and (or (and stereo? (next painted)) hidden-branch? mixed-axial?)
+       (when (and (or (and stereo? (next painted)) hidden-branch? mixed-axial? axial-branch?)
                   (empty? (atom-runs document atom)))
          (let [origin (get-in document [:nodes atom :pos])
                ;; The hidden ray determines the cap corners of its neighbours.
@@ -1025,9 +1057,14 @@
                            (sort-by (fn [{[x y] :axis}] (js/Math.atan2 y x)))
                            vec)
                n (count spokes)]
-           (when (or (and stereo? (> n 1))
-                     (and mixed-axial? (<= 3 n))
-                     (and hidden-branch? (= n 3) (not-any? :wedge? spokes)))
+           (cond
+             (and axial-branch? (= n (count painted)))
+             (when-let [patches (seq (axial-branch-patches origin spokes))]
+               {:patches (vec patches)})
+
+             (or (and stereo? (> n 1))
+                 (and mixed-axial? (<= 3 n))
+                 (and hidden-branch? (= n 3) (not-any? :wedge? spokes)))
              (let [seams (mapv (partial junction-seam origin mixed-axial?) spokes (concat (rest spokes) [(first spokes)]))
                    bevel? (some (comp nil? :corner) seams)
                    through-atom? (or bevel? (> n 2) (some :narrow? spokes))

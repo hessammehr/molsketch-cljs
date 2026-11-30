@@ -22673,6 +22673,7 @@ test("keep ring colours while drawing and removing an internal link", async t =>
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const fillSelector = "polygon[data-ring-fill]";
   const fills = canvas.locator(fillSelector);
+  const junctions = canvas.locator("[data-bond-junction] polygon");
   const blue = "#e1ecf3", sage = "#e7eee1";
   const check = async (bonds, colours) => {
     await countBonds(bonds);
@@ -22681,6 +22682,17 @@ test("keep ring colours while drawing and removing an internal link", async t =>
         .map(p => p.getAttribute("fill").toLowerCase()).sort().join() === colours.join(), { fillSelector, colours });
   };
   const save = format => saveChainFixture(page, tools, "painted-norbornane", format);
+  const checkJoinedOutline = async () => {
+    await junctions.nth(1).waitFor();
+    assert.equal(await junctions.count(), 2);
+    const tips = await junctions.evaluateAll(polygons => polygons
+      .map(polygon => Array.from(polygon.points, point => point.x))
+      .sort((a, b) => Math.min(...a) - Math.min(...b)));
+    const xs = (await lineGeometry(canvas)).flatMap(([x1, , x2]) => [x1, x2]);
+    const width = Number(await canvas.locator("[data-bond] line").first().getAttribute("stroke-width"));
+    near(Math.min(...tips[0]), Math.min(...xs) - width / Math.sqrt(3), 0.003);
+    near(Math.max(...tips[1]), Math.max(...xs) + width / Math.sqrt(3), 0.003);
+  };
   const centre = [365, 250], left = [329, 250], right = [401, 250];
   await tool("Ring");
   await click(...centre);
@@ -22738,8 +22750,10 @@ test("keep ring colours while drawing and removing an internal link", async t =>
   await check(8, [blue, blue]);
   await canvas.press("ControlOrMeta+z");
   await check(6, [blue]);
+  await junctions.first().waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+Shift+z");
   await check(8, [blue, blue]);
+  await checkJoinedOutline();
 
   const interior = await fills.first().evaluate(polygon => {
     const points = [...polygon.points];
@@ -22765,6 +22779,7 @@ test("keep ring colours while drawing and removing an internal link", async t =>
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator("input[type=file]").setInputFiles(file);
     await check(8, [blue, sage]);
+    await checkJoinedOutline();
     assert.equal((await save("smiles")).buffer.toString().trim(), chemistry);
   }
 });

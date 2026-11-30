@@ -68,6 +68,8 @@ At a two-colour carbon junction, the neighbouring single-bond outlines share the
 
 At a mixed-colour carbon with three or more solid single bonds, adjacent strokes share the same corner and meet at the atom centre. The four-colour control has a 30° sector and matches all 20 vertices of the independent ChemDraw SVG within 0.0002 pt. The cap geometry also accommodates unequal stroke widths. The standalone walkthrough removes and restores one arm and reopens the coloured drawing in SVG, CDX and CDXML.
 
+Same-colour branches fill the outside corner where their straight strokes meet. Both norbornane bridgeheads now match the independent ChemDraw silhouette within 0.002 pt, down from 0.4535 pt. The standalone walkthrough builds the bridge, undoes and restores it, and checks both corners after SVG, CDX and CDXML reopening. Thirteen updated expected renders add only junction ink.
+
 The private reference test pairs 107 rendered stereobond polygons with distinct native paths. The 22 unlabelled solid wedges and 11 unlabelled hash bars differ by at most 0.00953pt and 0.00799pt respectively. The remaining maximum differences are 0.08373pt for labelled solid wedges and 0.07052pt for labelled hash bars. Ordinary tests use the compact synthetic stereobond sheet and both native lactic acid examples. They cover solid, bold and centred-double junctions, normal and reversed stereobonds, and hashes at terminal, connected and labelled ends.
 
 Filled wedges and adjoining strokes use common corners at unlabelled junctions. Solid strokes also share a cap with each other at a hashed branch. The 15 tested unlabelled bond ends in the chair glucose fixture agree with the independently exported ChemDraw contours within 0.002 pt at the junctions.

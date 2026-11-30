@@ -2,6 +2,7 @@
   (:require [clojure.string :as str]
             [cljs.test :refer-macros [async deftest is]]
             [molsketch-cljs.arrange :as arrange]
+            [molsketch-cljs.aromatic :as aromatic]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.construction :as construction]
             [molsketch-cljs.crossings :as crossings]
@@ -308,6 +309,35 @@
                         :when (< 0.01 (v/distance origin point) 5)]
                     point)]
       (is (= [2 2 2 2] (sort (vals (frequencies corners))))))))
+
+(deftest plain-branches-match-the-native-bond-silhouette
+  (doseq [name ["painted-norbornane" "four-colour-carbon-junction"]
+          :let [source (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+                native (native-polygons (str "test/fixtures/native/" name ".svg"))]]
+    (let [document (update source :bonds
+                           #(into (sorted-map) (map (fn [[id bond]] [id (assoc-in bond [:style :color] "#000000")])) %))
+          ink (fn [[tag {:keys [d fill]} :as primitive]]
+                (case tag
+                  :line (map second (crossings/ink primitive false))
+                  :polygon (when (= "#000000" fill) (shape-polygons primitive))
+                  :path (when (and (= "#000000" fill) (re-matches #"M[MLZ\s.,0-9+eE-]+" d))
+                          (map #(mapv vec (partition 2 (path-numbers %))) (re-seq #"M[^M]+" d)))
+                  nil))
+          union (fn [outlines]
+                  (polygon/union (map (fn [outline]
+                                        (if (neg? (aromatic/signed-area-twice outline)) (reverse outline) outline))
+                                      outlines)))
+          expected (union native)
+          actual (union (mapcat ink (filter vector? (tree-seq coll? seq (drawing/structure document)))))
+          error (fn [point contours]
+                  (apply min (for [outline contours, [a b] (v/polygon-edges outline)]
+                               (v/distance-line-section a b point))))]
+      (doseq [[id {:keys [pos]}] (:nodes document) :when (<= 3 (count (m/neighbours document id)))
+              :let [nearby #(filter (fn [point] (< (v/distance pos point) 3)) (mapcat identity %))
+                    errors (concat (map #(error % expected) (nearby actual))
+                                   (map #(error % actual) (nearby expected)))]]
+        (is (seq errors))
+        (is (< (apply max errors) 0.002) (str name " at " id ": " errors))))))
 
 (deftest offset-double-strokes-share-mixed-colour-junctions
   (let [joint [64 52]
