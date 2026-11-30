@@ -1474,7 +1474,10 @@
   (let [[x y] (:point (peek handles))
         s (/ editor/transform-grip-half-size zoom)]
     [:g {:aria-hidden true :data-transform-frame true :stroke-width (/ editor/transform-outline-width zoom)}
-     [:polygon {:points (drawing/points corners) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}]
+     [:polygon {:points (drawing/points corners)
+                :class (when-not outline-only? "selection-frame-edge")
+                :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))}
+      (when-not outline-only? [:title "Drag the frame to move the selection"])]
      (when-let [[px py] rotation-pivot]
        [:circle {:cx px :cy py :r (/ 4 zoom) :data-rotation-pivot true}])
      (when-not outline-only?
@@ -6083,6 +6086,7 @@
       [:svg.canvas {:ref attach-canvas :role "application" :aria-label (or label "Chemical structure editor")
                     :class (cond (get-in state [:gesture :drag-pan]) "panning"
                                  (= :transform (get-in state [:gesture :mode])) "transforming"
+                                 (get-in state [:gesture :frame-grab?]) "moving-selection"
                                  (= :symbol-move (get-in state [:gesture :mode])) "moving-symbol"
                                  (get-in state [:gesture :ring-interior?]) "moving-ring-interior"
                                  (= :arrow-handle (get-in state [:gesture :mode])) "reshaping-arrow"

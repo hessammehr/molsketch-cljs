@@ -588,6 +588,9 @@
 :where(.molsketch-editor) .canvas.reaction-blocked-pick { cursor: not-allowed; }
 
 :where(.molsketch-editor) .transform-grip { pointer-events: all; }
+:where(.molsketch-editor) .selection-frame-edge { pointer-events: stroke; cursor: grab; }
+:where(.molsketch-editor) .canvas.moving-selection,
+:where(.molsketch-editor) .canvas.moving-selection .selection-frame-edge { cursor: grabbing; }
 :where(.molsketch-editor) :is(.rotate-grip, .round-grip) { cursor: grab; }
 :where(.molsketch-editor) .wrap-grip { cursor: ew-resize; }
 :where(.molsketch-editor) .scale-nwse { cursor: nwse-resize; }

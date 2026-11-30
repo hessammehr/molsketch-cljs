@@ -2358,6 +2358,11 @@
 (def transform-grip-half-size 4)
 (def transform-outline-width 1.25)
 
+(defn- frame-border? [{:keys [corners zoom]} point]
+  (when (seq corners)
+    (some (fn [[from to]] (<= (v/distance-line-section from to point) (/ 2.5 zoom)))
+          (v/polygon-edges corners))))
+
 (defn- grip-face? [{origin :point :keys [operation rotation]} point zoom]
   (let [half (/ transform-grip-half-size zoom)
         border (/ transform-outline-width (* 2 zoom))
@@ -2529,9 +2534,13 @@
                (ring-interior-at state point pressed))
         ring-selected? (and ring (ring-face-selected? doc (:selection state) (:face ring)))
         covered (when-not (or handle ring) (selected-overlap state doc pressed point modifiers))
-        target (when-not ring (or covered pressed))
+        pointed (when-not ring (or covered pressed))
         near-selection-start? (and (not (or grip handle covered (:pan modifiers)))
-                                   (selection-padding? state point target))
+                                   (selection-padding? state point pointed))
+        frame-grab? (and (not (or grip handle ring))
+                         (or (nil? pointed) near-selection-start?)
+                         (frame-border? frame point))
+        target (when-not frame-grab? pointed)
         arrow-body? (arrow-item? doc target)
         target-items (cond
                        ring (molecule-selection doc (first (:face ring)))
@@ -2540,6 +2549,7 @@
         already-selected? (if ring (set/subset? target-items (:selection state))
                             (contains? (:selection state) target))
         mode (cond (:pan modifiers) :pan
+                   frame-grab? :move
                    grip :transform
                    handle :arrow-handle
                    (and (= :arrow (:tool state)) arrow-body?) :move
@@ -2554,7 +2564,7 @@
                    (= :lasso (:tool state)) :lasso
                    :else :box)
         subtracting? (and (#{:box :lasso} mode) (:alt modifiers))
-        selection (cond (or (:pan modifiers) grip subtracting? near-selection-start? (= :bridge (:tool state))) (:selection state)
+        selection (cond (or (:pan modifiers) grip frame-grab? subtracting? near-selection-start? (= :bridge (:tool state))) (:selection state)
                         (and (= :bond mode) (not= :bonds (first target))) #{}
                         (and (= :arrow (:tool state)) (not= :objects (first target))) #{}
                         (= :shape (:tool state)) #{}
@@ -2605,8 +2615,9 @@
                                          :selection moving :target-items target-items :before-selection (:selection state)
                                          :view (:view state) :modifiers modifiers :handle handle}
                                   already-selected? (assoc :toggle-selection? true)
-                                  near-selection-start?
+                                  (and near-selection-start? (not frame-grab?))
                                   (assoc :click-selection (into (if (:shift modifiers) (:selection state) #{}) target-items))
+                                  frame-grab? (assoc :frame-grab? true)
                                   ring (assoc :ring-interior? (if ring-selected? :selection :molecule))
                                   (and ring-selected? (:shift modifiers) (not already-selected?))
                                   (assoc :click-selection (into selection target-items))

@@ -24595,6 +24595,105 @@ test("drag a terminal ethyl with Chain using the same junction as Bond", async t
   await screenshot(page, "terminal-ethyl-chain.png");
 });
 
+test("move a selected two-step route by its frame without grabbing a neighbour", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const route = [[145, 322], [470, 322], [805, 322]];
+  for (const [brush, centre] of [["Benzene", route[0]], ["Ring", route[1]], ["5-ring", route[2]], ["Benzene", [960, 492]]]) {
+    await tool(brush);
+    await click(...centre);
+  }
+  await countBonds(23);
+  await arrowStyle(tools, "Straight arrow");
+  await drag(route[0], route[1]);
+  await drag(route[1], route[2]);
+  await tool("Select");
+  const firstShaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const shaftPoint = await firstShaft.evaluate(path => {
+    const point = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.move(...shaftPoint);
+  await canvas.press("Shift+Space");
+  await canvas.press("ControlOrMeta+g");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  const frame = canvas.locator("[data-transform-frame] polygon");
+  await frame.waitFor();
+  const [x, y, scale] = await frame.evaluate(polygon => {
+    const first = polygon.points.getItem(0), second = polygon.points.getItem(1);
+    const ctm = polygon.getScreenCTM();
+    const point = new DOMPoint(first.x + (second.x - first.x) * 0.72, first.y).matrixTransform(ctm);
+    return [point.x, point.y, ctm.d];
+  });
+  const before = await lineGeometry(canvas);
+  const routeInk = before.slice(0, -9);
+  const stationary = before.slice(-9);
+  const distance = 72;
+  const beginMove = async () => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x, y - distance, { steps: 5 });
+  };
+  const verifyMoved = async () => {
+    const after = await lineGeometry(canvas);
+    assert.equal(after.length, before.length);
+    for (const [index, line] of routeInk.entries()) {
+      line.forEach((value, axis) => near(after[index][axis], value - (axis % 2 ? distance / scale : 0), 0.002));
+    }
+    assert.deepEqual(after.slice(-9), stationary);
+  };
+  const waitForMove = () => page.waitForFunction(value => {
+    const frame = document.querySelector("svg.canvas [data-transform-frame] polygon");
+    return frame && frame.getBoundingClientRect().top < value - 65;
+  }, y);
+
+  await beginMove();
+  await waitForMove();
+  await verifyMoved();
+  await screenshot(page, "reaction-frame-move.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await page.waitForFunction(value => {
+    const frame = document.querySelector("svg.canvas [data-transform-frame] polygon");
+    return frame && Math.abs(frame.getBoundingClientRect().top - value) < 1;
+  }, y);
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await beginMove();
+  await waitForMove();
+  await page.mouse.up();
+  await verifyMoved();
+  const save = (format, selection = false) => saveChainFixture(page, tools, "reaction-frame-move", format, selection);
+  const reaction = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  assert.equal((await save("smiles", true)).buffer.toString().trim(), reaction);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await verifyMoved();
+
+  await page.mouse.move(x, y - distance);
+  await page.mouse.down();
+  await page.keyboard.down("Alt");
+  await page.mouse.move(x, y + 160, { steps: 5 });
+  await countBonds(40);
+  await page.mouse.up();
+  await page.keyboard.up("Alt");
+  assert.equal((await save("smiles", true)).buffer.toString().trim(), reaction);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(23);
+  await verifyMoved();
+
+  for (const source of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(23);
+    assert.equal((await save("smiles")).buffer.toString().trim(), reaction + "\nc1ccccc1");
+  }
+});
+
 test("lasso and box a two-step drawing near the edge without moving the canvas", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 1000, height: 550 } });
   const status = page.getByRole("status");
