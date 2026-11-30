@@ -109,6 +109,39 @@
         (is (= object-count (count (:objects reopened))))
         (is (diagnostic? reopened))))))
 
+(deftest native-aromatic-swatches-distinguish-palette-drift-from-a-recoloured-curve
+  (let [text (fs/readFileSync "test/fixtures/native/repaired-fusion-grouped-native.cdxml" "utf8")
+        tree (:tree (cdxml/project (xml/element-tree (.-documentElement (xml/parse text))) text))
+        group (first (filter #(= 0x8002 (:tag %)) (source/objects tree)))
+        curves (filter #(= 0x8008 (:tag %)) (:children group))
+        colours (source/palette tree)
+        paint #(colours (chemdraw/number-prop % 0x301 0))
+        visible? #(= 1 (chemdraw/number-prop % 0x11 1))
+        [stroke] (filter #(and (visible? %) (= "#347d7e" (paint %))) curves)
+        [swatch] (filter #(and (not (visible? %)) (= "#347d7e" (paint %))) curves)
+        edit (fn [tree id f] (walk/postwalk #(if (= id (:id %)) (f %) %) tree))
+        drifted (chemdraw/read tree)
+        styles (vals (circular/marked-face-styles drifted))
+        new-paint (count colours)
+        recolour (fn [object] (assoc-in object [:properties 0x301] (cdx/bytes new-paint 2)))
+        kept-edit (chemdraw/read (edit (source/append-colors tree ["#357d7e"]) (:id stroke) recolour))
+        kept-palette-edit (chemdraw/read (-> (source/append-colors tree ["#187d7e"])
+                                            (edit (:id stroke) recolour)
+                                            (edit (:id swatch) recolour)))
+        without-swatches (chemdraw/read (edit tree (:id group) #(update % :children
+                                                              (fn [children] (filterv visible? children)))))]
+    (is (some? stroke))
+    (is (= #{"#347d7e" "#d34a3a"} (set (map paint (remove visible? curves)))))
+    (is (= #{"#367d80" "#d44b3b"} (set (map :color styles))))
+    (is (empty? (:objects drifted)))
+    (is (= "#357d7e" (get-in kept-edit [:objects (:id stroke) :style :color])))
+    (is (= "#187d7e" (get-in kept-palette-edit [:objects (:id stroke) :style :color])))
+    (doseq [document [kept-edit kept-palette-edit without-swatches]]
+      (is (= 7 (count (:objects document))))
+      (is (empty? (m/current-aromatic document)))
+      (is (= {1 6, 2 5} (frequencies (map :order (vals (:bonds document))))))
+      (is (some #(= :edited-aromatic-artwork (:kind %)) (:warnings document))))))
+
 (deftest circle-placement-finds-clear-space-in-an-uneven-face
   (let [regular (mapv #(v/rotate-degrees [14.4 0] %) (range 0 360 60))
         squeezed (assoc regular 3 [-3.6 0])

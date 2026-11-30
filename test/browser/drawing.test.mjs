@@ -36840,7 +36840,7 @@ test("review and restore both rings of a ChemDraw aromatic system", async t => {
 });
 
 test("repair the partially aromatic fusion and retain each circle's ink", async t => {
-  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
   const review = page.getByRole("button", { name: "Review aromatic bonds…", exact: true });
   const panel = page.getByRole("region", { name: "Review aromatic bonds preview" });
@@ -36895,6 +36895,18 @@ test("repair the partially aromatic fusion and retain each circle's ink", async 
   const nativeSave = await readFile(new URL("../fixtures/native/repaired-fusion-ink.cdx", import.meta.url));
   const exports = [await save("cdx"), await save("cdxml"), await save("svg"),
     { name: "repaired-fusion-native.cdx", mimeType: "application/octet-stream", buffer: nativeSave }];
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("checkbox", { name: "Keep circles in ChemDraw saves", exact: true }).click();
+  await click(1080, 690);
+  const saveGrouped = format => saveChainFixture(page, tools, "repaired-fusion-grouped", format);
+  const binary = await saveGrouped("cdx"), xml = await saveGrouped("cdxml");
+  const projected = new DOMParser().parseFromString(xml.buffer.toString(), "application/xml");
+  const curves = [...projected.getElementsByTagName("curve")];
+  assert.equal(curves.filter(curve => curve.getAttribute("Visible") === "no").length, 2);
+  assert.equal(curves.filter(curve => curve.getAttribute("Visible") !== "no").length, 7);
+  const nativeXml = "repaired-fusion-grouped-native.cdxml";
+  exports.push(binary, xml, { name: nativeXml, mimeType: "application/xml",
+    buffer: await readFile(new URL(`../fixtures/native/${nativeXml}`, import.meta.url)) });
   for (const payload of exports) {
     await file.click();
     await tool("New drawing");
