@@ -56677,6 +56677,87 @@ test("link a two-step reaction by clicking its molecules", async t => {
   }
 });
 
+test("click rings and acyclic molecules to link curved reaction steps", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const ring = [180, 308], alkene = [487, 308], alkane = [819, 308];
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("button", { name: "3-membered ring", exact: true }).click();
+  await click(...ring);
+  await tool("Double bond");
+  await drag([451, 308], alkene);
+  await tool("Bond");
+  await drag(alkene, [518, 326]);
+  await drag([783, 308], alkane);
+  await drag(alkane, [850, 326]);
+  await countBonds(7);
+
+  const source = canvas.locator('[data-reaction-arrow-source="pending"]');
+  const hover = canvas.locator('[data-reaction-arrow-source="hover"]');
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  const mechanism = canvas.locator("[data-pending-curve-source]");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const preview = page.locator(".arrow-placement-preview path[fill='none'][stroke-width]");
+  const pointed = async at => page.mouse.move(...await point(at));
+  const save = format => saveChainFixture(page, tools, "click-curved-route", format);
+  const bend = path => path.evaluate(element => element.getBBox().height);
+
+  await arrowStyle(tools, "Curved arrow");
+  await pointed(ring);
+  await hover.waitFor();
+  await click(...ring);
+  await source.waitFor();
+  await pointed([451, 308]);
+  await product.waitFor();
+  await preview.first().waitFor({ state: "attached" });
+  assert.ok(await bend(preview.first()) > 4);
+  await screenshot(page, "click-curved-reaction-preview.png");
+  await canvas.press("Enter");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  assert.ok(await bend(shafts.first()) > 4);
+
+  // The exposed double bond can still start a mechanism with the same tool.
+  await pointed([469, 308]);
+  await click(469, 308);
+  await mechanism.waitFor({ state: "attached" });
+  assert.equal(await source.count(), 0);
+  await canvas.press("Escape");
+  await mechanism.waitFor({ state: "detached" });
+  assert.equal(await shafts.count(), 1);
+
+  await arrowStyle(tools, "Bézier arrow");
+  await pointed(alkene);
+  await page.keyboard.down("Shift");
+  await hover.waitFor();
+  await click(...alkene);
+  await page.keyboard.up("Shift");
+  await source.waitFor();
+  await pointed(alkane);
+  await product.waitFor();
+  await click(...alkane);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  assert.equal(await shafts.count(), 2);
+  assert.ok(await bend(shafts.nth(1)) > 4);
+  const identity = "C1CC1>>C=CC\nC=CC>>CCC";
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  await tool("Select");
+  await click(1000, 500);
+  await canvas.locator("[data-arrow-handle]").first().waitFor({ state: "detached" });
+  await screenshot(page, "click-curved-reaction-route.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdxml", "cdx"]) {
+    const saved = await save(format);
+    await file.click();
+    await tools.locator('input[type="file"]').setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    assert.equal(await shafts.count(), 2);
+    assert.ok(await bend(shafts.first()) > 4 && await bend(shafts.nth(1)) > 4);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("draw, link and reopen a two-step route with a fused ring and a mechanism arrow", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const status = page.getByRole("status");

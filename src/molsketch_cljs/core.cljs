@@ -5354,10 +5354,10 @@
                "Click or drag from target to precursor · Alt draws freely"
                (and (:arrow-placement state) (editor/curved-arrow-tool? state))
                (if (reactions/participant-arrow-types (:arrow-style state))
-                 "Click to place the curve · Drag between molecules to link"
+                 "Click for a free curve · Click inside a ring or Shift-click a bond to link"
                  "Click to place the curve · Drag to set its reach")
                (and (editor/curved-arrow-tool? state) (reactions/participant-arrow-types (:arrow-style state)))
-               "Drag between molecules or from inside a ring to link · Alt draws freely"
+               "Click inside a ring or Shift-click a bond to link · Alt draws freely"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (reactions/participant-arrow-types (:arrow-style state :normal))
                "Click blank space for a horizontal arrow · Click or drag between molecules to link"

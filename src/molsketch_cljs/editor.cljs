@@ -1568,6 +1568,9 @@
 (defn- reaction-target [document point zoom]
   (or (curve-target document point zoom) (reaction-ring-target document point)))
 
+(defn- picked-participant [document point zoom]
+  (reaction-geometry/participant document (reaction-target document point zoom)))
+
 (defn- visible-participant? [document atoms point contact]
   (let [item [:nodes (first atoms)]]
     ;; Keep the arrow being drawn or edited out of the artwork hit test.
@@ -2654,7 +2657,7 @@
                           (let [zoom (get-in state [:view :zoom])]
                             (if curved?
                               (curve-reaction-participant doc point zoom arrow-type)
-                              (reaction-geometry/participant doc (reaction-target doc point zoom)))))
+                              (picked-participant doc point zoom))))
         reaction-drag? (and participant-arrow?
                             (or (not curved?) reaction-source
                                 (not (and (= :normal arrow-type)
@@ -4056,6 +4059,15 @@
 
 (declare pending-arrow-preview)
 
+(defn- arrow-click-source [state document point {:keys [alt align shift]}]
+  (let [type (:arrow-style state :normal)
+        curved? (curved-arrow-tool? state)
+        zoom (get-in state [:view :zoom])]
+    (when (and (reactions/participant-arrow-types type) (not (or alt (and curved? align))))
+      (if (and curved? (not shift))
+        (curve-reaction-participant document point zoom type)
+        (picked-participant document point zoom)))))
+
 (defn- reaction-pick-outline [document picked]
   (let [atoms (reactions/participant-for-pick document picked)]
     {:item atoms :box (or (get (reaction-geometry/participant-boxes document) atoms)
@@ -4073,8 +4085,7 @@
               (when (and (not (handle-at state start)) (not (arrow-item? document hovered)))
                 (let [modifiers (:pointer-modifiers state)
                       straight? (straight-reaction-arrow? state)
-                      source (when (and straight? (not (:alt modifiers)))
-                               (reaction-geometry/participant document (reaction-target document start (get-in state [:view :zoom]))))]
+                      source (arrow-click-source state document start modifiers)]
                   (if source
                     {:reaction-source (reaction-pick-outline document source)}
                     (when (or (nil? hovered) straight?)
@@ -4098,20 +4109,20 @@
         drawn-end (if dragging? (aim-arrow start end modifiers)
                     (click-arrow-end base start))
         curved? (curved-arrow-tool? state)
-        bezier? (bezier-brush? state modifiers)
         bend (curve-bend state)
         zoom (:zoom view)
         {:keys [dragged?] :as gesture} (:gesture state)
         pending (pending-arrow state)
         click-link? (:reaction-source pending)
+        bezier? (or (= :bezier (:curve-shape state)) (and (not click-link?) (:alt modifiers)))
         {:keys [reaction-source reaction-context]} (or pending gesture)
         free? (or (:alt modifiers) (and curved? (:align modifiers)))
         linking? (and dragging? reaction-context (or click-link? (not free?)))
         picked-product (when linking?
-                         (if curved?
+                         (if (and curved? (not click-link?))
                            (curve-reaction-participant base end zoom arrow-type)
-                           (reaction-geometry/participant base (reaction-target base end zoom))))
-        mechanism-end? (and linking? curved? (= :normal arrow-type) (nil? picked-product)
+                           (picked-participant base end zoom)))
+        mechanism-end? (and linking? (not click-link?) curved? (= :normal arrow-type) (nil? picked-product)
                              (curve-contact base end zoom arrow-type))
         link (when (and linking? (not mechanism-end?))
                (let [[source product] (cond
@@ -4130,7 +4141,7 @@
                                                       (reactions/participant-for-pick base source)
                                                       (reactions/participant-for-pick base product)
                                                       {:snap-angle? (not (:align modifiers))})))))
-        snapped (when (and dragging? (nil? link) (snap-curve-ends? state modifiers))
+        snapped (when (and dragging? (not click-link?) (nil? link) (snap-curve-ends? state modifiers))
                   (snap-curve base arrow zoom bend bezier? (:contact pending)))
         error (:error snapped)
         cancelled? (and (or dragged? pending) (not dragging?))
@@ -5028,17 +5039,18 @@
                    pending (pending-arrow state)
                    contact (when (and (not pending) (not dragged?) (snap-curve-ends? state modifiers))
                              (curve-contact base start (get-in state [:view :zoom]) (:arrow-style state)))
-                   reaction-start (when (and (not pending) (not dragged?) (not (:alt modifiers))
-                                             (straight-reaction-arrow? state))
-                                    (select-keys gesture [:reaction-source :reaction-context]))
+                   reaction-start (when (and (not pending) (not dragged?) (nil? contact))
+                                    (arrow-click-source state base start modifiers))
                    error (or curve-error (:error blocked-arrow))
                    id (m/next-id base)]
                (cond
                  contact (repoint (assoc (cancel state) :pending-arrow
                                          {:point start :contact contact :before-selection (:before-selection gesture)}))
-                 (:reaction-source reaction-start)
+                 reaction-start
                  (repoint (assoc (cancel state) :pending-arrow
-                                 (assoc reaction-start :point start :before-selection (:before-selection gesture))))
+                                 {:reaction-source reaction-start
+                                  :reaction-context (or (:reaction-context gesture) (delay (reaction-edit/direct-link-context base)))
+                                  :point start :before-selection (:before-selection gesture)}))
                  (nil? preview) (cancel-gesture state)
                  (and (:reaction-source pending) (or (nil? reaction-link) (:error reaction-link)))
                  (dissoc state :gesture)
