@@ -4050,11 +4050,22 @@
     (set! (.-multiple input) import?)
     (.click input)))
 
+(defn- inline-file-actions? [actions]
+  (not= "absolute" (.-position (js/getComputedStyle actions))))
+
 (defn- open-file-submenu! [menu]
-  (doseq [branch (array-seq (.querySelectorAll (.-parentElement menu) ".file-submenu[open]"))
-          :when (not= branch menu)]
-    (set! (.-open branch) false))
-  (set! (.-open menu) true))
+  (let [panel (.-parentElement menu)
+        actions (.-lastElementChild menu)]
+    (doseq [branch (array-seq (.querySelectorAll panel ".file-submenu[open]"))
+            :when (not= branch menu)]
+      (set! (.-open branch) false))
+    (set! (.-open menu) true)
+    (when (inline-file-actions? actions)
+      (let [bounds (.getBoundingClientRect panel)
+            first-row (.getBoundingClientRect (.-firstElementChild actions))]
+        (when (> (.-bottom first-row) (.-bottom bounds))
+          (set! (.-scrollTop panel) (+ (.-scrollTop panel)
+                                     (- (.-top (.getBoundingClientRect menu)) (.-top bounds) (.-clientTop panel)))))))))
 
 (defn- clear-file-hover! [hover]
   (when-let [timer (:timer @hover)] (js/clearTimeout timer))
@@ -4084,9 +4095,11 @@
       (clear-file-hover! hover)
       (vreset! hover {:point point})
       (when (and branch (not (.-open branch)))
-        (if (aiming-at-file-actions? panel previous point)
-          ;; Let the pointer cross sibling rows en route to the side panel.
-          ;; A pause over a sibling still opens it.
+        (if (or (aiming-at-file-actions? panel previous point)
+                (and (< (.-clientHeight panel) (.-scrollHeight panel))
+                     (inline-file-actions? (.-lastElementChild branch))))
+          ;; Let the pointer pass sibling rows without shifting a scrolled
+          ;; inline menu or closing a side panel en route to its actions.
           (vswap! hover assoc :timer
                   (js/setTimeout #(when (and (.matches summary ":hover")
                                              (.closest branch "details.file-menu[open]"))

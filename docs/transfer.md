@@ -6,7 +6,7 @@
 
 Downloads keep the name of the opened file with the new format’s extension. **Save selection** adds “selection” to the name. The browser’s autosave keeps the opened name when you reload.
 
-Hover over a **Copy** or **Save** heading to open its submenu. In wide panes you can move straight to the desired format or pause over another heading to switch.
+Hover over a **Copy** or **Save** heading, or tap it on a touch screen. A short pane brings the first formats into view beneath their heading. Scroll for the remaining formats.
 
 With **File** focused, press **↓** to open it. Use **↑ / ↓** to move between commands and **Home / End** to jump to the first or last. Press **→** or **Enter** to enter **Copy**, **Save**, or their selection submenus. **←** or **Esc** returns to the heading.
 

@@ -25387,15 +25387,31 @@ test("apply a selected fused face fill by touch in a shallow pane", async t => {
   await fill(sage).waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
   await fill(custom).waitFor();
+  const file = tools.getByLabel("File", { exact: true });
+  await file.tap();
+  await tools.getByLabel("Save selection", { exact: true }).tap();
+  const svg = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
+  assert.ok(await reachable(svg), "Opening Save selection reveals SVG without another scroll");
+  await screenshot(page, "file-selection-formats-by-touch.png");
+  const [download] = await Promise.all([page.waitForEvent("download"), svg.tap()]);
+  const selected = { name: download.suggestedFilename(), mimeType: "image/svg+xml",
+    buffer: await readFile(await download.path()) };
   const save = format => saveChainFixture(page, tools, "short-fused-ring-fill", format);
   const output = await save("cdxml");
-  await tools.getByLabel("File", { exact: true }).tap();
+  await file.tap();
   await tools.locator("input[type=file]").setInputFiles(output);
   await page.getByRole("status").getByText(`Opened ${output.name}`, { exact: false }).waitFor();
   await countBonds(10);
   await fill(custom).waitFor();
   await fill(straw).waitFor();
   assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
+  await file.tap();
+  await tools.locator("input[type=file]").setInputFiles(selected);
+  await page.getByRole("status").getByText(`Opened ${selected.name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  await fill(custom).waitFor();
+  assert.equal(await fill(straw).count(), 0);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1");
 });
 
 test("edit a fused guest inside a painted macrocycle from its exposed interiors", async t => {
