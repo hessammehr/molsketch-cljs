@@ -165,11 +165,12 @@
       (throw (ex-info (str "Lone pair would overlap " (mechanism-arrows/obstruction-description blocked))
                       {:feature :annotation-clearance :obstacles blocked})))))
 
-(defn add-lone-pair [document id]
-  (let [{:keys [pos chemical-symbols] :as node} (get-in document [:nodes id])
+(defn- automatic-lone-pair-placements [document id moving]
+  (let [pos (get-in document [:nodes id :pos])
+        previous (rendered-pair document id moving)
         occupied (map symbols/bounds (remove #(= :lone-pair (:symbol %)) (drawing/atom-symbols document id)))
         slot (fn [direction]
-               (let [{:keys [offset separation] :as mark} (lone-pair-placement document id (v/translate pos direction) nil)
+               (let [{:keys [offset separation] :as mark} (lone-pair-placement document id (v/translate pos direction) moving)
                      center (v/translate pos offset)
                      dots (symbols/dot-centres {:pos center :separation separation})
                      radius (symbols/lone-pair-radius separation)
@@ -177,13 +178,32 @@
                                         (let [[l t r b] (v/segment-box box radius)]
                                           (some (fn [[x y]] (and (<= l x r) (<= t y b))) dots)))
                                       occupied)]
-                 (when-not (or over-mark? (seq (pair-obstructions document id mark nil)))
+                 (when-not (or over-mark? (seq (pair-obstructions document id mark previous))
+                               (seq (drawing/foreground-artwork-contact document (pair-ink (assoc mark :pos center)))))
                    (assoc mark :symbol :lone-pair))))]
-    (when-not (can-add-pair? document id)
-      (throw (ex-info lone-pair-limit-message {:atom id})))
-    (if-let [mark (some slot [[0 -2] [0 2] [2 0] [-2 0] [2 -2] [-2 -2] [2 2] [-2 2]])]
-      (save-pairs document id node (conj (vec chemical-symbols) mark) false)
-      document)))
+    (keep slot [[0 -2] [0 2] [2 0] [-2 0] [2 -2] [-2 -2] [2 2] [-2 2]])))
+
+(defn add-lone-pair [document id]
+  (when-not (can-add-pair? document id)
+    (throw (ex-info lone-pair-limit-message {:atom id})))
+  (if-let [mark (first (automatic-lone-pair-placements document id nil))]
+    (let [{:keys [chemical-symbols] :as node} (get-in document [:nodes id])]
+      (save-pairs document id node (conj (vec chemical-symbols) mark) false))
+    document))
+
+(defn reset-lone-pair-position [document id index]
+  (let [{:keys [chemical-symbols] :as node} (get-in document [:nodes id])
+        moving (get chemical-symbols index)]
+    (when-not (= :lone-pair (:symbol moving))
+      (throw (ex-info "Choose a lone pair to reposition" {:atom id})))
+    (or (some (fn [placement]
+                (try
+                  (save-pairs document id node (update chemical-symbols index merge placement) true)
+                  (catch cljs.core.ExceptionInfo error
+                    (when-not (= :mechanism-clearance (:feature (ex-data error)))
+                      (throw error)))))
+              (automatic-lone-pair-placements document id moving))
+        (throw (ex-info "There is no clear automatic position for this lone pair" {:atom id})))))
 
 (defn set-lone-pair
   "Place or remove a pair at a point, or edit an exact mark."

@@ -1851,7 +1851,7 @@
                 (:hover state))]
    [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.5 zoom) :fill "none"}
    (when-not (or (:gesture state) editing?)
-     (let [chosen (editor/selected-symbol state)
+     (let [chosen (or (:atom-mark menu) (editor/selected-symbol state))
            hovered (editor/hover-symbol state)]
        (for [{[a b] :box :as mark} (distinct (remove nil? [chosen hovered]))]
          ^{:key [(:atom mark) (:index mark) (:bracket mark)]}
@@ -2929,17 +2929,18 @@
                    preferred)]
     (assoc layout :width (:max-width layout width))))
 
-(defn- item-menu-style [{:keys [view size]} document {:keys [anchor target targets branch-preview-box reaction-caption]}]
+(defn- item-menu-style [{:keys [view size]} document {:keys [anchor target targets branch-preview-box reaction-caption atom-mark]}]
   (let [[canvas-width canvas-height] size
         gap 4
         width (max 0 (min 238 (- canvas-width (* 2 gap))))
-        height (max 0 (min (if reaction-caption 45 240) (- canvas-height (* 2 gap))))
+        height (max 0 (min (cond reaction-caption 45 atom-mark 116 :else 240) (- canvas-height (* 2 gap))))
         screen (partial screen-ink-box view)
         [x y] (mapv (fn [value dimension] (max gap (min (- dimension gap) value)))
                     (screen (into anchor anchor)) size)
         point [x y]
-        [_ top _ bottom :as ink] (if branch-preview-box
-                                   (v/points-box (conj (v/box-corners (screen branch-preview-box)) point))
+        mark-box (when-let [[a b] (:box atom-mark)] (into a b))
+        [_ top _ bottom :as ink] (if-let [box (or branch-preview-box mark-box)]
+                                   (v/points-box (conj (v/box-corners (screen box)) point))
                                    (into point point))
         above (- top (* 2 gap))
         below (- canvas-height bottom (* 2 gap))
@@ -6364,12 +6365,13 @@
       (when-let [menu (:item-menu state)]
         (let [menu (assoc menu :style (item-menu-style state document menu))
               menu-session (assoc session :open-shortcuts! #(open-shortcuts! session))]
-          (if (:reaction-caption menu)
-            [item-menu/reaction-caption-panel menu-session menu]
-            [item-menu/panel menu-session menu brush-options brush-previews
-             #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
-             #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
-             #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))]
+          (cond
+            (:reaction-caption menu) [item-menu/reaction-caption-panel menu-session menu]
+            (:atom-mark menu) [item-menu/atom-mark-panel menu-session menu]
+            :else [item-menu/panel menu-session menu brush-options brush-previews
+                   #(edit-item! session) #(clean! session true) #(begin-branch-preview! session %1 %2)
+                   #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
+                   #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))]
      (when (:template-panel state) [template-panel/panel session])
      (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
        [template-panel/join-site-picker session (:template state)])

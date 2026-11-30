@@ -11,6 +11,7 @@
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.shapes :as shapes]
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
@@ -40,6 +41,22 @@
                                 (v/points-box (symbols/bounds pair)))))
     (is (= (:pos charge) (:pos (first (marks pinned)))))
     (is (= -1 (get-in nearby [:nodes 1 :charge])))))
+
+(deftest automatic-repositioning-keeps-the-pair-identity-and-skips-covered-ink
+  (let [base (annotations/set-lone-pair (site {:elem :O :charge -1} [1]) 1 [82 60] true)
+        original (first (pairs base))
+        automatic (first (pairs (annotations/reset-lone-pair-position base 1 0)))
+        [[l t] [r b]] (symbols/bounds automatic)
+        panel (assoc (shapes/from-corners :rectangle [(- l 0.1) (- t 0.1)] [(+ r 0.1) (+ b 0.1)]) :filled? true)
+        covered (assoc-in base [:objects (m/next-id base)] panel)
+        moved (annotations/reset-lone-pair-position covered 1 0)
+        available (first (pairs moved))]
+    (is (< (second (:pos automatic)) 60))
+    (is (not= (:pos automatic) (:pos available)))
+    (is (= (:pair-id original) (:pair-id automatic) (:pair-id available)))
+    (is (= (:bonds covered) (:bonds moved)))
+    (is (= (:objects covered) (:objects moved)))
+    (is (= -1 (get-in moved [:nodes 1 :charge])))))
 
 (deftest move-a-pair-clear-of-own-ink-with-an-explicit-override
   (let [base (site {:elem :O :charge -1} [1])

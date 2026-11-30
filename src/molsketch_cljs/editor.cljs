@@ -2895,6 +2895,25 @@
   (when (and (#{:select :lasso} (:tool state)) (empty? (:selection state)))
     (annotations/resolve-mark (document state) (:symbol-selection state))))
 
+(defn atom-mark-at [state point]
+  (let [{:keys [atom] [a b] :box :as mark} (visible-symbol-at (document state) point (get-in state [:view :zoom]))]
+    (when (and atom (selection/inside-box? (into a b) point)) mark)))
+
+(defn select-symbol [state mark]
+  (assoc state :tool (if (= :lasso (:tool state)) :lasso :select)
+               :selection #{} :hover nil :symbol-selection mark))
+
+(defn reset-lone-pair-position [state]
+  (if-let [{:keys [atom index] :as mark} (selected-symbol state)]
+    (try
+      (let [base (document state)
+            updated (annotations/reset-lone-pair-position base atom index)]
+        (assoc (commit state updated)
+               :symbol-selection (annotations/resolve-mark updated mark)
+               :message (if (= updated base) "Lone pair already at its automatic position" "Lone pair repositioned")))
+      (catch cljs.core.ExceptionInfo error (assoc state :message (ex-message error))))
+    state))
+
 (defn hover-symbol [state]
   (when (#{:select :lasso :annotation :erase} (:tool state)) (:symbol-hover state)))
 
