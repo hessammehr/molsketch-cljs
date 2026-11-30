@@ -69037,7 +69037,7 @@ test("keep a reaction condition near its baseline when its editor needs extra cl
   await page.getByRole("button", { name: "Add condition…", exact: true }).click();
   async function nearCaption(entry) {
     await guide.waitFor({ state: "attached" });
-    const [edit, placement] = await Promise.all([entry.boundingBox(), guide.boundingBox()]);
+    const [edit, placement] = await Promise.all([entry.boundingBox(), svgScreenBox(guide)]);
     near(edit.x + edit.width / 2, placement.x + placement.width / 2, 2);
     assert.ok(edit.y + edit.height <= topOfRing - 2, "The field stays clear of the rings");
     assert.ok(edit.y + edit.height >= placement.y + placement.height * 0.7,
@@ -69052,8 +69052,8 @@ test("keep a reaction condition near its baseline when its editor needs extra cl
   await screenshot(page, "near-reaction-condition-baseline.png");
   await fresh.press("Enter");
   await stored.waitFor();
-  const placed = await stored.boundingBox();
-  await stored.hover();
+  const placed = await svgScreenBox(stored);
+  await page.mouse.move(...await svgGlyphPoint(stored));
   await canvas.press("t");
   const edit = field("Caption");
   await edit.waitFor();
@@ -69061,7 +69061,7 @@ test("keep a reaction condition near its baseline when its editor needs extra cl
   near(editing.x + editing.width / 2, placement.x + placement.width / 2, 1);
   near(editing.y, placement.y, 1);
   await edit.press("Escape");
-  assert.deepEqual(await stored.boundingBox(), placed);
+  assert.deepEqual(await svgScreenBox(stored), placed);
   await canvas.press("ControlOrMeta+z");
   await stored.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+Shift+z");
@@ -69107,7 +69107,7 @@ test("edit a linked condition at page fit without changing its drawing size", as
   const original = canvas.locator("text").filter({ hasText: /^H2O$/ });
   const changed = canvas.locator("text").filter({ hasText: /^H2O, 20 °C$/ });
   const placement = canvas.locator("[data-caption-placement-preview]");
-  await original.hover();
+  await page.mouse.move(...await svgGlyphPoint(original));
   await wheelZoom(page, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
   await tool("Select");
@@ -69166,7 +69166,7 @@ test("edit a linked condition at page fit without changing its drawing size", as
   const screenSize = field => field.evaluate(node => parseFloat(getComputedStyle(node).fontSize));
   const bonds = await lineGeometry(canvas);
   async function editOriginal() {
-    await original.hover();
+    await page.mouse.move(...await svgGlyphPoint(original));
     await canvas.press("t");
     await entry.waitFor();
   }
@@ -69184,7 +69184,7 @@ test("edit a linked condition at page fit without changing its drawing size", as
       const guide = document.querySelector("[data-caption-placement-preview]");
       return field && guide && field.getBoundingClientRect().top > guide.getBoundingClientRect().bottom;
     });
-    return placement.boundingBox();
+    return svgScreenBox(placement);
   }
 
   await editOriginal();
@@ -69205,14 +69205,20 @@ test("edit a linked condition at page fit without changing its drawing size", as
   await original.waitFor();
   await editOriginal();
   const guide = await change();
+  const camera = canvas.locator("[data-canvas-layer]");
+  const transform = await camera.getAttribute("transform");
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await dialog.waitFor({ state: "detached" });
   await placement.waitFor({ state: "detached" });
   assert.equal(await changed.evaluate(text => getComputedStyle(text).opacity), "1");
-  const box = await changed.boundingBox();
-  near(guide.x, box.x, 1);
-  near(guide.y, box.y, 1);
+  assert.equal(await camera.getAttribute("transform"), transform);
+  // The placement guide bounds the ink. SVG text's box includes font ascenders
+  // and descenders, so compare the centres and width at this view scale.
+  const box = await svgScreenBox(changed);
+  near(guide.x + guide.width / 2, box.x + box.width / 2, 1);
+  near(guide.y + guide.height / 2, box.y + box.height / 2, 1);
   near(guide.width, box.width, 1);
+  await screenshot(page, "condition-edit-at-fit-applied.png");
   await canvas.press("ControlOrMeta+z");
   await original.waitFor();
   await canvas.press("ControlOrMeta+Shift+z");
@@ -77898,13 +77904,13 @@ test("show an imported shared condition once while editing at page fit", async t
   await countBonds(17);
   const shared = canvas.locator("text").filter({ hasText: /^Hydrogen atmosphere$/ });
   const local = canvas.locator("text").filter({ hasText: /^Workup$/ });
-  await shared.hover();
+  await page.mouse.move(...await svgGlyphPoint(shared));
   await wheelZoom(page, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
   await page.addStyleTag({ content: "svg text { opacity: 1 !important; }" });
 
   async function editCondition() {
-    await shared.hover();
+    await page.mouse.move(...await svgGlyphPoint(shared));
     await canvas.press("t");
     const dialog = page.getByRole("dialog", { name: "Edit caption", exact: true });
     const entry = dialog.getByRole("textbox", { name: "Caption", exact: true });
