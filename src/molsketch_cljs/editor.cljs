@@ -895,9 +895,14 @@
                    (m/split-disconnected-schemes (reactions/apply-draft artwork scheme steps) base))
         selected-steps (if merge-schemes (get-in document [:schemes (first merge-schemes)]) steps)
         document (reduce-kv (fn [doc id centre] (m/edit-bond doc id {:reaction-center centre})) document marks)
-        mark-count (count marks)]
+        mark-count (count marks)
+        resume-arrow? (and (:scheme draft) (= :arrow (:return-tool draft)))
+        current-arrows (when resume-arrow? (seq (:arrows (reaction-edit/current-step draft))))
+        selection (if current-arrows (into #{} (map #(vector :objects %)) current-arrows)
+                      (reactions/scoped-items document selected-steps))]
     (-> state (commit document)
-        (assoc :selection (reactions/scoped-items document selected-steps) :hover nil
+        (cond-> resume-arrow? (assoc :tool :arrow))
+        (assoc :selection selection :hover nil
                :message (str (when (pos? mark-count)
                                (str "Marked " mark-count (if (= 1 mark-count) " bond · " " bonds · ")))
                              (cond

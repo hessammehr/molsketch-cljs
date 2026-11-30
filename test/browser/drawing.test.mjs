@@ -56458,6 +56458,8 @@ test("draw a two-step curved reaction by dragging between ring interiors", async
   const reactant = canvas.locator('[data-arrow-participant="reactant"]');
   const product = canvas.locator('[data-arrow-participant="product"]');
   const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const arrowOptions = page.getByRole("group", { name: "Arrow drawing options" });
+  const editSteps = arrowOptions.getByRole("button", { name: "Reaction steps…", exact: true });
   const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
   const save = format => saveChainFixture(page, tools, "direct-curved-reaction", format);
   const centers = [[165, 320], [480, 320], [795, 320]];
@@ -56471,6 +56473,7 @@ test("draw a two-step curved reaction by dragging between ring interiors", async
   await click(322, 382);
   await countBonds(22);
   await arrowStyle(tools, "Curved arrow");
+  assert.equal(await editSteps.count(), 0, "a curved brush with no linked step keeps its normal controls");
   async function aim(from, to) {
     await page.mouse.move(...await point(centers[from]));
     await page.mouse.down();
@@ -56521,14 +56524,46 @@ test("draw a two-step curved reaction by dragging between ring interiors", async
   assert.equal(rises.length, 2);
   assert.ok(rises.every(rise => rise > 10));
 
-  await tool("Select");
+  await editSteps.click();
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor" });
+  const step = scheme.getByLabel("Reaction step", { exact: true });
+  assert.equal(await step.inputValue(), "1", "edit the curved step that was just drawn");
+  await scheme.getByRole("button", { name: "Add condition…", exact: true }).click();
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  await caption.getByRole("textbox", { name: "Reaction condition" }).fill("Heat");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await caption.waitFor({ state: "detached" });
+  await scheme.getByRole("button", { name: "Apply scheme", exact: true }).click();
+  await arrowOptions.waitFor();
+  const heat = canvas.getByText("Heat", { exact: true });
+  await heat.waitFor();
+  assert.deepEqual(await paths(), drafted);
+  await editSteps.click();
+  assert.equal(await step.inputValue(), "1", "the current step remains selected after applying");
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await arrowOptions.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await heat.waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), drafted);
   await canvas.press("ControlOrMeta+z");
   await shafts.nth(1).waitFor({ state: "detached" });
   assert.deepEqual(await paths(), drafted.slice(0, 1));
   await canvas.press("ControlOrMeta+Shift+z");
   await shafts.nth(1).waitFor({ state: "attached" });
   assert.deepEqual(await paths(), drafted);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await heat.waitFor();
 
+  await drag(centers[1], [526, 567]);
+  await status.getByText(/Reactant linked to route/).waitFor();
+  await shafts.nth(2).waitFor({ state: "attached" });
+  assert.match((await paths())[2], /[AC]/, "the next arrow still uses the curve preset");
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(2).waitFor({ state: "detached" });
+  assert.deepEqual(await paths(), drafted);
+  await heat.waitFor();
+
+  await tool("Select");
   await drag(centers[2], [826, 413]);
   const moved = await paths();
   assert.equal(moved[0], drafted[0]);
@@ -56546,9 +56581,15 @@ test("draw a two-step curved reaction by dragging between ring interiors", async
   const steps = [...native.getElementsByTagName("step")];
   assert.equal(steps.length, 2);
   assert.equal(steps[0].getAttribute("ReactionStepProducts"), steps[1].getAttribute("ReactionStepReactants"));
+  assert.ok(!steps[0].getAttribute("ReactionStepObjectsAboveArrow"));
+  const condition = native.getElementById(steps[1].getAttribute("ReactionStepObjectsAboveArrow"));
+  assert.equal(condition?.textContent, "Heat");
   assert.equal([...native.getElementsByTagName("arrow")].filter(arrow => arrow.hasAttribute("AngularSize")).length, 2);
 
-  for (const source of [cdx, cdxml, svg]) {
+  const nativeName = "curved-toolbar-reaction.cdxml";
+  const nativeSave = { name: nativeName, mimeType: "application/xml",
+    buffer: await readFile(new URL(`../fixtures/native/${nativeName}`, import.meta.url)) };
+  for (const source of [cdx, cdxml, svg, nativeSave]) {
     const file = tools.getByLabel("File", { exact: true });
     await file.click();
     await tool("New drawing");
@@ -56558,8 +56599,25 @@ test("draw a two-step curved reaction by dragging between ring interiors", async
     await countBonds(17);
     await shafts.nth(1).waitFor({ state: "attached" });
     assert.equal(await shafts.count(), 2);
+    await heat.waitFor();
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
+
+  await page.setViewportSize({ width: 320, height: 440 });
+  await canvas.press("f");
+  await arrowStyle(tools, "Curved arrow");
+  const secondShaft = await shafts.nth(1).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() * 0.65).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...secondShaft);
+  await editSteps.waitFor();
+  const button = await editSteps.boundingBox();
+  assert.ok(button.x >= 0 && button.x + button.width <= 320 && button.width >= 24 && button.height >= 32);
+  await editSteps.click();
+  assert.equal(await step.inputValue(), "1");
+  await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
+  await arrowOptions.waitFor();
 });
 
 test("keep a linked bend clear of a neighbouring molecule", async t => {

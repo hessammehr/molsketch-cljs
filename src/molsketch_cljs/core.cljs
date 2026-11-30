@@ -5039,26 +5039,31 @@
       [["auto" "Automatic"] ["share" "Share atom"] ["link" "Attach by bond"]]
       #(swap! app-state assoc :ring-atom-mode (keyword %) :message nil)]]
     (:arrow :plus)
-    [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
-     [toolbar-button session "Plus sign" nil (= :plus (:tool state))
-      #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
-      {:icon :formal-plus}]
-     (when-not (editor/curved-arrow-tool? state)
-       [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects (editor/document state))))])
-     (when (editor/reversible-arrow state)
-       [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
-     [fishhook-controls session state]
-     [equilibrium-balance session state]
-     [follow-molecules session state]
-     [connect-participant-control session state]
-     (when (editor/curved-arrow-tool? state)
-       (let [bend (editor/curve-bend state)]
-         [:label.curve-bend
-           [:span "New arrow bend"]
-           [:input {:type "range" :min -60 :max 60 :step 1 :value bend
-                    :aria-valuetext (str bend "%")
-                    :on-change #(swap! app-state assoc :curve-bend (js/Number (.-value (.-target %))))}]
-          [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]))]
+    (let [document (editor/document state)
+          curved? (editor/curved-arrow-tool? state)
+          show-steps? (or (not curved?)
+                          (some #(reactions/linked-step document %)
+                                (reaction-edit/selected-arrows document (:selection state))))]
+      [:div.tool-controls.reaction-controls {:role "group" :aria-label "Arrow drawing options"}
+       [toolbar-button session "Plus sign" nil (= :plus (:tool state))
+        #(assoc % :tool (if (= :plus (:tool %)) :arrow :plus) :selection #{} :hover nil :message nil)
+        {:icon :formal-plus}]
+       (when show-steps?
+         [reaction-steps-control session (not-any? #(= :arrow (:kind %)) (vals (:objects document)))])
+       (when (editor/reversible-arrow state)
+         [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
+       [fishhook-controls session state]
+       [equilibrium-balance session state]
+       [follow-molecules session state]
+       [connect-participant-control session state]
+       (when curved?
+         (let [bend (editor/curve-bend state)]
+           [:label.curve-bend
+            [:span "New arrow bend"]
+            [:input {:type "range" :min -60 :max 60 :step 1 :value bend
+                     :aria-valuetext (str bend "%")
+                     :on-change #(swap! app-state assoc :curve-bend (js/Number (.-value (.-target %))))}]
+            [:span.bend-value {:aria-hidden true} (str (when (pos? bend) "+") bend "%")]]))])
     nil))
 
 (defn- hydrogen-replacement-note [replacements]
