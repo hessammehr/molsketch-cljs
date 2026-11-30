@@ -6467,12 +6467,12 @@
 (def repeat-connectivities
   [[:head-to-tail "Head-to-tail"] [:head-to-head "Head-to-head"] [:either "Either or unknown"]])
 
-(defn- repeat-editor [{:keys [app-state] :as session}
-                      {:keys [anchor base bracket-items selection shape label connectivity connectivity-open? error preview]}]
+(defn- repeat-editor [{:keys [app-state svg-element] :as session}
+                      {:keys [anchor base bracket-items selection shape label connectivity connectivity-open? error preview editing?]}]
   (let [state @app-state
         room (- (first (:size state)) 12)
-        compact? (< room 272)
-        width (if compact? 234 272)
+        compact? (< room (if editing? 302 272))
+        width (if compact? (if editing? 260 234) (if editing? 302 272))
         height (+ (if (< room width) 70 38)
                   (if connectivity-open? 36 0) (if error 42 0))
         style (artwork-formatting-style state (or anchor base) (or (seq bracket-items) selection) width height 38)
@@ -6496,6 +6496,11 @@
                  :title (str "Connectivity · " (get (into {} repeat-connectivities) connectivity "Choose connectivity"))
                  :on-click #(swap! app-state update-in [:repeat-edit :connectivity-open?] not)}
         (tool-icons/icon connectivity)]
+       (when editing?
+         [:button {:type "button" :aria-label "Remove repeat unit" :title "Remove repeat brackets and keep the atoms and bonds"
+                   :on-click #(do (swap! app-state editor/remove-repeat)
+                                  (events/focus-canvas! @svg-element))}
+          (tool-icons/icon :eraser)])
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)}

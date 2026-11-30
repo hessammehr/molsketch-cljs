@@ -575,9 +575,13 @@
       :else state)))
 
 (defn remove-repeat [state]
-  (-> state
-      (commit (repeat-units/remove-unit (document state) (:selection state)))
-      (assoc :message "Repeat unit removed")))
+  (let [{:keys [base bracket-items editing?]} (:repeat-edit state)
+        current (get-in state [:history :present])]
+    (cond
+      (and base (not= base current)) (assoc (cancel state) :message "The drawing changed. Open Repeat unit again.")
+      (and base (not editing?)) state
+      :else (-> (commit state (repeat-units/remove-unit current (or bracket-items (:selection state))))
+                (assoc :message "Repeat unit removed")))))
 
 (defn cancel-nudge [state]
   (cond-> (cancel state)
