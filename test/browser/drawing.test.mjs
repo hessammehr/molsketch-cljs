@@ -18441,14 +18441,13 @@ test("find and reuse a scaffold from Ring options in a 280 by 184 pane", async t
   const join = page.getByRole("dialog", { name: "Template join site" });
   const automatic = join.getByRole("button", { name: "Automatic site", exact: true });
   assert.ok(await fullyVisible(automatic, ".join-site-dialog"));
-  const edge = join.getByRole("button", { name: "Ring bond 5–6", exact: true }).locator("line");
-  const site = await edge.evaluate(line => {
-    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
-      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
-    return [p.x, p.y];
-  });
+  const keys = join.getByText("Arrow keys · Enter", { exact: true });
+  assert.ok(await fullyVisible(keys, ".join-site-dialog"));
+  const [buttonBox, keyBox] = await Promise.all([automatic.boundingBox(), keys.boundingBox()]);
+  assert.ok(keyBox.x > buttonBox.x + buttonBox.width && Math.abs(keyBox.y - buttonBox.y) < buttonBox.height);
+  const edge = join.getByRole("button", { name: "Ring bond 5–6", exact: true });
   await screenshot(page, "compact-template-join-site.png");
-  await page.mouse.click(...site);
+  await edge.click();
   await join.waitFor({ state: "detached" });
 
   const seam = await canvas.locator("[data-bond] line:first-child").evaluateAll(lines => lines.slice(-6).map(line => {
@@ -29457,7 +29456,39 @@ test("choose an imported atom and ring bond to attach and fuse native drawings",
       <t p="51 68" BoundingBox="51 59 66 69"><s font="3" face="96">OH</s></t>
     </n><b id="3" B="1" E="2" Order="1"/>`));
   await screenshot(page, "import-join-site.png");
-  await picker.getByRole("button", { name: "O atom 2", exact: true }).press("Enter");
+  const cancel = picker.getByRole("button", { name: "Cancel", exact: true });
+  const automatic = picker.getByRole("button", { name: "Automatic site", exact: true });
+  const carbon = picker.getByRole("button", { name: "C atom 1", exact: true });
+  const oxygen = picker.getByRole("button", { name: "O atom 2", exact: true });
+  const focused = locator => locator.evaluate(element => document.activeElement === element);
+  assert.ok(await focused(cancel));
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await focused(automatic), "Tab stays inside the picker");
+  await page.keyboard.press("Tab");
+  assert.ok(await focused(cancel));
+  await page.keyboard.press("ArrowRight");
+  assert.ok(await focused(carbon));
+  await page.keyboard.press("ArrowRight");
+  assert.ok(await focused(oxygen), "the arrow key follows the diagram");
+  await page.keyboard.press("ArrowUp");
+  assert.ok(await focused(oxygen), "focus remains at the edge of the diagram");
+  await page.keyboard.press("Tab");
+  assert.ok(await focused(automatic));
+  await page.keyboard.press("Shift+Tab");
+  assert.ok(await focused(oxygen));
+  await page.keyboard.press("Enter");
+  await picker.waitFor({ state: "detached" });
+
+  await choose.click();
+  await picker.waitFor();
+  const hydrogen = await picker.locator("text").filter({ hasText: /^OH$/ }).evaluate(text => {
+    const { x, y, width, height } = text.getExtentOfChar(1);
+    const position = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(text.getScreenCTM());
+    return [position.x, position.y];
+  });
+  const right = await oxygen.locator("circle.join-site-hit").evaluate(circle => circle.getBoundingClientRect().right);
+  assert.ok(hydrogen[0] > right, "the written H extends past the atom target");
+  await page.mouse.click(...hydrogen);
   await picker.waitFor({ state: "detached" });
   await click(940, 260);
   await choose.waitFor();
@@ -30800,17 +30831,15 @@ test("shift-drop a native aromatic circle directly onto a molecule", async t => 
     await picker.waitFor();
     await page.keyboard.up("Shift");
     await picker.click();
-    const choice = page.getByRole("dialog", { name: "Imported join site" })
-      .getByRole("button", { name: site, exact: true });
+    const dialog = page.getByRole("dialog", { name: "Imported join site" });
+    await dialog.waitFor();
+    const choice = dialog.getByRole("button", { name: site, exact: true });
     if (site.startsWith("Ring bond")) {
-      const contact = await choice.locator("line").evaluate(line => {
-        const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
-        return [point.x, point.y];
-      });
-      await page.mouse.click(...contact);
-    } else {
-      await choice.click();
+      await screenshot(page, "native-ring-join-sites.png");
+      await choice.hover();
+      await screenshot(page, "native-ring-join-site-hover.png");
     }
+    await choice.click();
   }
   async function attach(target) {
     await drop(target, "C atom 1");

@@ -8,7 +8,8 @@
             [molsketch-cljs.formats.native :as native]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.templates :as templates]
-            [molsketch-cljs.tool-icons :as icons]))
+            [molsketch-cljs.tool-icons :as icons]
+            [molsketch-cljs.util :as v]))
 
 (defn restored-library [storage-key]
   (try
@@ -70,6 +71,27 @@
     [:svg (merge {:viewBox (str left " " top " " width " " height) :aria-hidden true} attrs)
      [drawing/structure fragment nil nil {:thumbnail? true}] targets]))
 
+(defn- bond-site-mark [from to radius]
+  (let [axis (v/displacement from to)
+        [x y] (v/translate from (v/scale axis 0.5))
+        length (v/len axis)
+        half-length (* length 0.22)
+        half-width (min (* length 0.12) (/ radius 2))]
+    [:<>
+     (drawing/line from to {:class "join-site-segment" :stroke-width radius
+                            :stroke-linecap "round" :pointer-events "stroke"})
+     [:rect.join-site-mark {:x (- x half-length) :y (- y half-width)
+                            :width (* 2 half-length) :height (* 2 half-width) :rx half-width
+                            :transform (str "rotate(" (v/angle axis) " " x " " y ")")}]]))
+
+(defn- atom-site-mark [fragment id [x y] radius]
+  (let [{[[left top] [right bottom]] :box :keys [runs]} (drawing/label-layout fragment id)]
+    [:<>
+     (when (and (seq runs) (< left right) (< top bottom))
+       [:rect.join-site-hit {:x left :y top :width (- right left) :height (- bottom top)}])
+     [:circle.join-site-hit {:cx x :cy y :r radius}]
+     [:circle.join-site-mark {:cx x :cy y :r (* 0.75 radius)}]]))
+
 (defn join-sites [{:keys [fragment anchor edge]} choose!]
   (let [ids (sort (keys (:nodes fragment)))
         index (zipmap ids (iterate inc 1))
@@ -77,13 +99,13 @@
         site (fn [[kind id :as item] label shape]
                (with-meta
                  [:g.join-site {:role "button" :tab-index 0 :aria-label label
-                                  :aria-pressed (if (= kind :nodes) (= id anchor) (= id edge))
-                                  :on-click #(choose! item)
-                                  :on-key-down (fn [event]
-                                                 (when (#{"Enter" " "} (.-key event))
-                                                   (.preventDefault event)
-                                                   (.stopPropagation event)
-                                                   (choose! item)))}
+                                :aria-pressed (if (= kind :nodes) (= id anchor) (= id edge))
+                                :on-click #(choose! item)
+                                :on-key-down (fn [event]
+                                               (when (#{"Enter" " "} (.-key event))
+                                                 (.preventDefault event)
+                                                 (.stopPropagation event)
+                                                 (choose! item)))}
                   [:title label] shape]
                  {:key (str (name kind) id)}))]
     (concat
@@ -91,12 +113,49 @@
            :when (templates/fusion-site? fragment id)
            :let [[a b] (m/ends bond)]]
        (site [:bonds id] (str "Ring bond " (index a) "–" (index b))
-             (drawing/line (get-in fragment [:nodes a :pos]) (get-in fragment [:nodes b :pos])
-                           {:stroke-width radius :stroke-linecap "round"})))
+             (bond-site-mark (get-in fragment [:nodes a :pos]) (get-in fragment [:nodes b :pos]) radius)))
      (for [id ids :when (templates/attachment-site? fragment id)
-           :let [{[x y] :pos :keys [elem]} (get-in fragment [:nodes id])]]
+           :let [{:keys [pos elem]} (get-in fragment [:nodes id])]]
        (site [:nodes id] (str (name (or elem :C)) " atom " (index id))
-             [:circle {:cx x :cy y :r radius :stroke-width (/ radius 4)}])))))
+             (atom-site-mark fragment id pos radius))))))
+
+(def ^:private site-directions
+  {"ArrowLeft" [-1 0] "ArrowRight" [1 0] "ArrowUp" [0 -1] "ArrowDown" [0 1]})
+
+(defn- site-centre [button]
+  (let [box (.getBoundingClientRect (.querySelector button ".join-site-mark"))]
+    [(+ (.-x box) (/ (.-width box) 2)) (+ (.-y box) (/ (.-height box) 2))]))
+
+(defn- next-join-site [dialog target direction]
+  (let [sites (array-seq (.querySelectorAll dialog ".join-site"))]
+    (if (.matches target ".join-site")
+      (let [origin (site-centre target)
+            perpendicular [(- (second direction)) (first direction)]]
+        (->> sites
+             (keep (fn [site]
+                     (let [delta (v/displacement origin (site-centre site))
+                           across (v/inner-product delta perpendicular)]
+                       (when (> (v/inner-product delta direction) 1)
+                         [(+ (v/len-squared delta) (* 2 across across)) site]))))
+             (sort-by first) first second))
+      (or (.querySelector dialog ".join-site[aria-pressed=true]") (first sites)))))
+
+(defn- join-site-keys! [event close!]
+  (.stopPropagation event)
+  (let [dialog (.-currentTarget event) target (.-target event) key (.-key event)]
+    (cond
+      (= "Escape" key) (do (.preventDefault event) (close!))
+      (= "Tab" key)
+      (let [[cancel automatic] (array-seq (.querySelectorAll dialog "button"))
+            backward? (.-shiftKey event)]
+        (when (identical? target (if backward? cancel automatic))
+          (.preventDefault event)
+          (.focus (if backward? automatic cancel))))
+      (not (or (.-altKey event) (.-ctrlKey event) (.-metaKey event)))
+      (when-let [direction (site-directions key)]
+        (.preventDefault event)
+        (when-let [site (next-join-site dialog target direction)]
+          (.focus site #js {:preventScroll true}))))))
 
 (defn join-site-picker [{:keys [app-state svg-element]} {:keys [fragment import-source] :as template}]
   (let [finish! (fn [f & args]
@@ -107,17 +166,15 @@
     [:div.dialog-shade
      [:section.template-dialog.join-site-dialog
       {:role "dialog" :aria-modal true :aria-label (if import-source "Imported join site" "Template join site")
-       :on-key-down (fn [event]
-                      (.stopPropagation event)
-                      (when (= "Escape" (.-key event))
-                        (.preventDefault event)
-                        (close!)))}
+       :on-key-down #(join-site-keys! % close!)}
       [:div.template-heading [:strong "Join site"]
        [:button {:type "button" :auto-focus true :on-click close!} "Cancel"]]
-      [:p "Pick an atom to attach, or a ring bond to fuse."]
+      [:p "Atom to attach · Bond to fuse"]
       [thumbnail fragment {:aria-hidden nil :role "group" :aria-label (if import-source "Imported molecule" "Template artwork")}
        (join-sites template choose!)]
-      [:button {:type "button" :on-click #(choose! nil)} "Automatic site"]]]))
+      [:div.join-site-actions
+       [:button {:type "button" :on-click #(choose! nil)} "Automatic site"]
+       [:span.join-site-keys {:title "Arrow keys move between sites. Enter chooses."} "Arrow keys · Enter"]]]]))
 
 (defn card [{:keys [library] :as session} {:keys [name fragment saved-template?] :as template}]
   [:div.template-card {:class (when saved-template? "saved-template-card")}

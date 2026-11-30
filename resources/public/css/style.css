@@ -458,10 +458,13 @@
 :where(.molsketch-editor) .template-shape > svg { width: 100%; height: 100%; }
 :where(.molsketch-editor) .join-site-dialog { width: min(340px, calc(100% - 32px)); }
 :where(.molsketch-editor) .join-site-dialog > svg { display: block; width: 100%; height: 160px; margin-block: 8px; background: white; border-radius: 4px; }
+:where(.molsketch-editor) .join-site-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+:where(.molsketch-editor) .join-site-keys { color: #536876; font-size: 12px; white-space: nowrap; }
 :where(.molsketch-editor) .join-site { cursor: pointer; outline: none; }
-:where(.molsketch-editor) .join-site > :is(line, circle) { fill: transparent; stroke: transparent; }
-:where(.molsketch-editor) .join-site > circle { stroke: #367d80; stroke-opacity: 0.28; }
-:where(.molsketch-editor) .join-site:is(:hover, :focus-visible, [aria-pressed=true]) > :is(line, circle) { stroke: #367d80; stroke-opacity: 0.65; }
+:where(.molsketch-editor) .join-site-segment { stroke: transparent; }
+:where(.molsketch-editor) .join-site-hit { fill: transparent; }
+:where(.molsketch-editor) .join-site-mark { fill: #367d8014; stroke: #507e80; stroke-width: 1.2px; vector-effect: non-scaling-stroke; }
+:where(.molsketch-editor) .join-site:is(:hover, :focus-visible, [aria-pressed=true]) > .join-site-mark { fill: #367d8033; stroke: #255d5f; stroke-width: 2px; }
 :where(.molsketch-editor) .template-section-label { margin: 0 0 7px; font-size: 12px; color: #536876; }
 :where(.molsketch-editor) .template-grid + .template-grid { margin-top: 9px; }
 :where(.molsketch-editor) .template-remove { display: grid; place-items: center; min-width: 28px; min-height: 28px; margin-top: 4px; padding: 3px; background: transparent; border-color: transparent; color: #536876; }
