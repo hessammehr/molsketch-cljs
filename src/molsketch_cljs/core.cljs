@@ -6953,19 +6953,20 @@
                                       (not (editor/selection-padding? state (editor/pointer-position state) (:hover state)))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
                     :style (when (or (:floating? structure-preview) floating-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
-                                                            :text-edit :caption-format :math-edit :condense-edit :stereo-edit]))
+                                                            :caption-format :math-edit :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
-                    :on-pointer-down #(when-not (:structure-search @app-state) (canvas-pointer-down! session %))
-                    :on-pointer-move #(when-not (:structure-search @app-state) (canvas-pointer-change! session % :move))
+                    ;; Document capture dismisses a caption before this click reaches the canvas.
+                    :on-pointer-down #(when-not (some @app-state [:structure-search :text-edit]) (canvas-pointer-down! session %))
+                    :on-pointer-move #(when-not (some @app-state [:structure-search :text-edit]) (canvas-pointer-change! session % :move))
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
                     :on-pointer-up #(canvas-pointer-change! session % :up)
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
                     :on-lost-pointer-capture #(canvas-pointer-change! session % :capture-lost)
                     :on-double-click #(when-not (some @app-state [:structure-search :number-edit :similar-selection]) (canvas-double-click! session %))
-                    :on-drag-over #(hover-import-drop! session %)
+                    :on-drag-over #(when-not (:text-edit @app-state) (hover-import-drop! session %))
                     :on-drag-leave #(leave-import-drop! session %)
-                    :on-drop #(drop! session %)}
+                    :on-drop #(when-not (:text-edit @app-state) (drop! session %))}
        (let [preview (case (:tool state)
                        :template (:template-preview state)
                        :bridge (when-not (:gesture state) (get-in state [:bridge :result]))

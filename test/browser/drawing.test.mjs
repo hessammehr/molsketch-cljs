@@ -4647,8 +4647,13 @@ test("click away from a pending formula and keep drawing", async t => {
   await formula.waitFor();
   await status.getByText("Redone", { exact: true }).waitFor();
   await screenshot(page, "formula-after-click-away.png");
-  await page.mouse.move(...await point([540, 301]));
-  await status.getByText(/The arrow would cross a bond/).waitFor();
+  const shafts = canvas.locator('path[fill="none"][stroke-width]');
+  const beforeExtraArrow = await shafts.count();
+  await click(830, 440);
+  await shafts.nth(beforeExtraArrow).waitFor({ state: "attached" });
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(beforeExtraArrow).waitFor({ state: "detached" });
+  await formula.waitFor();
   const saved = await saveChainFixture(page, tools, "formula-after-click-away", "svg");
   await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(saved);
@@ -14773,6 +14778,75 @@ test("retain style and undo the original range after composing text in a conditi
   }
 });
 
+async function checkCaptionClickAway(t, hasTouch) {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 840, height: 540 }, hasTouch,
+  });
+  await tool("Ring");
+  await click(56, 42);
+  await tool("Benzene");
+  await click(244, 42);
+  await countBonds(12);
+  await tool("Arrow");
+  await drag([56, 42], [244, 42]);
+  const status = page.getByRole("status");
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await tool("Text");
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.locator('.molsketch-editor[data-pane-size="[320 180]"]').waitFor();
+  const midpoint = locator => locator.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const arrow = canvas.locator('path[fill="none"][stroke-width]').first();
+  const bond = canvas.locator("[data-bond]").nth(2);
+  const bondId = await bond.getAttribute("data-bond");
+  const original = await lineGeometry(canvas);
+  const field = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  const topbar = tools.getByRole("button", { name: "Select", exact: true });
+  const activate = ([x, y]) => hasTouch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+  const open = async () => {
+    await activate(await midpoint(arrow));
+    await field.waitFor();
+    await topbar.waitFor({ state: "hidden" });
+  };
+  const selectBond = async () => {
+    const origin = await canvasMatrix(canvas);
+    await activate(await midpoint(bond.locator("line").first()));
+    await field.waitFor({ state: "detached" });
+    await selectionAction(page, "Bond formatting").waitFor();
+    await canvas.locator(`[data-bond-highlight="${bondId}"]`).waitFor({ state: "attached" });
+    (await canvasMatrix(canvas)).forEach((value, index) => near(value, origin[index], 0.01));
+    assert.deepEqual(await lineGeometry(canvas), original);
+  };
+  await open();
+  await selectBond();
+  assert.equal(await canvas.locator("text").count(), 0);
+
+  await tool("Text");
+  await tools.getByRole("button", { name: "Text", exact: true, pressed: true }).waitFor();
+  await page.getByRole("toolbar", { name: "Selection actions", exact: true }).waitFor({ state: "hidden" });
+  await open();
+  await field.fill("Room temperature\n2 h");
+  await selectBond();
+  await canvas.locator("text").filter({ hasText: /Room temperature/ }).waitFor();
+  await screenshot(page, "condition-pointer-dismissal.png");
+  const saved = await saveChainFixture(page, tools, "condition-pointer-dismissal", "cdxml");
+  const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  const conditionId = xml.getElementsByTagName("step")[0].getAttribute("ReactionStepObjectsAboveArrow");
+  const condition = [...xml.getElementsByTagName("t")].find(node => node.getAttribute("id") === conditionId);
+  assert.equal(condition.textContent.replace(/\r\n?/g, "\n"), "Room temperature\n2 h");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(12);
+  await canvas.locator("text").filter({ hasText: /Room temperature/ }).waitFor();
+}
+
+test("leave an unfinished reaction caption and select a bond with the same click", t => checkCaptionClickAway(t, false));
+
+test("leave an unfinished reaction caption and select a bond with the same tap", t => checkCaptionClickAway(t, true));
+
 test("finish a caption or bond edit by opening another item's context menu", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, countBonds } = session;
@@ -15441,7 +15515,7 @@ test("drag styled text between conditions on different reaction steps", async t 
   const target = await textCaret(condition, 2);
   const begin = async () => {
     await tool("Text");
-    await original.click();
+    await page.mouse.click(...await svgGlyphPoint(original));
     await field.locator('[data-text-face="32"]').getByText("2", { exact: true }).waitFor();
   };
   const waitForDraft = value => page.waitForFunction(

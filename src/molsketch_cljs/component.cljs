@@ -1,5 +1,6 @@
 (ns molsketch-cljs.component
   (:require ["react" :as react]
+            ["react-dom" :refer [flushSync]]
             [reagent.core :as r]
             [molsketch-cljs.analysis :as analysis]
             [molsketch-cljs.cip :as cip]
@@ -244,9 +245,18 @@
                               (do
                                 ;; Let the browser finish composing before applying the caption draft.
                                 (when (= key :text-edit) (some-> @caption-element .blur))
-                                (if (= key :transform-edit)
+                                (cond
+                                  (= key :transform-edit)
                                   (core/update-transform! session #(editor/dismiss-item-edit % key))
-                                  (swap! app-state editor/dismiss-item-edit key))
+
+                                  (and (= key :text-edit) (.contains canvas target)
+                                       (.hasAttribute root "data-compact-inline-edit"))
+                                  ;; Restore the toolbar before the canvas records this contact's viewport.
+                                  (flushSync (fn []
+                                               (swap! app-state editor/dismiss-item-edit key)
+                                               (r/flush)))
+
+                                  :else (swap! app-state editor/dismiss-item-edit key))
                                 (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
                                            (identical? target (.-parentElement canvas)))
                                   (.preventDefault event)
