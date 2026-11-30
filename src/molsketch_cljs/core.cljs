@@ -6304,6 +6304,7 @@
                                            [:data-ring-resize-label :data-ring-resize-artwork :data-ring-resize-bond])]
                 [:g {:pointer-events "none"}
                  (obstruction-overlay document obstacles label artwork zoom)
+                 (arrow-obstruction-overlay document (:arrow-obstacles obstacles) zoom)
                  (bond-obstruction-overlay document (:bonds obstacles) bond)])))
           (when-let [drop (:import-drop state)]
             [import-drop-overlay document drop zoom])])]

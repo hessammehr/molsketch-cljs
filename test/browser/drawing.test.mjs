@@ -8921,6 +8921,173 @@ test("resize a filled unsaturated ring fused to benzene and keep its double bond
   }
 });
 
+test("keep a mechanism arrow attached when contracting a painted fused ring", async t => {
+  const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "contracted-ring-mechanism") => saveChainFixture(page, tools, name, format);
+  const drawer = page.getByRole("dialog", { name: "Drawing commands" });
+  async function readDrawing() {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const snapshot = JSON.parse(await drawer.getByLabel("Drawing snapshot").inputValue());
+    await drawer.getByRole("button", { name: "Close drawing commands" }).click();
+    return snapshot;
+  }
+  await tool("Benzene");
+  await click(480, 400);
+  await tools.getByLabel("Ring options", { exact: true }).click();
+  await tools.getByRole("button", { name: "7-membered ring", exact: true }).click();
+  await drag([480, 369], [480, 310]);
+  await countBonds(12);
+  await tool("Ring fill");
+  await click(480, 400);
+  await fillColour(tools, "#E7EEE1");
+  await click(480, 327);
+  await tool("Select");
+  const geometry = await readDrawing();
+  const linker = geometry.nodes.reduce((top, atom) => atom.pos[1] < top.pos[1] ? atom : top);
+  const adjacent = geometry.bonds.filter(bond => bond.ends.includes(linker.id));
+  assert.equal(adjacent.length, 2);
+  const neighbour = bond => geometry.nodes.find(atom => atom.id === bond.ends.find(id => id !== linker.id));
+  const donor = adjacent.reduce((right, bond) => neighbour(bond).pos[0] > neighbour(right).pos[0] ? bond : right);
+  const a = linker.pos, b = neighbour(donor).pos;
+  const [sx, sy, tx, ty, ox, oy] = await canvasMatrix(canvas);
+  const [left, top] = await point([0, 0]);
+  const local = ([x, y]) => [sx * x + tx * y + ox - left, sy * x + ty * y + oy - top];
+  await page.mouse.move(...await point(local(a)));
+  await canvas.press("o");
+  const oxygen = canvas.getByText("O", { exact: true });
+  await oxygen.waitFor();
+  await tool("Bond");
+  await drag([655, 238], [691, 238]);
+  await countBonds(13);
+  await arrowStyle(tools, "Curved arrow");
+  await page.getByRole("slider", { name: "New arrow bend" }).fill("5");
+  await drag(local([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]), [655, 238]);
+  await tool("Select");
+  await canvas.press("Escape");
+
+  const original = await readDrawing();
+  const arrowIn = drawing => drawing.objects.find(arrow => arrow.anchors?.from);
+  const oldArrow = arrowIn(original);
+  assert.deepEqual(oldArrow.anchors.from.item, ["bonds", donor.id]);
+  assert.equal(oldArrow.anchors.to.item[0], "nodes");
+  const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (artifacts) {
+    await save("svg", "before-ring-mechanism-contraction");
+    await writeFile(resolve(artifacts, "remove-ring-linker.json"), JSON.stringify({
+      version: 1, base: original.revision, commands: [{ op: "remove-linker", atom: linker.id }],
+    }));
+  }
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const oldPath = await shaft.getAttribute("d");
+  const core = canvas.locator('[data-ring-fill][fill="#E1ECF3" i]');
+  const outer = canvas.locator('[data-ring-fill][fill="#E7EEE1" i]');
+  const fixed = await core.getAttribute("points");
+  const initial = await outer.getAttribute("points");
+  const controls = page.getByRole("region", { name: "Remove atom and reconnect preview", exact: true });
+  const remove = page.getByRole("menuitem", { name: "Remove atom and reconnect…", exact: true });
+  async function preview() {
+    await oxygen.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Edit atom…", exact: true }).waitFor();
+    assert.equal(await remove.count(), 1, "An arrow on an adjacent bond should not hide the contraction");
+    await remove.click();
+    await controls.waitFor();
+    await countBonds(12);
+  }
+  await preview();
+  assert.equal(await core.getAttribute("points"), fixed);
+  assert.notEqual(await outer.getAttribute("points"), initial);
+  const newPath = await shaft.getAttribute("d");
+  assert.notEqual(newPath, oldPath);
+  await screenshot(page, "contracted-ring-mechanism-preview.png");
+  const obstaclePoint = await shaft.evaluate(path => {
+    const hit = path.getPointAtLength(path.getTotalLength() * .14).matrixTransform(path.getScreenCTM());
+    return [hit.x, hit.y];
+  });
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  await countBonds(13);
+  assert.equal(await shaft.getAttribute("d"), oldPath);
+
+  const panel = await dropTemplatePanel(page, canvas, obstaclePoint, 4, 2, false);
+  await preview();
+  const apply = controls.getByRole("button", { name: "Remove", exact: true });
+  await page.getByRole("status").getByText("6-membered ring · Fitted around nearby artwork", { exact: true }).waitFor();
+  assert.equal(await apply.isEnabled(), true);
+  const fittedPath = await shaft.getAttribute("d");
+  assert.notEqual(fittedPath, newPath);
+  assert.equal(await core.getAttribute("points"), fixed);
+  const box = await panel.boundingBox();
+  const hits = await shaft.evaluate((path, { x, y, width, height }) => {
+    const length = path.getTotalLength();
+    const matrix = path.getScreenCTM();
+    return Array.from({ length: 401 }, (_, i) => path.getPointAtLength(i * length / 400).matrixTransform(matrix))
+      .some(p => x < p.x && p.x < x + width && y < p.y && p.y < y + height);
+  }, box);
+  assert.equal(hits, false);
+  await screenshot(page, "contracted-ring-mechanism-clear-fit.png");
+  await canvas.press("Enter");
+  await controls.waitFor({ state: "detached" });
+  assert.equal(await shaft.getAttribute("d"), fittedPath);
+  const fittedExport = await save("svg", "fitted-ring-mechanism");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(13);
+  assert.equal(await shaft.getAttribute("d"), oldPath);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(12);
+  assert.equal(await shaft.getAttribute("d"), fittedPath);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(13);
+  await canvas.press("ControlOrMeta+z");
+  await panel.waitFor({ state: "detached" });
+
+  await preview();
+  await canvas.press("Enter");
+  await controls.waitFor({ state: "detached" });
+  const next = await readDrawing();
+  const arrow = arrowIn(next);
+  assert.equal(await shaft.getAttribute("d"), newPath);
+  const endedAt = adjacent.map(bond => neighbour(bond).id);
+  const joined = next.bonds.find(bond => endedAt.every(id => bond.ends.includes(id)));
+  assert.deepEqual(arrow.anchors.from.item, ["bonds", joined.id]);
+  const [start, end] = joined.ends;
+  const position = id => original.nodes.find(atom => atom.id === id).pos;
+  const length = id => Math.hypot(...position(id).map((coordinate, i) => coordinate - position(linker.id)[i]));
+  const distance = new Map([[start, 0], [linker.id, length(start)], [end, length(start) + length(end)]]);
+  const [d1, d2] = donor.ends.map(id => distance.get(id));
+  near(arrow.anchors.from.fraction, (d1 + oldArrow.anchors.from.fraction * (d2 - d1)) / distance.get(end), 1e-6);
+  assert.deepEqual(arrow.anchors.to, oldArrow.anchors.to);
+  assert.deepEqual(arrow.to, oldArrow.to);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(13);
+  assert.deepEqual(arrowIn(await readDrawing()), oldArrow);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(12);
+  assert.deepEqual(arrowIn(await readDrawing()), arrow);
+
+  const identity = (await save("smiles")).buffer.toString().trim();
+  assert.equal(identity, "CC.c1ccc2c(c1)CCCC2");
+  for (const exported of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await page.getByRole("status").getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(12);
+    await outer.waitFor();
+    await core.waitFor();
+    const reopened = arrowIn(await readDrawing());
+    assert.equal(reopened.anchors.from.item[0], "bonds");
+    assert.equal(reopened.anchors.to.item[0], "nodes");
+    near(reopened.anchors.from.fraction, arrow.anchors.from.fraction, 0.001);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(fittedExport);
+  await page.getByRole("status").getByText("Opened fitted-ring-mechanism.svg", { exact: true }).waitFor();
+  await panel.waitFor();
+  assert.equal(await shaft.getAttribute("d"), fittedPath);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+});
+
 test("reflect a branch across a wedge without changing either stereocentre or the alkene", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const [a, b, f, cl, o, c, d, br] = [

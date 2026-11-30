@@ -638,21 +638,27 @@
     (when (or (seq nodes) (seq bonds) (seq stationary))
       {:nodes nodes :bonds bonds :objects stationary})))
 
+(defn- mechanism-obstructions [before after]
+  (try
+    (mechanism-arrows/check-arrow-clearance before after)
+    (catch cljs.core.ExceptionInfo error
+      (let [{:keys [feature arrow obstacles]} (ex-data error)]
+        (if (= feature :mechanism-clearance)
+          {:mechanism-arrows #{arrow} :arrow-obstacles (disj obstacles [:stationary-arrow arrow])}
+          (throw error))))))
+
 (defn ring-resize-obstacles [before after]
   (let [moved (into #{} (keep (fn [[id node]]
                                (when (not= (:pos node) (get-in before [:nodes id :pos])) id)))
                     (:nodes after))]
-    (changed-ink-obstacles before after moved (ring-bond-sources before after))))
+    (merge (changed-ink-obstacles before after moved (ring-bond-sources before after))
+           (mechanism-obstructions before after))))
 
 (defn expansion-obstacles [before after]
   (let [changed (into #{} (keep (fn [[id node]] (when (not= node (get-in before [:nodes id])) id)))
-                      (:nodes after))
-        obstacles (changed-ink-obstacles before after changed nil)
-        arrow (try (mechanism-arrows/check-arrow-clearance before after)
-                   (catch cljs.core.ExceptionInfo error
-                     (let [{:keys [feature arrow]} (ex-data error)]
-                       (if (= :mechanism-clearance feature) arrow (throw error)))))]
-    (cond-> obstacles arrow (assoc :mechanism-arrows #{arrow}))))
+                    (:nodes after))]
+    (merge (changed-ink-obstacles before after changed nil)
+           (mechanism-obstructions before after))))
 
 (defn- insert-on-side [document id element {:keys [fixed moving atoms]} bend previous-crossings]
   (let [a (get-in document [:nodes fixed :pos])
@@ -920,10 +926,10 @@
      :shared-edges shared-edges :shared-atom shared-atom :shared-atoms shared-atoms
      :conflicts (layout-conflicts document filled (into #{atom} cat (vals branches)) length (crossing-pairs document))}))
 
-(defn- refit-insertion-arrows [before bond result]
+(defn- refit-edited-bond-arrows [before bond result & [options]]
   (try
     (update result :document #(mechanism-arrows/refit-transformed-anchors
-                               before % {:require-clearance? true :edited-bonds #{bond}}))
+                               before % (assoc options :require-clearance? true :edited-bonds #{bond})))
     (catch cljs.core.ExceptionInfo error
       (if (= :mechanism-clearance (:feature (ex-data error)))
         (throw (ex-info (ex-message error) (merge (ex-data error) (select-keys result [:fixed :bend :ring-size])) error))
@@ -973,8 +979,8 @@
       (throw (ex-info "Choose a left or right bend" {:bend bend})))
     (if ring
       (do (when bend (throw (ex-info "A ring expansion follows its existing winding" {:bond id})))
-          (fit-resized-ring document site #(refit-insertion-arrows document id (expand-ring document id element site fixed %))))
-      (refit-insertion-arrows
+          (fit-resized-ring document site #(refit-edited-bond-arrows document id (expand-ring document id element site fixed %))))
+      (refit-edited-bond-arrows
        document id
        (let [crossings (crossing-pairs document)
              initial (insert-on-side document id element side (or bend :left) crossings)]
@@ -1005,11 +1011,10 @@
             bonds (into {} (keep (fn [[bond-id bond]]
                                    (when ((:nodes bond) id)
                                      [(first (remove #{id} (m/ends bond))) bond-id]))) (:bonds document))
-            bond-ids (set (vals bonds))
-            affected (into #{[:nodes id]} (map #(vector :bonds %)) bond-ids)]
+            bond-ids (set (vals bonds))]
         (when (and (= 2 (count neighbours))
                    (not ((m/neighbours document a) b))
-                   (not (repeat-bonds? document bond-ids)) (not (anchored-items? document affected))
+                   (not (repeat-bonds? document bond-ids)) (not (anchored-items? document #{[:nodes id]}))
                    (every? (fn [other]
                              (let [end (get-in document [:nodes other])]
                                (and (not (special-atom? end)) (:pos end) (:pos node)
@@ -1028,12 +1033,28 @@
   (let [kept (bonds a)
         removed (bonds b)
         original (get-in document [:bonds kept])
-        ends (mapv #(if (= % id) b %) (m/ends original))]
+        ends (mapv #(if (= % id) b %) (m/ends original))
+        length-a (m/bond-length document original)
+        length (+ length-a (m/bond-length document (get-in document [:bonds removed])))
+        distance {a 0 id length-a b length}
+        follows-path? (= a (first ends))
+        ;; Carry each site by its distance along the old two-bond path.
+        anchor-to-link (fn [{[kind bond] :item :keys [fraction] :as anchor}]
+                         (if (and (= :bonds kind) (#{kept removed} bond) (number? fraction))
+                           (let [[start end] (map distance (m/ends (get-in document [:bonds bond])))
+                                 along (min 1 (max 0 (/ (+ start (* fraction (- end start))) length)))]
+                             (assoc anchor :item [:bonds kept] :fraction (if follows-path? along (- 1 along))))
+                           anchor))]
     (-> document
         (assoc-in [:bonds kept] (assoc original :nodes (set ends) :ends ends))
         (cond-> (get-in document [:nodes b :tetrahedral-order])
-          (update-in [:nodes b :tetrahedral-order] #(mapv (fn [bond] (if (= bond removed) kept bond)) %)))
+          (update-in [:nodes b :tetrahedral-order] #(mapv (fn [bond] (if (= bond removed) kept bond)) %))
+          (some :anchors (vals (:objects document)))
+          (update :objects update-vals #(m/map-arrow-anchors % anchor-to-link)))
         (m/delete-selection #{[:nodes id]}))))
+
+(defn- refit-reconnected-arrows [before {:keys [bond] :as result}]
+  (refit-edited-bond-arrows before bond result {:merged-items #{[:bonds bond]}}))
 
 (defn- shorten-chain [document id bonds {:keys [fixed moving atoms]}]
   (let [position #(get-in document [:nodes % :pos])
@@ -1086,9 +1107,11 @@
     (when (and shared-atoms fixed (not (some #{fixed} shared-atoms)))
       (throw (ex-info "The shared atoms stay fixed" {:atom id :fixed fixed :shared-atoms shared-atoms})))
     (cond
-      side (shorten-chain document id bonds side)
+      side (let [result (refit-reconnected-arrows document (shorten-chain document id bonds side))]
+             (mechanism-arrows/check-arrow-clearance document (:document result))
+             result)
       (and contracted (or (nil? fixed) (= shared-atom fixed) (some #{fixed} shared-atoms) (some #{fixed} (take 2 contracted))))
-      (fit-resized-ring document site #(contract-ring document id site fixed %))
+      (fit-resized-ring document site #(refit-reconnected-arrows document (contract-ring document id site fixed %)))
       :else (throw (ex-info "Choose an atom joining two single bonds in an eligible chain or ring" {:atom id :fixed fixed})))))
 
 (defn selected-branch [document selection]
@@ -1164,21 +1187,12 @@
     (when-let [obstruction (branch-obstruction obstacles)]
       (str subject " would cross " obstruction))))
 
-(defn- branch-mechanism-obstructions [before after]
-  (try
-    (mechanism-arrows/check-arrow-clearance before after)
-    (catch cljs.core.ExceptionInfo error
-      (let [{:keys [feature arrow obstacles]} (ex-data error)]
-        (if (= feature :mechanism-clearance)
-          {:mechanism-arrows #{arrow} :arrow-obstacles (disj obstacles [:stationary-arrow arrow])}
-          (throw error))))))
-
 (defn branch-rotation [document side angle {:keys [clearance allow-overlap?]}]
   (let [rotated (rotate-branch document side angle)
         {candidate :document :as layout} (reaction-geometry/reflow-edited-participants document rotated)
         obstacles (when-not allow-overlap?
                     (or ((or clearance (branch-clearance document side)) candidate)
-                        (branch-mechanism-obstructions document candidate)))]
+                        (mechanism-obstructions document candidate)))]
     (if obstacles
       (assoc layout :document nil :obstacles obstacles :blocked-preview candidate)
       layout)))
@@ -1188,7 +1202,7 @@
         crossings (set/difference (crossing-pairs after) (crossing-pairs before))
         crossed (into #{} (comp (filter #(some moving %)) cat (remove moving)) crossings)]
     (not-empty (cond-> (merge ((branch-clearance before side) after)
-                              (branch-mechanism-obstructions before after))
+                              (mechanism-obstructions before after))
                  (seq crossed) (update :bonds set/union crossed)))))
 
 (defn preferred-branch-preview [sides]

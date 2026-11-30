@@ -450,7 +450,9 @@
         obstacles (when ring-size (arrange/ring-resize-obstacles base preview))]
     (cond-> (update state :structure-preview dissoc :pending-label :obstacles :allow-overlap?)
       obstacles (update :structure-preview assoc :obstacles obstacles
-                        :summary (str "Ring resize would overlap " (arrange/branch-obstruction obstacles))))))
+                        :summary (if (seq (:arrow-obstacles obstacles))
+                                   (arrange/branch-obstruction-message "Ring resize" obstacles)
+                                   (str "Ring resize would overlap " (arrange/branch-obstruction obstacles)))))))
 
 (defn preview-bond-insertion [state changes]
   (let [{:keys [base insertion]} (:structure-preview state)

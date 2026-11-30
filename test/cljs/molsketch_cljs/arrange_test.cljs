@@ -337,6 +337,22 @@
     (is (nil? (arrange/linker-site (assoc-in document [:objects 30]
                                           {:kind :arrow :anchors {:from {:item [:nodes atom]}}}) atom)))))
 
+(deftest a-shortened-link-keeps-arrow-sites-from-both-original-bonds
+  (let [chain (-> (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [12 0] :elem :O} 3 {:pos [12 20]}})
+                  (m/connect 2 1) (m/connect 2 3))]
+    (doseq [[source from to] [[4 [3 -1] [-20 -35]] [5 [13 15] [45 38]]]
+            fixed [1 3]]
+      (let [arrow {:kind :arrow :type :normal :from from :to to
+                   :anchors {:from {:item [:bonds source] :fraction 0.75}}}
+            {shortened :document kept :bond} (arrange/remove-linker (assoc-in chain [:objects 6] arrow) 2 fixed)
+            updated (get-in shortened [:objects 6])
+            anchor (get-in updated [:anchors :from])
+            fraction (/ (if (= source 4) 3 27) 32)]
+        (is (= [:bonds kept] (:item anchor)))
+        (is (close? (if (= fixed 1) (- 1 fraction) fraction) (:fraction anchor)))
+        (is (= to (:to updated)))
+        (is (not= from (:from updated)))))))
+
 (deftest a-ring-resize-checks-new-label-ink-and-foreground-layers
   (let [{:keys [document bonds]} (construction/ring m/blank {:at [100 100] :size 6})
         {expanded :document inserted :atom} (arrange/insert-atom-into-bond document (first bonds) {:element :O})
