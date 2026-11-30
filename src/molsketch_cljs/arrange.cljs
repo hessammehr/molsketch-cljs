@@ -59,8 +59,11 @@
 
 (defn units [document selection]
   (when (seq selection)
-    (let [selected (set (m/expand-selection document selection))]
-      (filterv #(some selected %) (drawing-units document)))))
+    (let [selected (m/expand-selection document selection)
+          member (groups/selected-member selected)
+          rest-of-selection (disj (set selected) member)]
+      (cond-> (filterv #(some rest-of-selection %) (drawing-units document))
+        member (conj #{member})))))
 
 (defn anchor-coordinate [[l t r b] mode]
   (case mode

@@ -1565,8 +1565,7 @@ test("set the dimensions of rotated vector and raster artwork beside a two-step 
   await canvas.dispatchEvent("drop", { dataTransfer: rasterData, clientX: rx, clientY: ry });
   const image = canvas.locator("[data-raster-artwork]");
   await image.waitFor();
-  await page.mouse.click(rx, ry, { button: "right" });
-  await editPointedItem(page, "item", "Size artwork");
+  await selectionAction(page, "Size artwork").click();
   await height.waitFor();
   assert.equal(await width.inputValue(), "72");
   assert.equal(await height.inputValue(), "30");
@@ -1806,6 +1805,7 @@ test("pick front artwork and drag a selected rear diagram from their overlap", a
   await drag(overlap, [409, 191]);
   await page.waitForFunction(([id, before]) =>
     document.querySelector('[data-svg-artwork="' + id + '"]')?.getAttribute("transform") !== before, [rearId, original]);
+  await selectionAction(page, "Size artwork").waitFor();
   const moved = await rear.getAttribute("transform");
   assert.notEqual(moved, original);
   assert.equal(await front.getAttribute("transform"), stationary);
@@ -22091,6 +22091,103 @@ test("delete the pointed bond inside a group and keep the other molecule selecte
     await countBonds(17);
     assert.equal((await save("smiles")).buffer.toString().trim(), "C1CCCCC1.CCCCCC.c1ccccc1");
   }
+});
+
+test("select, edit and transfer one member of a grouped chemical figure", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(220, 235);
+  await countBonds(6);
+  await tool("Select");
+  const diagram = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([
+      '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="52"><rect width="80" height="52" fill="#367d80"/></svg>',
+    ], "panel.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  const [clientX, clientY] = await point([470, 235]);
+  await canvas.dispatchEvent("drop", { dataTransfer: diagram, clientX, clientY });
+  await diagram.dispose();
+  const graphic = canvas.locator("[data-svg-artwork]");
+  await graphic.waitFor();
+  await drag([143, 156], [570, 312]);
+  await chooseArrangement(page, "Group");
+  const status = page.getByRole("status");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  const bond = canvas.locator("[data-bond]").first();
+  const bondPoint = () => bond.locator("line").first().evaluate(line => {
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const selectThis = async (xy, name) => {
+    await page.mouse.click(...xy, { button: "right" });
+    await page.getByRole("menuitem", { name: "Select this " + name, exact: true }).click();
+  };
+  const save = (format, selection = false) => saveChainFixture(page, tools, "grouped-member", format, selection);
+  const exported = async () => (await save("svg", true)).buffer.toString();
+
+  await selectThis(await bondPoint(), "bond");
+  assert.equal(await selectionAction(page, "Bond formatting").innerText(), "Bond");
+  assert.equal(await selectionAction(page, "Atom label").count(), 0);
+  let svg = await exported();
+  assert.equal(svg.match(/data-bond=/g)?.length, 1);
+  assert.ok(!svg.includes("data-svg-artwork"));
+  await canvas.press("2");
+  await bond.locator("line").nth(1).waitFor();
+  assert.equal(await selectionAction(page, "Bond formatting").innerText(), "Bond");
+  const chemistry = await lineGeometry(canvas);
+
+  const graphicPoint = async () => {
+    const box = await graphic.boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  await selectThis(await graphicPoint(), "graphic");
+  await selectionAction(page, "Size artwork").waitFor();
+  assert.equal(await selectionAction(page, "Bond formatting").count(), 0);
+  svg = await exported();
+  assert.equal(svg.match(/data-svg-artwork=/g)?.length, 1);
+  assert.ok(!svg.includes("data-bond="));
+  await selectionAction(page, "Size artwork").click();
+  const size = page.getByRole("dialog", { name: "Size artwork", exact: true });
+  await size.getByRole("spinbutton", { name: "Width (pt)", exact: true }).fill("66");
+  await size.getByRole("button", { name: "Apply", exact: true }).click();
+  await size.waitFor({ state: "detached" });
+  await selectionAction(page, "Size artwork").waitFor();
+  await screenshot(page, "grouped-single-graphic-selection.png");
+  const position = () => graphic.getAttribute("transform");
+  const waitForPosition = expected => graphic.and(canvas.locator(`[transform="${expected}"]`)).waitFor();
+  const original = await position();
+  const [x, y] = await graphicPoint();
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 88, y + 20, { steps: 4 });
+  await graphic.and(canvas.locator(`:not([transform="${original}"])`)).waitFor();
+  await page.mouse.up();
+  await selectionAction(page, "Size artwork").waitFor();
+  const moved = await position();
+  assert.notEqual(moved, original);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await canvas.press("ControlOrMeta+z");
+  await waitForPosition(original);
+  await selectionAction(page, "Size artwork").waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await waitForPosition(moved);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+
+  await click(1050, 550);
+  await page.mouse.click(...await graphicPoint());
+  assert.equal(await selectionAction(page, "Bond formatting").innerText(), "6 bonds");
+  const whole = await save("svg");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(whole);
+  await status.getByText("Opened " + whole.name, { exact: false }).waitFor();
+  await countBonds(6);
+  await graphic.waitFor();
+  await waitForPosition(moved);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await selectThis(await graphicPoint(), "graphic");
+  await selectionAction(page, "Size artwork").waitFor();
 });
 
 test("reach reaction drawing tools and selection exports inside a short embedded pane", async t => {

@@ -207,7 +207,7 @@
                 :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
                 :structure-search :similar-selection :chemistry-issue :chemistry-check :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?
                 :pending-arrow)
-        (update :selection #(m/expand-selection document (set/intersection % items)))
+        (update :selection #(m/expand-selection document (reduce disj % (remove items %))))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-bookmarks (seq (:future history)) (not (identical? history updated)))
           (assoc :drawing-bookmarks (into (sorted-map) (subseq drawing-bookmarks <= (count (:past history)))))))))
@@ -5388,13 +5388,18 @@
                                                            (arrange/reflect base selection axis {:allow-overlap? true}))))
       (preview-transform-draft state draft (or (:size-field draft) (:error-field draft))))))
 
+(defn- selected-item-scope [state item]
+  (if (= item (groups/selected-member (:selection state)))
+    (groups/select-member item)
+    #{item}))
+
 (defn begin-artwork-size [state [_ id :as item]]
   (let [state (cancel state)
         base (document state)
         object (get-in base item)
         [width height :as size] (artwork/dimensions object)]
     (if (every? #(and (js/Number.isFinite %) (pos? %)) size)
-      (assoc state :transform-edit {:kind :artwork-size :id id :base base :selection #{item} :preview base
+      (assoc state :transform-edit {:kind :artwork-size :id id :base base :selection (selected-item-scope state item) :preview base
                                    :focus-field :width :size-field :width :size size :ratio (/ width height)
                                    :fields {:width (display-size width) :height (display-size height)}}
              :tool :select :hover nil :message nil)
@@ -5623,6 +5628,11 @@
       (dissoc :symbol-selection :symbol-hover)
       (assoc :selection items :hover nil :tool (if (= :lasso (:tool state)) :lasso :select) :message message)))
 
+(defn select-item [state item]
+  (let [groups (:groups (document state))
+        items (if (some #(contains? % item) (vals groups)) (groups/select-member item) #{item})]
+    (choose-chemical-items (assoc state :tool :select) items nil)))
+
 (defn ring-selection-scopes [document face]
   (let [items-for (partial selection/ring-items document)
         seed (first face)
@@ -5758,7 +5768,7 @@
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open the formula again.")
       (or pending error (str/blank? tex) (nil? preview)) state
       :else (-> (commit state preview)
-                (assoc :tool :select :selection (m/expand-selection preview #{[:objects id]})
+                (assoc :tool :select :selection (m/expand-selection preview (selected-item-scope state [:objects id]))
                        :hover nil :message "Formula applied")))))
 
 (defn request-math-apply [state & [when-ready]]
@@ -6155,7 +6165,7 @@
 
 (defn stereo-selection [state]
   (let [doc (document state)
-        items (m/expand-selection doc (or (seq (:selection state)) (active-selection state)))
+        items (m/expand-selection doc (or (not-empty (:selection state)) (active-selection state)))
         centres (into #{} (keep #(stereo-atom doc %)) items)]
     (into #{} (filter centres) (m/stereo-targets doc items))))
 
@@ -6560,7 +6570,8 @@
 (defn apply-atom-edit [state]
   (let [{:keys [base preview error result-id id abbreviation? replacement? formula-linker? edited-fields selection]} (:atom-edit state)
         updated (or preview base)
-        selection (cond-> (into #{} (filter #(get-in updated %)) (disj (or selection #{}) [:nodes id]))
+        selection (or selection (selected-item-scope state [:nodes id]))
+        selection (cond-> (reduce disj (disj selection [:nodes id]) (remove #(get-in updated %) selection))
                     (or result-id id) (conj [:nodes (or result-id id)]))]
     (cond
       error state

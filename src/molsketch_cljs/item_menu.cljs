@@ -603,7 +603,7 @@
      (when (and (not section) multiple?) [target-choices app-state document menu])
      (when (and (not section) target (or (= :bracket kind) (select-item? state target targets)))
        [:button {:type "button" :role "menuitem"
-                 :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
+                 :on-click #(choose! session nil (fn [] (swap! app-state editor/select-item target)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
                                    :math-formula "formula" :bracket "bracket"
                                    (:svg-artwork :raster-artwork) "graphic" "item"))])

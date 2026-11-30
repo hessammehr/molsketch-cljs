@@ -83,6 +83,21 @@
     (is (empty? (:groups deleted)))
     (is (= #{3} (set (keys (:nodes deleted)))))))
 
+(deftest explicit-member-retains-its-scope-when-another-group-is-added
+  (let [[document _ inner] (m/group-items reaction #{[:nodes 1] [:objects 5]})
+        [document all outer] (m/group-items document #{[:groups inner] [:objects 6]})
+        [document other _] (m/group-items document #{[:nodes 3] [:objects 7]})
+        item [:objects 6]
+        selected (:selection (editor/select-item (editor/create document) item))
+        mixed (m/expand-selection document (into selected other))
+        grouped (m/expand-selection document (conj selected [:groups outer]))]
+    (is (= #{item} (m/expand-selection document selected)))
+    (is (= item (groups/selected-member mixed)))
+    (is (= (conj other item) mixed))
+    (is (= #{other #{item}} (set (arrange/units document mixed))))
+    (is (= all grouped))
+    (is (nil? (groups/selected-member grouped)))))
+
 (deftest a-painted-ring-keeps-its-backdrop-through-nested-grouping-and-native-release
   (let [face [1 2 3 4]
         ring (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [20 0]} 3 {:pos [20 20]} 4 {:pos [0 20]}})

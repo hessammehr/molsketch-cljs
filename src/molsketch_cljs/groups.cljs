@@ -16,16 +16,33 @@
         higher (map set other-paths)]
     (some (fn [group] (when (every? #(contains? % group) higher) group)) path)))
 
+(defn select-member [item]
+  ;; An explicit member pick can coexist with other selected groups.
+  (with-meta #{item} {::member item}))
+
+(defn selected-member [items]
+  (let [member (::member (meta items))]
+    (when (and member (contains? items member)) member)))
+
 (defn roots [groups items]
-  (let [parent (parent-index groups)]
-    (set (map #(root parent %) items))))
+  (let [parent (parent-index groups)
+        select-root (partial root parent)]
+    (if-let [member (selected-member items)]
+      (let [outer (into #{} (comp (remove #{member}) (map select-root)) items)]
+        (if (contains? outer (select-root member))
+          outer
+          (with-meta (conj outer member) (meta items))))
+      (into #{} (map select-root) items))))
 
 (defn leaves [groups [kind id :as item]]
   (if (= kind :groups)
     (mapcat #(leaves groups %) (get groups id)) [item]))
 
 (defn expand [groups items]
-  (if (seq groups) (into #{} (mapcat #(leaves groups %) (roots groups items))) items))
+  (if (seq groups)
+    (let [outer (roots groups items)]
+      (into (with-meta #{} (meta outer)) (mapcat #(leaves groups %)) outer))
+    items))
 
 (defn retain [groups items]
   (loop [groups groups]
