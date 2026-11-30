@@ -5307,14 +5307,18 @@
                     ("pointercancel" "lostpointercapture") true
                     false)]
     (when released?
-      (let [{:keys [touch gesture] :as state} @app-state]
-        (when (and (not touch) (previewed-area-drag? gesture) (= (:pointer-id gesture) (.-pointerId event)))
+      (let [{:keys [touch gesture] :as state} @app-state
+            id (.-pointerId event)
+            owner? (if touch
+                     (and (= type "pointerup") (= :drawing (:mode touch)) (contains? (:points touch) id))
+                     (= (:pointer-id gesture) id))]
+        (when (and owner? (previewed-area-drag? gesture))
           ;; An interrupted drag can report its end to another element or the document.
           (let [canvas @svg-element
                 target (.-target event)
                 position (when (and (= type "pointerup") canvas (some-> target .-nodeType) (.contains canvas target))
                            (canvas-point state canvas event))]
-            (swap! app-state #(cond-> (finish-area-drag % @rendered-area)
+            (swap! app-state #(cond-> (finish-area-drag (dissoc % :touch) @rendered-area)
                                 position (editor/track-pointer position (modifiers session event))
                                 (nil? position) editor/pointer-leave))))))))
 

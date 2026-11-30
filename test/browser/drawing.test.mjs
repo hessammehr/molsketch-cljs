@@ -25752,6 +25752,59 @@ test("keep the highlighted box selection when the browser interrupts the pointer
   assert.deepEqual(await lineGeometry(canvas), before);
 });
 
+test("commit a touch box when the last motion clears the highlights before paint", async t => {
+  if (browser.browserType().name() !== "chromium") return t.skip("Touch drag uses Chromium input emulation");
+  const { page, canvas, tool, click, point, countBonds } = await drawing(t, { hasTouch: true });
+  await tool("Benzene");
+  await click(275, 215);
+  await click(450, 215);
+  await countBonds(12);
+  await tool("Select");
+  const start = await point([196, 141]);
+  const end = await point([522, 276]);
+  const frame = canvas.locator("[data-transform-frame]");
+  const preview = canvas.locator("[data-atom-highlight]");
+  const bonds = await lineGeometry(canvas);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, coordinates) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: coordinates ? [{ x: coordinates[0], y: coordinates[1] }] : [],
+  });
+  const startBox = async () => {
+    await touch("touchStart", start);
+    await touch("touchMove", end);
+    await preview.nth(11).waitFor({ state: "attached" });
+  };
+  await canvas.evaluate(svg => {
+    svg.addEventListener("pointerdown", event => { svg.dataset.testPointer = event.pointerId; });
+  });
+  await startBox();
+  await touch("touchEnd");
+  await frame.waitFor();
+  const expected = await frame.boundingBox();
+  await canvas.press("Escape");
+  await frame.waitFor({ state: "detached" });
+
+  await startBox();
+  await canvas.evaluate((svg, [clientX, clientY]) => {
+    const contact = { bubbles: true, pointerId: Number(svg.dataset.testPointer),
+      pointerType: "touch", clientX, clientY };
+    svg.dispatchEvent(new PointerEvent("pointermove", { ...contact, button: -1, buttons: 1 }));
+    if (svg.querySelectorAll("[data-atom-highlight]").length !== 12)
+      throw new Error("The box preview changed before release");
+    svg.dispatchEvent(new PointerEvent("pointerup", { ...contact, button: 0, buttons: 0 }));
+  }, start);
+  await touch("touchEnd");
+  await frame.waitFor();
+  assert.deepEqual(await frame.boundingBox(), expected);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  await canvas.press("Escape");
+  await startBox();
+  await touch("touchCancel");
+  await preview.first().waitFor({ state: "detached" });
+  await frame.waitFor({ state: "detached" });
+});
+
 test("commit the highlighted lasso when release misses the visible trace", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   await tool("Benzene");
