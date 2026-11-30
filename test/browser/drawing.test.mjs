@@ -31721,7 +31721,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await selectionAction(page, "Create repeat unit").click();
   await brackets.nth(1).waitFor();
   await bar.waitFor();
-  assert.equal(await bar.getByRole("button", { name: "Remove repeat unit", exact: true }).count(), 0);
+  assert.equal(await selectionAction(page, "Remove repeat unit").count(), 0);
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
 
   await pickInterior(4, 5);
@@ -31857,6 +31857,23 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     await inspector.getByRole("button", { name: "Head-to-head", exact: true, pressed: true }).waitFor();
     await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
   }
+  await inspector.waitFor({ state: "detached" });
+  const beforeRemoval = await lineGeometry(canvas);
+  const labelPoint = await svgGlyphPoint(repeatLabel);
+  await page.mouse.move(...labelPoint);
+  await page.getByRole("status").getByText(/Enter edits the repeat unit/).waitFor();
+  await page.mouse.click(...labelPoint);
+  const remove = selectionAction(page, "Remove repeat unit");
+  await remove.waitFor();
+  await screenshot(page, "remove-repeat-unit-pointer.png");
+  await remove.click();
+  await repeatLabel.waitFor({ state: "detached" });
+  await canvas.getByText("n", { exact: true }).waitFor();
+  assert.equal(await brackets.count(), 2);
+  assert.deepEqual(await lineGeometry(canvas), beforeRemoval);
+  await page.keyboard.press("ControlOrMeta+z");
+  await repeatLabel.waitFor();
+  assert.equal(await brackets.count(), 4);
 });
 
 test("remove one repeat unit by touch without deleting its chemistry", async t => {
@@ -31882,17 +31899,12 @@ test("remove one repeat unit by touch without deleting its chemistry", async t =
     const p = path.getPointAtLength(path.getTotalLength() * 0.16).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
   }));
-  await selectionAction(page, "Edit repeat unit").tap();
-  const editor = page.getByRole("dialog", { name: "Repeat unit", exact: true });
-  const remove = editor.getByRole("button", { name: "Remove repeat unit", exact: true });
-  const label = editor.getByRole("textbox", { name: "Repeat label", exact: true });
-  assert.equal(await label.inputValue(), "m");
-  await label.fill("");
-  await editor.getByRole("alert").getByText("Enter a repeat label").waitFor();
+  const remove = selectionAction(page, "Remove repeat unit");
+  await remove.waitFor();
   await screenshot(page, "remove-repeat-unit-touch.png");
   await remove.tap();
   await page.getByRole("status").getByText("Repeat unit removed", { exact: true }).waitFor();
-  await editor.waitFor({ state: "detached" });
+  await remove.waitFor({ state: "detached" });
   await keptLabel.waitFor();
   assert.equal(await brackets.count(), 2);
   assert.equal(await removedLabel.count(), 0);

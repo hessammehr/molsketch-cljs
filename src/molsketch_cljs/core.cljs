@@ -2965,11 +2965,8 @@
   (if apply? (swap! app-state editor/apply-style-edit) (swap! app-state dissoc :style-edit))
   (when-not (:style-edit @app-state) (events/focus-canvas! @svg-element)))
 
-(defn finish-repeat! [{:keys [app-state svg-element]} outcome]
-  (case outcome
-    :remove (swap! app-state editor/remove-repeat)
-    true (swap! app-state editor/apply-repeat)
-    (swap! app-state editor/cancel))
+(defn finish-repeat! [{:keys [app-state svg-element]} apply?]
+  (swap! app-state (if apply? editor/apply-repeat editor/cancel))
   (when-not (:repeat-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn update-transform! [{:keys [app-state svg-element]} step]
@@ -5664,6 +5661,10 @@
         selected-shapes (filter #(= :shape (:kind (get-in document %))) chosen-objects)
         bracket-ids (seq (brackets/annotation-targets document chosen-objects))
         repeat-mode (when selecting? (repeat-units/selection-mode document selected))
+        remove-repeat? (and (= :edit repeat-mode)
+                            (every? #(and (= :objects (first %))
+                                          (seq (:bracket-peers (get-in document %))))
+                                    selected))
         arrange? (and selecting? (seq selected))
         edits (cond-> []
                 (seq atoms)
@@ -5701,14 +5702,15 @@
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
             labelled-limit 326
-            estimated-width (+ 26 (* 82 (count edits)) (if condition? 36 0)
+            edit-count (+ (count edits) (if remove-repeat? 1 0))
+            estimated-width (+ 26 (* 82 edit-count) (if condition? 36 0)
                                (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
                                (if (seq inspection-atoms) 54 0)
                                (if typography? (if text-control 20 86) 0)
                                (if reaction-commands 86 0) (* 29 arrow-controls)
                                (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
-            compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
+            compact-controls (+ edit-count (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
                                 (if (seq inspection-atoms) 1 0)
                                 (if (= :lone-pair symbol) 1 0)
                                 (if ring-commands 1 0)
@@ -5830,6 +5832,10 @@
                [selection-edit session label text icon action shortcut]
                [typography-menu session nil (menu-style 198 46 false) text-counts]]
               :else [selection-edit session label text icon action shortcut]))
+          (when remove-repeat?
+            [toolbar-button session [:<> (tool-icons/icon :eraser) [:span.selection-action-label "Remove"]]
+             nil false editor/remove-repeat
+             {:description "Remove repeat unit" :title "Remove repeat brackets and keep the atoms and bonds"}])
           (when reaction-commands
             [selection-appearance-menu session "Reaction" :reaction-steps
              (menu-style (if compact? 154 208) (+ 16 (* 31 (count reaction-commands))) compact?)
@@ -6444,12 +6450,11 @@
   [[:head-to-tail "Head-to-tail"] [:head-to-head "Head-to-head"] [:either "Either or unknown"]])
 
 (defn- repeat-editor [{:keys [app-state] :as session}
-                      {:keys [anchor base bracket-items selection shape label connectivity connectivity-open? editing? error preview]}]
+                      {:keys [anchor base bracket-items selection shape label connectivity connectivity-open? error preview]}]
   (let [state @app-state
         room (- (first (:size state)) 12)
-        width (if editing? 304 272)
-        compact? (< room width)
-        width (if compact? (if editing? 260 234) width)
+        compact? (< room 272)
+        width (if compact? 234 272)
         height (+ (if (< room width) 70 38)
                   (if connectivity-open? 36 0) (if error 42 0))
         style (artwork-formatting-style state (or anchor base) (or (seq bracket-items) selection) width height 38)
@@ -6473,12 +6478,6 @@
                  :title (str "Connectivity · " (get (into {} repeat-connectivities) connectivity "Choose connectivity"))
                  :on-click #(swap! app-state update-in [:repeat-edit :connectivity-open?] not)}
         (tool-icons/icon connectivity)]
-       (when editing?
-         [:button {:type "button" :aria-label "Remove repeat unit"
-                   :title "Remove repeat unit and keep its atoms and bonds"
-                   :on-key-down #(when (= "Enter" (.-key %)) (.stopPropagation %))
-                   :on-click #(finish! :remove)}
-          (tool-icons/icon :eraser)])
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)}

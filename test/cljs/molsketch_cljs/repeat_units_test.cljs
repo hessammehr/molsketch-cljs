@@ -191,7 +191,7 @@
         removed (:document result)]
     (is (= removed (:document (agent/execute context (assoc command :items [["objects" id]])))))
     (is (= removed (-> (editor/create document)
-                       (editor/begin-repeat #{[:objects id]})
+                       (assoc :selection #{[:objects id]})
                        editor/remove-repeat
                        editor/document)))
     (is (= (select-keys document [:nodes :bonds]) (select-keys removed [:nodes :bonds])))
