@@ -11562,6 +11562,154 @@ test("format the arrows in a selected two-step route together", async t => {
   }
 });
 
+test("sample the stroke of a drawn arrow for both arrows in a route", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Benzene", 180], ["Ring", 470], ["5-ring", 755]]) {
+    await tool(name);
+    await click(x, 300);
+  }
+  await countBonds(17);
+  await tool("Arrow");
+  await drag([180, 300], [470, 300]);
+  await drag([470, 300], [755, 300]);
+  await drag([405, 490], [570, 490]);
+  const layer = canvas.locator("[data-canvas-layer]");
+  const shafts = layer.locator('path[fill="none"][stroke-width]');
+  const onShaft = (id, fraction = 0.5) => shafts.nth(id).evaluate((path, f) => {
+    const p = path.getPointAtLength(path.getTotalLength() * f).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }, fraction);
+  const stroke = () => shafts.evaluateAll(paths => paths.map(path =>
+    ["stroke", "stroke-width", "stroke-dasharray"].map(key => path.getAttribute(key))));
+  await tool("Select");
+  await page.mouse.click(...await onShaft(1));
+  const bend = await canvas.locator('[data-arrow-handle=":bend"]').boundingBox();
+  await page.mouse.move(bend.x + bend.width / 2, bend.y + bend.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(bend.x + bend.width / 2, bend.y + bend.height / 2 + 27, { steps: 4 });
+  await page.mouse.up();
+  await canvas.press("Escape");
+  const start = page.getByRole("dialog", { name: "Add reaction condition" });
+  await page.mouse.move(...await onShaft(1));
+  await canvas.press("t");
+  await start.getByRole("textbox", { name: "Reaction condition" }).fill("H₂O");
+  await start.getByRole("button", { name: "Place", exact: true }).click();
+  await start.waitFor({ state: "detached" });
+  await tool("Select");
+  await page.mouse.click(...await onShaft(2));
+  await canvas.press("Enter");
+  const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await selectFormatOption(inspector, "Shaft style", "Shaft styles", "Dashed");
+  await openArrowSettings(inspector);
+  await inspector.getByRole("spinbutton", { name: "Line width (pt)", exact: true }).fill("1.65");
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await page.mouse.click(...await onShaft(2, 0.02));
+  const ink = await openColours(tools, "Selection colour");
+  await ink.getByRole("button", { name: "#3B7E88", exact: true }).click();
+  await click(895, 480);
+  const original = await stroke();
+  assert.deepEqual(original[2].slice(0, 2), ["#3B7E88", "1.65"]);
+  assert.ok(original[2][2]);
+  const sample = await onShaft(2, 0.02);
+  const status = page.getByRole("status");
+  const controls = page.getByRole("toolbar", { name: "Match arrow stroke", exact: true });
+  const reference = canvas.locator("[data-arrow-style-reference]");
+  const file = tools.getByLabel("File", { exact: true });
+  const save = (format, name = "sampled-arrow-stroke") => saveChainFixture(page, tools, name, format);
+  const initial = (await save("cdx", "before-sampled-arrow-stroke")).buffer;
+  const identity = (await save("smiles")).buffer.toString().trim();
+  const bonds = await lineGeometry(canvas);
+  const drawer = page.getByRole("dialog", { name: "Drawing commands" });
+  async function readDrawing() {
+    await canvas.press("ControlOrMeta+Shift+k");
+    const snapshot = JSON.parse(await drawer.getByLabel("Drawing snapshot").inputValue());
+    await drawer.getByRole("button", { name: "Close drawing commands" }).click();
+    return snapshot;
+  }
+  const before = await readDrawing();
+  const arrows = snapshot => snapshot.objects.filter(object => object.kind === "arrow");
+  const [first, second, example] = arrows(before);
+  assert.ok(second.arc || second.control || second.beziers);
+  const plan = { version: 1, base: before.revision, commands: [
+    { op: "match-arrow-stroke", items: [["objects", first.id], ["objects", second.id]], to: example.id },
+  ] };
+  const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (artifacts) {
+    await save("svg", "before-sampled-arrow-stroke");
+    await writeFile(resolve(artifacts, "sample-arrow-stroke.json"), JSON.stringify(plan));
+  }
+  const expected = [original[2], original[2], original[2]];
+  async function openMatch() {
+    await page.mouse.move(...await point([470, 300]));
+    await canvas.press("Shift+Space");
+    await status.getByText("Reaction route selected", { exact: true }).waitFor();
+    await page.mouse.click(...await onShaft(0), { button: "right" });
+    await page.getByRole("menuitem", { name: "Match arrow stroke…", exact: true }).click();
+    await controls.waitFor();
+    assert.equal(await canvas.locator("[data-arrow-style-target]").count(), 2);
+  }
+
+  await openMatch();
+  await page.mouse.move(...sample);
+  await reference.waitFor();
+  assert.deepEqual(await stroke(), expected);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await screenshot(page, "sampled-arrow-stroke-preview.png");
+  await page.mouse.move(...await point([915, 490]));
+  await reference.waitFor({ state: "detached" });
+  assert.deepEqual(await stroke(), original);
+  await page.mouse.move(...sample);
+  await reference.waitFor();
+  await canvas.press("Escape");
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, initial);
+
+  await openMatch();
+  await page.mouse.move(...sample);
+  await reference.waitFor();
+  await page.mouse.click(...sample);
+  await controls.waitFor({ state: "detached" });
+  assert.deepEqual(await stroke(), expected);
+  const matched = await readDrawing();
+  const geometry = ({ id, from, to, arc, control, control2, beziers, head, tail }) =>
+    [id, from, to, arc, control, control2, beziers, head, tail];
+  assert.deepEqual(arrows(matched).map(geometry), arrows(before).map(geometry));
+  assert.deepEqual(matched.schemes, before.schemes);
+  assert.deepEqual(matched.objects.filter(object => object.kind === "text"),
+    before.objects.filter(object => object.kind === "text"));
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, initial);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await stroke(), expected);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await canvas.press("ControlOrMeta+Shift+k");
+  const snapshot = JSON.parse(await drawer.getByLabel("Drawing snapshot").inputValue());
+  await drawer.getByLabel("Command plan").fill(JSON.stringify({ ...plan, base: snapshot.revision }));
+  await drawer.getByRole("button", { name: "Preview commands" }).click();
+  await drawer.getByRole("img", { name: "After commands" }).waitFor();
+  await drawer.getByRole("button", { name: "Apply commands" }).click();
+  await drawer.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual(arrows(await readDrawing()), arrows(matched));
+
+  for (const output of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await status.getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+    await layer.locator("text").filter({ hasText: /^H[₂2]O$/ }).waitFor();
+    for (const [colour, width, dash] of await stroke()) {
+      assert.equal(colour.toUpperCase(), "#3B7E88");
+      near(Number(width), 1.65, 0.005);
+      assert.ok(dash);
+    }
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("edit a curved arrow from a floating icon toolbar in a short pane", async t => {
   const { page, canvas, tools, tool, drag } = await drawing(t, { viewport: { width: 320, height: 320 } });
   const dialog = page.getByRole("dialog", { name: "Edit arrow", exact: true });
@@ -74318,23 +74466,23 @@ test("match atom labels and a condition to sampled type in one edit", async t =>
   const before = await styles();
   const expected = before.map((runs, i) => runs.map(([text, size]) => [text, +(size * 14 / (i < 2 ? 10 : 8)).toFixed(5)]));
   await tool("Select");
-  await oxygen.click();
-  await oxygen.click({ button: "right" });
+  await clickSvgGlyph(page, oxygen);
+  await clickSvgGlyph(page, oxygen, { button: "right" });
   await page.getByRole("menuitem", { name: "Match text size…", exact: true }).click();
   const reference = canvas.locator("[data-caption-size-reference]");
-  await sample.hover();
+  await page.mouse.move(...await svgGlyphPoint(sample));
   await reference.waitFor();
   assert.deepEqual(await styles(), [expected[0], before[1], before[2]]);
   await page.keyboard.press("Escape");
   await reference.waitFor({ state: "detached" });
   assert.deepEqual(await styles(), before);
 
-  await oxygen.click();
-  await nitrogen.click({ modifiers: ["Shift"] });
-  await condition.click({ modifiers: ["Shift"] });
+  await clickSvgGlyph(page, oxygen);
+  await clickSvgGlyph(page, nitrogen, { shift: true });
+  await clickSvgGlyph(page, condition, { shift: true });
   await tools.getByLabel("Edit", { exact: true }).click();
   await tools.getByRole("button", { name: "Match text size…", exact: true }).click();
-  await sample.hover();
+  await page.mouse.move(...await svgGlyphPoint(sample));
   await reference.waitFor();
   assert.deepEqual(await styles(), expected);
   const after = await lineGeometry(canvas);

@@ -253,7 +253,7 @@
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
     (:nudge state) (assoc :message "Move cancelled")
     (:alignment state) (assoc :message (case (get-in state [:alignment :mode])
-                                        :stroke-style "Stroke match cancelled"
+                                        (:stroke-style :arrow-stroke) "Stroke match cancelled"
                                         :text-size (if (get-in state [:alignment :includes-labels?])
                                                      "Text size match cancelled" "Caption size match cancelled")
                                         "Alignment cancelled"))
@@ -1818,22 +1818,34 @@
      :reference-box (drawing/bond-ink-box (get (drawing/bond-artwork document) reference))
      :stroke-style? true}))
 
+(defn- preview-arrow-stroke-match [document selection arrow-ids reference options]
+  (let [result {:selection selection :reference-box (drawing/bounds document [] [reference])
+                :arrow-stroke? true}]
+    (try
+      (assoc result :document (reaction-geometry/match-arrow-stroke document arrow-ids reference options))
+      (catch cljs.core.ExceptionInfo error
+        (if (#{:mechanism-clearance :reaction-arrow-clearance} (:feature (ex-data error)))
+          (assoc result :document document :mechanism-error error)
+          (throw error))))))
+
 (declare transform-number)
 
 (defn- alignment-target [state point]
-  (let [{:keys [base mode bond atom text-items align-selection?]} (:alignment state)
+  (let [{:keys [base mode bond atom text-items arrow-ids align-selection?]} (:alignment state)
         radius (pointer-radius (:view state))]
     (cond
       align-selection? :selection
       (and bond (arrange/bond-axis-modes mode)) :axis
       (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
       (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
+      (and arrow-ids point) (let [[_ id :as item] (target state point true)]
+                              (when (and (arrow-item? base item) (not= arrow-ids [id])) item))
       (and text-items point) (text-sample-at base point)
       point (artwork-with-ring-interior
              state point (hit base point radius (complement selection/painted-artwork-outline))))))
 
 (defn- preview-alignment-target [state pointed]
-  (let [{:keys [base selection mode target bond angle-input atom text-items allow-overlap?] :as draft} (:alignment state)]
+  (let [{:keys [base selection mode target bond angle-input atom text-items arrow-ids allow-overlap?] :as draft} (:alignment state)]
     (if (= pointed target)
       state
       (let [draft (assoc (dissoc draft :preview :error) :target pointed)]
@@ -1844,6 +1856,7 @@
                    (let [options {:allow-overlap? allow-overlap?}
                          preview (cond
                                    (= mode :stroke-style) (preview-stroke-match base bond (second pointed))
+                                   arrow-ids (preview-arrow-stroke-match base selection arrow-ids (second pointed) options)
                                    text-items (preview-text-size base selection text-items pointed)
                                    bond (arrange/bond-alignment base bond mode
                                                                (if (= :angle mode)
@@ -1883,6 +1896,14 @@
                   :includes-labels? (boolean (some #(= :nodes (first %)) targets))))
       state)))
 
+(defn begin-arrow-stroke-match [state id]
+  (let [ids (selected-arrow-ids state)
+        selected? (some #{id} ids)
+        selection (if selected? (:selection state) #{[:objects id]})]
+    (-> (assoc state :selection selection)
+        begin-alignment
+        (update :alignment assoc :mode :arrow-stroke :arrow-ids (if selected? ids [id])))))
+
 (defn set-alignment-mode [state mode]
   (let [target (get-in state [:alignment :target])
         changed (update state :alignment #(assoc (dissoc % :target :preview :error) :mode mode))]
@@ -1906,6 +1927,7 @@
       (arrange/layout-error preview) state
       preview (assoc (commit state (:document preview)) :selection (:selection preview)
                      :message (cond (= :stroke-style mode) "Bond stroke settings matched"
+                                    (= :arrow-stroke mode) "Arrow stroke settings matched"
                                     (= :text-size mode) (if includes-labels? "Text size matched" "Caption size matched")
                                     (= :length mode) "Molecule scaled to match bond length"
                                     bond "Molecule oriented"

@@ -1510,14 +1510,15 @@
                                    caption? "Resize text · Alt from centre · Shift snaps · Double-click for exact scale"
                                    :else "Drag to resize · Alt from centre · Shift snaps · Double-click for exact scale")]]))])]))
 
-(defn alignment-overlay [{:keys [reference-box reference-bond lengths stroke-style? text-size] {[a b] :ends} :guide} zoom]
+(defn alignment-overlay [{:keys [reference-box reference-bond lengths stroke-style? arrow-stroke? text-size] {[a b] :ends} :guide} zoom]
   (let [pad (/ 3 zoom)]
     [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
      (when-let [[left top right bottom] reference-box]
        [:rect {:x (- left pad) :y (- top pad) :width (+ (- right left) (* 2 pad))
                :height (+ (- bottom top) (* 2 pad)) :rx pad :data-alignment-target true
                :data-caption-size-reference (when text-size true)
-               :data-bond-style-reference (when stroke-style? true)}])
+               :data-bond-style-reference (when stroke-style? true)
+               :data-arrow-style-reference (when arrow-stroke? true)}])
      (when-let [[from to] reference-bond]
        (drawing/line from to {:stroke-width (/ 5 zoom) :stroke-linecap "round" :opacity 0.45
                               :data-orientation-reference (when-not lengths true)
@@ -4640,25 +4641,27 @@
 
 (defn- alignment-controls [{:keys [app-state] :as session}
                            {:keys [base mode bond atom selection text-items preview includes-labels?
-                                   align-selection? allow-overlap? angle-input error]} docked?]
+                                   arrow-ids align-selection? allow-overlap? angle-input error]} docked?]
   (let [size-match? (= mode :text-size)
         bond-match? (editor/bond-match-modes mode)
         orient? (and bond (not bond-match?))
         exact? (= :angle mode)
         modes (cond
-                (or size-match? bond-match?) nil
+                (or size-match? bond-match? arrow-ids) nil
                 atom [[:y :horizontal "Same row" "H"] [:x :vertical "Same column" "V"]]
                 bond [[:horizontal :horizontal "Horizontal" "H"] [:vertical :vertical "Vertical" "V"]
                       [:parallel :parallel "Parallel to bond" "P"]]
                 :else artwork-alignment-modes)
         label (cond (= mode :stroke-style) "Match bond stroke"
+                    arrow-ids "Match arrow stroke"
                     size-match? (if includes-labels? "Match text size" "Match caption size")
                     (= mode :length) "Match bond length"
                     bond "Orient by bond"
                     atom "Align by atom"
                     align-selection? "Align selection"
                     :else "Align to artwork")
-        targets (cond bond [[:bonds bond]] atom [[:nodes atom]] size-match? text-items :else selection)
+        targets (cond bond [[:bonds bond]] atom [[:nodes atom]] size-match? text-items
+                      arrow-ids (map #(vector :objects %) arrow-ids) :else selection)
         document (if (#{:horizontal :vertical} mode) (or (:document preview) base) base)
         width (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes)) (if orient? 72 0)))
         state @app-state
@@ -6196,6 +6199,13 @@
                         (arrow-obstruction-overlay document (:obstacles spacing) zoom)])]
             alignment
             [:<>
+             (for [id (:arrow-ids alignment)
+                   :let [arrow (get-in (or aligned-drawing document) [:objects id])]]
+               ^{:key id} [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-opacity 0.65
+                               :stroke-width (/ 1.1 zoom) :data-arrow-style-target id}
+                           (for [end [:from :to]
+                                 :let [[x y] (arrow end)]]
+                             ^{:key end} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])])
              (when (= :stroke-style (:mode alignment))
                (let [bond (get-in document [:bonds (:bond alignment)])]
                  [:g {:pointer-events "none" :fill "none" :stroke "#367d80" :stroke-width (/ 1.2 zoom)
@@ -6401,6 +6411,9 @@
                  (= :stroke-style (:mode alignment))
                  (if aligned "Click or press Enter to match strokes · Esc cancels"
                      "Point at another bond to preview its stroke settings")
+                 (= :arrow-stroke (:mode alignment))
+                 (if aligned "Click or press Enter to match strokes · Esc cancels"
+                     "Point at an arrow to preview its stroke settings")
                  (= :text-size (:mode alignment))
                  (if aligned "Click or press Enter to match the size · Esc cancels"
                      "Point at a caption or an atom label to preview its size")

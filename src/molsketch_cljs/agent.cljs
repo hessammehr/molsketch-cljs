@@ -442,6 +442,7 @@
    "orient-bond" [:bond :mode :to :angle :allow-overlap]
    "align-by-atom" [:atom :axis :to :allow-overlap]
    "match-bond-length" [:bond :to :allow-overlap] "match-bond-style" [:bond :to]
+   "match-arrow-stroke" [:items :to :allow-overlap]
    "style" [:items :scope :properties] "delete" [:items] "insert" [:text :filename :offset :atoms :bonds :match-style :link-steps]
    "clean" [:items] "clean-branch" [:bond :fixed] "set-sdf-data" [:atom :title :fields]})
 
@@ -1241,6 +1242,10 @@
                             (update context :document arrange/align-bond bond :length target (layout-options command)))
       "match-bond-style" (update context :document m/match-bond-style (reference context :bonds (:bond command))
                                  (reference context :bonds (:to command)))
+      "match-arrow-stroke" (let [ids (sort (keep (fn [item] (when (editor/arrow-item? document item) (second item)))
+                                               (targets context command)))]
+                             (update context :document reaction-geometry/match-arrow-stroke
+                                     ids (reference context :objects (:to command)) (layout-options command)))
       "distribute" (update context :document arrange/distribute (targets context command)
                            (choice (:axis command) #{:x :y} "distribution axis")
                            (when (contains? command :gap) (finite-number (:gap command) "Gap"))

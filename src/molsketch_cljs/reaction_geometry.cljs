@@ -2396,6 +2396,27 @@
       (assoc-in document [:objects id] fitted)
       (update-arrow document id fitted true))))
 
+(defn match-arrow-stroke [document ids sample-id options]
+  (let [sample (get-in document [:objects sample-id])
+        ids (remove #{sample-id} (distinct ids))
+        fields [:color :line-width :bold-width :hash-spacing]
+        sampled (select-keys (drawing/style document sample) fields)
+        pattern (:line-type sample :solid)]
+    (when-not (and (= :arrow (:kind sample)) (seq ids)
+                   (every? #(= :arrow (get-in document [:objects % :kind])) ids))
+      (throw (ex-info "Choose another arrow to sample its stroke settings" {})))
+    (reduce (fn [placed id]
+              (let [arrow (get-in placed [:objects id])
+                    style (drawing/style placed arrow)
+                    changes (into {} (remove (fn [[field value]] (= (style field) value))) sampled)
+                    settings (cond-> (select-keys changes [:line-width])
+                               (not= pattern (:line-type arrow :solid)) (assoc :line-type pattern))]
+                (if (or (seq changes) (seq settings))
+                  (let [updated (arrows/edit-appearance arrow style settings)]
+                    (update-arrow-appearance placed id (update updated :style merge changes) options))
+                  placed)))
+            document ids)))
+
 (defn arrow-type-options [document id]
   (let [arrow (get-in document [:objects id])
         linked (reactions/linked-step document id)
