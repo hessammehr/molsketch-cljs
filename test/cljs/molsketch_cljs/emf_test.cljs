@@ -508,6 +508,19 @@
                                     (< (abs (- c 1)) 1e-5) (< (abs d) 1e-5))) matrices)
         "The rate label keeps its quarter-turn")))
 
+(deftest svg-text-uses-its-dominant-baseline-without-moving-the-next-span
+  (let [source [:svg {:width 240 :height 110 :overflow "visible"}
+                [:g {:dominant-baseline "central" :font-family "Arial"}
+                 [:text {:x 15 :y 30 :font-size 28} "H" [:tspan {:font-size 14 :dy 6} "x"] "t"]]
+                [:text {:x 15 :y 58 :font-size 28 :font-family "Arial" :dominant-baseline "middle"} "Time"]
+                [:text {:x 15 :y 75 :font-size 14 :font-family "Arial" :dominant-baseline "text-before-edge"} "Top"]
+                [:text {:x 170 :y 75 :font-size 14 :font-family "Arial" :dominant-baseline "text-after-edge"} "Bottom"]]
+        scene (emf-svg/scene source #(throw (js/Error. %)) emf-svg/measure-text)
+        expected [39.70703125 40.853515625 45.70703125 65.259765625 87.673828125 72.033203125]]
+    (is (= ["H" "x" "t" "Time" "Top" "Bottom"] (mapv :text scene)))
+    (doseq [[run baseline] (map vector scene expected)]
+      (is (< (abs (- (get-in run [:style :y]) baseline)) 0.001) (:text run)))))
+
 (deftest object-relative-clips-match-the-equivalent-fixed-svg-coordinates
   (let [relative (fs/readFileSync "test/fixtures/transfer/bounds-clipped-svg.svg" "utf8")
         fixed (-> relative

@@ -46,6 +46,8 @@ EMF keeps SVG arrowheads and other vertex markers on paths, lines and polygons a
 
 EMF preserves bevels and fractional miter limits on embedded SVG strokes. Clipped or custom-miter strokes use filled vector outlines. Save SVG to retain the editable stroke settings.
 
+EMF keeps SVG chart labels as text with centred, top-edge and bottom-edge baselines, including rotated labels. Other text positioning settings may require SVG. [SVG text baselines](https://www.w3.org/TR/SVG2/text.html#DominantBaselineProperty)
+
 EMF carries supported SVG drop shadows as transparent image layers beneath the source artwork. Use SVG in Inkscape for the shadow and its editable filter settings.
 
 EMF carries a standalone SVG Gaussian blur as a transparent image patch, including directional blurs and blurs of the source alpha. Surrounding artwork stays vector. Save SVG to keep the source geometry and filter settings. EMF reports unsupported filter chains, custom primitive regions and edge modes. [SVG Gaussian blur](https://www.w3.org/TR/filter-effects-1/#feGaussianBlurElement)

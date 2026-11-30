@@ -230,7 +230,8 @@
   [:color :fill :fill-opacity :fill-rule :clip-rule :stroke :stroke-opacity :stroke-width
    :stroke-dasharray :stroke-dashoffset :stroke-linecap :stroke-linejoin :stroke-miterlimit :paint-order
    :marker-start :marker-mid :marker-end :color-interpolation-filters
-   :font-family :font-size :font-weight :font-style :text-anchor :text-decoration :visibility :xml-space])
+   :font-family :font-size :font-weight :font-style :text-anchor :text-decoration :dominant-baseline
+   :visibility :xml-space])
 
 (def default-text-style {:font-size 16 :font-family "Arial, sans-serif"})
 
@@ -562,19 +563,24 @@
    :bold? (boolean (#{"bold" "600" "700" "800" "900"} font-weight))
    :italic? (boolean (#{"italic" "oblique"} font-style))})
 
-(defn measure-text [{:keys [font-size text-decoration] :as style} text]
+(defn measure-text [{:keys [font-size text-decoration dominant-baseline] :as style} text]
   (let [{:keys [family bold? italic?]} (font-settings style)
         font (str family (when bold? " Bold") (when italic? " Italic"))
         style {:font font :font-size font-size}
-        {:keys [units ascent descent]} (:metrics (typography/font style {}))
+        {:keys [units ascent descent glyphs]} (:metrics (typography/font style {}))
         scale (/ font-size units)
+        offset (case dominant-baseline
+                 "central" (/ (+ ascent descent) 2)
+                 "middle" (/ (get-in glyphs [120 4]) 2) ;; The top of the lowercase x.
+                 "text-before-edge" ascent
+                 "text-after-edge" descent
+                 0)
         face (if (= text-decoration "underline") 4 0)]
     (assoc (typography/measure-run style {:text text :face face})
+           :baseline-offset (* offset scale)
            :cell [(* (- ascent) scale) (* (- descent) scale)])))
 
 (defn- text-commands [{:keys [style matrix warn! measure-text measure? clip-shape?] :as context} attrs children start chunk]
-  (when (some attrs [:rotate :textLength :lengthAdjust :letter-spacing :word-spacing :dominant-baseline :baseline-shift])
-    (warn! "some SVG text positioning"))
   (let [style (inherit style attrs)
         context (assoc context :style style)
         opacity (alpha (:opacity attrs))
@@ -585,6 +591,10 @@
         settings (assoc style :font-size size)
         start (text-position start context attrs)
         chunk (if (some attrs [:x :y]) (js-obj) chunk)]
+    (when (or (some attrs [:rotate :textLength :lengthAdjust :letter-spacing :word-spacing :baseline-shift])
+              (not (contains? #{nil "auto" "alphabetic" "central" "middle" "text-before-edge" "text-after-edge"}
+                              (:dominant-baseline style))))
+      (warn! "some SVG text positioning"))
     (when (and (not (or measure? clip-shape?)) (< 0 opacity 1))
       (warn! "partial SVG opacity"))
     (reduce (fn [{:keys [position items chunk] :as state} child]
@@ -595,11 +605,11 @@
                   (if (or (empty? text) (and (str/blank? text) (> (count children) 1)))
                     state
                     (let [[x y] position
-                          {:keys [width cell box]} (measure-text settings text)]
+                          {:keys [width cell box baseline-offset] :or {baseline-offset 0}} (measure-text settings text)]
                       {:position [(+ x width) y] :chunk chunk
                        :items (conj items {:kind :text :matrix matrix :text text :width width :cell cell :chunk chunk
                                           :ink-box box :attrs attrs
-                                          :style (assoc settings :x x :y y) :visible? visible?})})))
+                                          :style (assoc settings :x x :y (+ y baseline-offset)) :visible? visible?})})))
                 (let [[tag attrs children] (node-parts child)]
                   (if (and (= :tspan tag) (not= "none" (:display attrs)))
                     (let [subspan (text-commands context attrs children position chunk)]

@@ -2812,6 +2812,52 @@ test("retain a dropped SVG stylesheet’s appearance in editable SVG and EMF", a
   assert.equal(await artwork.locator("linearGradient stop[stop-color]").count(), 2);
 });
 
+test("transfer chart label baselines beside an editable two-step reaction", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const route = "fused-intermediate-caption.cdxml";
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/transfer", route));
+  await status.getByText(`Opened ${route}`, { exact: false }).waitFor();
+  await countBonds(22);
+  const before = await lineGeometry(canvas);
+  const original = await readFile(new URL("../fixtures/transfer/svg-label-baselines.svg", import.meta.url), "utf8");
+  const transfer = await page.evaluateHandle(source => {
+    const data = new DataTransfer();
+    data.items.add(new File([source], "chart.svg", { type: "image/svg+xml" }));
+    return data;
+  }, original);
+  const [clientX, clientY] = await point([641, 700]);
+  await canvas.dispatchEvent("drop", { dataTransfer: transfer, clientX, clientY });
+  await transfer.dispose();
+  const artwork = canvas.locator("[data-svg-artwork] svg");
+  await artwork.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  const staticSvg = await artwork.evaluate(node => new XMLSerializer().serializeToString(node));
+  assert.equal(await changedSvgPixels(page, original, staticSvg, [496, 260]), 0);
+
+  const save = format => saveChainFixture(page, tools, "reaction-chart-baselines", format);
+  const emf = emfRecords((await save("emf")).buffer);
+  const labels = new Map(emf.filter(record => record.kind === 84).map(({ bytes }) => {
+    const offset = bytes.readUInt32LE(48);
+    return [bytes.toString("utf16le", offset, offset + 2 * bytes.readUInt32LE(44)), bytes.readInt32LE(40) / 50];
+  }));
+  for (const [text, y] of [["Yield", 34.32], ["%", 30.85], ["Time", 116.70], ["Conversion", 5.20],
+    ["Peak", 66.77], ["20", 81.25]]) near(labels.get(text), y, 0.021);
+  await status.getByText("Drawing exported", { exact: true }).waitFor();
+  assert.equal(emf.filter(record => [81, 114].includes(record.kind)).length, 0, "The labels stay vector text");
+
+  const saved = await save("svg");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(22);
+  await artwork.getByText("Conversion", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>c1ccc2c(c1)CCC2\nc1ccc2c(c1)CCC2>>c1ccccc1");
+});
+
 test("preserve a sliced image crop when saving and copying an editable SVG", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const source = await readFile(new URL("../fixtures/transfer/clipped-raster-artwork.svg", import.meta.url), "utf8");
