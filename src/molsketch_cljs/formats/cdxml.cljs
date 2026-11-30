@@ -14,6 +14,7 @@
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
             [molsketch-cljs.formats.cdx-coordinate-width :as coordinate-width]
             [molsketch-cljs.formats.cdx-double-position :as double-position]
+            [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
             [molsketch-cljs.formats.cdx-literal-labels :as literal-labels]
@@ -143,6 +144,7 @@
                                                                       (double-position/tag-name? value)
                                                                       (bracket-format/tag-name? value)
                                                                       (coordinate-width/tag-name? value)
+                                                                      (layout/tag-name? value)
                                                                       (labels/tag-name? value)
                                                                       (literal-labels/tag-name? value)
                                                                       (label-margins/tag-name? value)
@@ -292,6 +294,7 @@
                                                          (double-position/tag-bytes? data)
                                                          (bracket-format/tag-bytes? data)
                                                          (coordinate-width/tag-bytes? data)
+                                                         (layout/tag-bytes? data)
                                                          (labels/tag-bytes? data)
                                                          (literal-labels/tag-bytes? data)
                                                          (label-margins/tag-bytes? data)
@@ -385,7 +388,7 @@
                       :when (and (nil? (:xml object)) (not (get schema/by-tag tag)) (not (special-properties tag))
                                  (not (and (= 0xd05 tag) (= 0x8011 (:tag object))
                                            (some? (schema/decode-tag-value (:properties object) charset)))))] tag)]
-    (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document) (chemdraw/radical-warnings document)
+    (cond-> (vec (concat (chemdraw/arrow-warnings document) (chemdraw/reaction-warnings document tree) (chemdraw/radical-warnings document)
                          (chemdraw/bond-warnings document tree) (chemdraw/stereo-warnings document tree)
                          (chemdraw/bracket-warnings document tree) (chemdraw/ring-fill-warnings document)
                          (chemdraw/mol-annotation-warnings document) (labels/warnings document)

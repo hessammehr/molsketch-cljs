@@ -10,6 +10,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.formats.cdx :as cdx]
+            [molsketch-cljs.formats.cdx-groups :as native-groups]
             [molsketch-cljs.formats.cdx-reaction-chords :as chords]
             [molsketch-cljs.formats.cdx-reaction-routes :as route-witness]
             [molsketch-cljs.formats.cdx-reactions :as native-reactions]
@@ -3768,6 +3769,67 @@
                (mapv #(mapv count %) [(:reactants a) (:products a) (:products b)])))
         (is (= ["Pd/C" "Heat"]
                (mapv #(get-in drawing [:objects (get-in % [:above 0 :object]) :text]) [a b])))))))
+
+(deftest chemdraw-resaves-the-exported-route-with-editable-participants
+  (let [fixture (fs/readFileSync "test/fixtures/native/projected-grouped-route.cdxml" "utf8")
+        document (cdxml/read fixture)
+        tree (get-in document [:cdx-source :tree])
+        nodes (fn [id]
+                (let [fragment (some #(when (= id (:id %)) %) (source/objects tree))]
+                  (is (= 0x8003 (:tag fragment)))
+                  (into #{} (comp (filter #(= 0x8004 (:tag %))) (map :id)) (:children fragment))))]
+    (is (= 2 (count (:groups document))))
+    (is (= 35 (count (:bonds document))))
+    (is (= 4 (count (native-steps tree))))
+    (is (not-any? #(= :restored-reaction-routes (:kind %)) (:warnings document)))
+    (let [roles (fn [step] (mapv #(set (map nodes (native-reactions/native-ids step %)))
+                                m/reaction-molecule-roles))
+          saved (set (map roles (native-steps tree)))
+          reopened (set (map (fn [step] (mapv #(reactions/molecule-sets step %) m/reaction-molecule-roles))
+                             (reaction-smiles/steps document)))]
+      (is (= saved reopened))
+      (is (= [5 5 6 6] (sort (map (comp count first second) saved)))))))
+
+(deftest exported-reaction-groups-retain-their-hierarchy-and-native-participants
+  (let [route (into (m/molecular-items layout-document #{1 2 3 4 5 6})
+                    (map #(vector :objects %) [10 11 12 13 14]))
+        [inner _ inner-id] (m/group-items layout-document route)
+        [document _ outer-id] (m/group-items inner #{[:groups inner-id] [:objects 15]})
+        xml (cdxml/read (cdxml/write-for-transfer document))
+        tree (cdx/read (chemdraw/write-binary document))
+        roles #(mapv reactions/atom-roles (reaction-smiles/steps %))
+        expected-groups #{inner-id outer-id}
+        visitors [[(get-in xml [:cdx-source :tree]) xml] [tree (chemdraw/read tree)]]]
+    (doseq [[wire reopened] visitors]
+      (let [fragments (into #{} (comp (filter #(= 0x8003 (:tag %))) (map :id)) (source/objects wire))]
+        (is (= expected-groups (native-groups/projected-group-ids wire)))
+        (is (not-any? #(= 0x8002 (:tag %)) (source/objects wire)))
+        (is (every? (fn [step]
+                      (every? #(and (seq %) (every? fragments %))
+                              (map #(native-reactions/native-ids step %) m/reaction-molecule-roles)))
+                    (native-steps wire))))
+      (is (= (:groups document) (:groups reopened)))
+      (is (= (roles document) (roles reopened))))
+    (let [without-roles (cdxml/read (cdxml/write (dissoc xml :schemes)))
+          wire (get-in without-roles [:cdx-source :tree])]
+      (is (= (:groups document) (:groups without-roles)))
+      (is (empty? (native-groups/projected-group-ids wire)))
+      (is (= 2 (count (filter #(= 0x8002 (:tag %)) (source/objects wire))))))
+    (let [[after] (m/ungroup-items xml #{[:groups outer-id]})
+          reopened (cdxml/read (cdxml/write-for-transfer after))]
+      (is (= #{inner-id} (set (keys (:groups reopened)))))
+      (is (= #{inner-id} (native-groups/projected-group-ids (get-in reopened [:cdx-source :tree])))))
+    (let [path (conj (get-in xml [:nodes 1 :cdx-path]) :children)
+          tags (get-in (get-in xml [:cdx-source :tree]) path)
+          membership? #(and (= 0x8011 (:tag %)) (native-groups/tag-bytes? (get-in % [:properties 0x8])))
+          first-tag (first (filter membership? tags))
+          incomplete (update-in (get-in xml [:cdx-source :tree]) path #(filterv (complement membership?) %))
+          duplicated (update-in (get-in xml [:cdx-source :tree]) path conj first-tag)
+          partial (chemdraw/read incomplete)]
+      (is (some? first-tag))
+      (is (empty? (:groups partial)))
+      (is (some #(= :changed-reaction-artwork-group (:kind %)) (:warnings partial)))
+      (is (= #{outer-id} (set (keys (:groups (chemdraw/read duplicated)))))))))
 
 (deftest native-resave-orients-the-atom-pairs-of-a-prepended-step
   (async done

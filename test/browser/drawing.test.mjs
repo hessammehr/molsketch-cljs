@@ -32130,7 +32130,7 @@ test("keep saved reaction arrows and conditions clear when placing a grouped tem
   const labelTarget = await centre(label);
   const originalIds = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.dataset.bond));
   const base = await lineGeometry(canvas, originalIds);
-  const save = format => saveChainFixture(page, tools, "grouped-route-template", format);
+  const save = (format, name = "grouped-route-template") => saveChainFixture(page, tools, name, format);
   await tool("Select");
   await page.mouse.move(...first);
   await canvas.press("Shift+Space");
@@ -32192,9 +32192,21 @@ test("keep saved reaction arrows and conditions clear when placing a grouped tem
   assert.deepEqual(await lineGeometry(canvas), placed);
   await screenshot(page, "grouped-route-template-placed.png");
 
-  const checkRoutes = (downloaded, count = 2) => {
+  const checkRoutes = (downloaded, count = 2, separate = false) => {
     const xml = new DOMParser().parseFromString(downloaded.buffer.toString(), "application/xml");
     const captions = new Map(Array.from(xml.getElementsByTagName("t"), node => [node.getAttribute("id"), node.textContent]));
+    if (separate) {
+      const fragments = new Set(Array.from(xml.getElementsByTagName("fragment"), node => node.getAttribute("id")));
+      assert.equal(xml.getElementsByTagName("group").length, 0);
+      const groups = new Set(Array.from(xml.getElementsByTagName("objecttag"), tag =>
+        /^\/molsketch\/reaction-artwork-group\/1\/(\d+)\//.exec(tag.getAttribute("Name"))?.[1]).filter(Boolean));
+      assert.equal(groups.size, count);
+      for (const step of xml.getElementsByTagName("step")) {
+        for (const role of ["Reactants", "Products"]) {
+          assert.ok(fragments.has(step.getAttribute(`ReactionStep${role}`)));
+        }
+      }
+    }
     const routes = Array.from(xml.getElementsByTagName("scheme"));
     assert.equal(routes.length, count);
     for (const route of routes) {
@@ -32206,7 +32218,7 @@ test("keep saved reaction arrows and conditions clear when placing a grouped tem
     }
   };
   const xml = await save("cdxml");
-  checkRoutes(xml);
+  checkRoutes(xml, 2, true);
   const file = tools.getByLabel("File", { exact: true });
   const native = { name: "reused-grouped-route.cdxml", mimeType: "application/octet-stream",
     buffer: await readFile(new URL("../fixtures/native/reused-grouped-route.cdxml", import.meta.url)) };
@@ -32215,7 +32227,8 @@ test("keep saved reaction arrows and conditions clear when placing a grouped tem
     await tools.locator("input[type=file]").setInputFiles(input);
     await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
     await countBonds(35);
-    checkRoutes(await save("cdxml"));
+    assert.equal(await canvas.locator("[data-group-id]").count(), 2);
+    checkRoutes(await save("cdxml", "grouped-route-reopened"), 2, input !== native);
   }
 
   await file.click();
@@ -32228,6 +32241,13 @@ test("keep saved reaction arrows and conditions clear when placing a grouped tem
   await page.mouse.move(...rotated);
   await ghost.waitFor();
   for (let i = 0; i < 6; i++) await canvas.press("BracketLeft");
+  await page.waitForFunction(() => {
+    const shaft = document.querySelector('[data-template-free-preview] path[fill="none"][stroke-width]');
+    if (!shaft) return false;
+    const start = shaft.getPointAtLength(0);
+    const end = shaft.getPointAtLength(shaft.getTotalLength());
+    return Math.abs(end.x - start.x) < 0.01;
+  });
   const shaftAxis = path => {
     const length = path.getTotalLength();
     const matrix = path.getScreenCTM();

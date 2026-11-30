@@ -956,6 +956,7 @@
                        order-warning (update :warnings (fnil conj []) order-warning))
             groups (layout/read-groups tree document)
             document (cond-> document (seq groups) (assoc :groups groups))
+            document (layout/restore tree document)
             document (attach-brackets document tree fonts)
             document (labels/restore tree document)
             document (decorations/restore-radicals tree document symbol-attachments)
@@ -1601,13 +1602,17 @@
       (some decorations/custom-doublet? nodes)
       (conj "ChemDraw may save an atom with a custom label as unspecified and drop properties such as the hydrogen count. Editable SVG retains the original atom properties."))))
 
-(defn reaction-warnings [document]
-  (let [steps (mapcat val (:schemes document))]
+(defn reaction-warnings [document & [tree]]
+  (let [steps (mapcat val (:schemes document))
+        grouped (layout/reaction-group-ids document)
+        projected (if tree (layout/projected-group-ids tree) #{})]
     (cond-> []
       (some (comp seq :pluses) steps)
       (conj "ChemDraw displays plus signs as captions. New and edited native exports retain their reaction-step links for reopening in Molsketch.")
-      (some (partial reaction/grouped-participants? document) steps)
+      (seq (set/difference grouped projected))
       (conj "ChemDraw can reassign reaction roles when the arrow and both sides share a group. Check the roles before using the reaction in ChemDraw.")
+      (seq (set/intersection grouped projected))
+      (conj "ChemDraw opens grouped routes as separate artwork to retain the reaction roles. Molsketch restores the groups on reopen.")
       (routes/parallel-step-arrows? document)
       (conj "ChemDraw 18 can reassign or merge steps with close parallel arrows when it re-saves this drawing.")
       (some (comp next :arrows) steps)
@@ -1744,10 +1749,11 @@
                       (seq (spacing/point-bonds document)) (seq (near-chemistry-ovals document))
                       (some m/dative-bond? (vals (:bonds document)))
                       (label-margins/custom? document)
+                      (seq (:groups document))
                       (seq (literal-labels/candidates document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
                (write-for-transfer document nil circles?))]
-    (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document) (cdx-radical-warnings document)
+    (cond-> (vec (concat (arrow-warnings document) (reaction-warnings document tree) (cdx-radical-warnings document)
                          (bond-warnings document tree)
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
                          (mol-annotation-warnings document) (labels/warnings document) (literal-labels/warnings document tree)
@@ -2478,7 +2484,8 @@
                  (extend-content-bounds (write-edited document projected-arrows binary?) baseline document))]
     (-> output
         (write-analysis-captions document)
-        (reactions/without-inferred-steps (into (or ignored-reaction-steps #{}) ignored-mechanism-steps)))))
+        (reactions/without-inferred-steps (into (or ignored-reaction-steps #{}) ignored-mechanism-steps))
+        (layout/project document))))
 
 (defn- project-arrow-curves [tree document curves]
   (let [objects (:objects document)]
