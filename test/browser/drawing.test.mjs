@@ -17660,6 +17660,136 @@ test("draw a chain past the canvas edge and stop on release or capture loss", as
   await countBonds(0);
 });
 
+test("bridge from a reaction intermediate to a ring beyond the canvas edge", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 900, height: 700 },
+  });
+  const status = page.getByRole("status");
+  const panning = status.getByText("Panning at canvas edge", { exact: true });
+  const layer = canvas.locator("[data-canvas-layer]");
+  const preview = canvas.locator('[data-bridge-preview="true"]');
+  const save = format => saveChainFixture(page, tools, "bridge-past-canvas-edge", format);
+  const centres = [[140, 190], [380, 190], [670, 190]];
+  const below = [380, 429];
+
+  await tool("Ring");
+  for (const centre of [...centres, below]) await click(...centre);
+  await countBonds(24);
+  await tool("Ring fill");
+  await click(...below);
+  const fill = canvas.locator("[data-ring-fill]");
+  const originalFill = await fill.getAttribute("points");
+  await tool("Arrow");
+  for (let i = 0; i < 2; i++) {
+    await drag(centres[i], centres[i + 1]);
+    await status.getByText(/Reaction step linked/).waitFor();
+  }
+  await tool("Text");
+  const shaft = canvas.locator('path[fill="none"][stroke-width]').nth(1);
+  await page.mouse.click(...await shaft.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  const condition = page.getByRole("textbox", { name: "Reaction condition", exact: true });
+  await condition.fill("Heat");
+  await condition.press("Enter");
+  const heat = canvas.getByText("Heat", { exact: true });
+  await heat.waitFor();
+  const original = await save("cdx");
+  const originalBonds = await lineGeometry(canvas);
+  const vertex = (ring, direction) => originalBonds.slice(ring * 6, ring * 6 + 6)
+    .flatMap(([x1, y1, x2, y2]) => [[x1, y1], [x2, y2]])
+    .sort(([a, b], [x, y]) => Math.abs(b - y) < 0.01 ? a - x : direction * (b - y))[0];
+  const source = vertex(1, -1), destination = vertex(3, 1), destinationBottom = vertex(3, -1);
+  const screen = position => layer.evaluate((g, at) => {
+    const point = new DOMPoint(...at).matrixTransform(g.getScreenCTM());
+    return [point.x, point.y];
+  }, position);
+  await page.setViewportSize({ width: 900, height: 378 });
+  await tool("Build bridge");
+  await page.getByRole("group", { name: "Bridge options" }).getByLabel("New atoms").selectOption("5");
+  const initial = await canvasMatrix(canvas);
+
+  async function aim() {
+    const bounds = await canvas.boundingBox();
+    const edge = bounds.y + bounds.height - 2;
+    const [x, y] = await screen(destination);
+    assert.ok(y > edge + 60, "The destination starts below the viewport");
+    await page.mouse.move(...await screen(source));
+    await page.mouse.down();
+    await page.mouse.move(x, edge, { steps: 6 });
+    await panning.waitFor();
+    await preview.waitFor();
+    await panning.waitFor({ state: "detached" });
+    await countBonds(30);
+    assert.deepEqual(await canvas.boundingBox(), bounds);
+    assert.ok((await screen(destinationBottom))[1] < edge - 9, "The entire destination ring comes into view");
+    assert.equal((await canvasMatrix(canvas))[0], initial[0]);
+    return (await canvasMatrix(canvas))[5];
+  }
+  async function panBack(fromY) {
+    const bounds = await canvas.boundingBox();
+    const [x, y] = [bounds.x + bounds.width - 30, bounds.y + 40];
+    await page.mouse.move(x, y);
+    await page.mouse.down({ button: "middle" });
+    await page.mouse.move(x, y + initial[5] - fromY, { steps: 5 });
+    await page.mouse.up({ button: "middle" });
+  }
+
+  const bounds = await canvas.boundingBox();
+  const start = await screen(source);
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + 2, start[1], { steps: 4 });
+  await page.waitForTimeout(240);
+  assert.deepEqual(await canvasMatrix(canvas), initial, "The bridge skips an edge with no offscreen destination");
+  await page.mouse.move(...start);
+  await page.mouse.up();
+
+  const firstPan = await aim();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await countBonds(24);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await panBack(firstPan);
+
+  await tool("Build bridge");
+  const stopped = await aim();
+  const viewport = await canvas.boundingBox();
+  await page.mouse.move((await screen(destination))[0] + 1, viewport.y + viewport.height - 3);
+  await canvas.press("]");
+  await countBonds(31);
+  await canvas.press("[");
+  await countBonds(30);
+  await screenshot(page, "bridge-past-canvas-edge-preview.png");
+  assert.equal((await canvasMatrix(canvas))[5], stopped, "The destination stops the pan while the pointer is held");
+  await page.mouse.up();
+  await status.getByText("Structures linked", { exact: true }).waitFor();
+  await preview.waitFor({ state: "detached" });
+  const extended = await lineGeometry(canvas);
+  assert.deepEqual(extended.slice(0, 24), originalBonds);
+  assert.equal(await fill.getAttribute("points"), originalFill);
+  const product = "C1CCC(CCCCCC2CCCCC2)CC1";
+  const reaction = `C1CCCCC1>>${product}\n${product}>>C1CCCCC1`;
+  assert.equal((await save("smiles")).buffer.toString().trim(), reaction);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(24);
+  assert.deepEqual((await save("cdx")).buffer, original.buffer);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBonds(30);
+  assert.deepEqual(await lineGeometry(canvas), extended);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const payload = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await status.getByText(`Opened ${payload.name}`, { exact: false }).waitFor();
+    await countBonds(30);
+    await fill.waitFor();
+    await heat.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), reaction);
+  }
+});
+
 test("wheel navigation stays in the canvas and leaves a bond drag stable", async t => {
   const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
   const layer = canvas.locator("[data-canvas-layer]");

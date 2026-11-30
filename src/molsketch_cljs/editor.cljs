@@ -2254,18 +2254,21 @@
                      :hover nil :message nil :bridge-flip? false)
         (preview-bridge (:cursor state) {}))))
 
-(defn drag-bridge [state {:keys [base bridge-start start dragged?] previous :bridge-result} point modifiers]
+(defn drag-bridge [state {:keys [base bridge-start start dragged? preview-bounds] previous :bridge-result} point modifiers]
   (let [zoom (get-in state [:view :zoom])
         end (bridge-atom (hit base point (/ 10 zoom)))
         away? (> (* zoom (v/distance start point)) 3)
-        result (bridge-result state base bridge-start end modifiers previous)]
+        result (bridge-result state base bridge-start end modifiers previous)
+        bounds (if (identical? result previous) preview-bounds
+                   (when (:document result)
+                     (delay (drawing/bounds base (m/component base end) []))))]
     (update state :gesture assoc :bridge-result result :preview (:document result)
-            :dragged? (or dragged? away?))))
+            :preview-bounds bounds :dragged? (or dragged? away?))))
 
 (defn refresh-bridge [state modifiers]
-  (let [{:keys [mode last] :as gesture} (:gesture state)]
+  (let [{:keys [mode last edge-aim] :as gesture} (:gesture state)]
     (if (= :bridge mode)
-      (drag-bridge state gesture last modifiers)
+      (drag-bridge state gesture (or (:point edge-aim) last) modifiers)
       (preview-bridge state (get-in state [:bridge :point]) modifiers))))
 
 (defn set-drawing-colour [state colour]
@@ -4454,7 +4457,11 @@
     (let [delta (movement start point modifiers)
           points (conj (or samples []) point)
           state (track-pointer state point modifiers)
-          same-aim? (and edge-aim (< (v/distance-squared (:offset edge-aim) (:pointer-offset state)) 1e-6))
+          same-aim? (and edge-aim
+                         ;; A revealed bridge endpoint can now be far from the
+                         ;; pointer. Small movements should not drop the preview.
+                         (< (v/distance-squared (:offset edge-aim) (:pointer-offset state))
+                            (if (= mode :bridge) 9 1e-6)))
           aim (if same-aim? (:point edge-aim) point)
           state (cond-> state
                   (not drag-pan) (assoc-in [:gesture :last] point)
@@ -4489,7 +4496,7 @@
         :ring-fill (paint-rings state (swept-path last points))
         :erase (erase-at state (mapcat (fn [[from to]] (eraser-samples from to (:view state))) (swept-path last points)))
         :element (or (preview-element-stroke state gesture points) state)
-        :bridge (drag-bridge state gesture point modifiers)
+        :bridge (drag-bridge state gesture aim modifiers)
         :template (preview-template-drag state gesture aim modifiers)
         :arrow (preview-arrow-drag state base start (if (:shift modifiers) (v/translate start delta) point) modifiers view)
         :pan (let [delta (if-let [start (get-in gesture [:modifiers :client])]
@@ -4570,13 +4577,14 @@
       (> coordinate (- extent band)) (min 1 (/ (- coordinate (- extent band)) band))
       :else 0)))
 
-(defn- attachment-beyond-edge? [document view size [dx dy]]
+(defn- attachment-beyond-edge? [document view size [dx dy] & [eligible?]]
   (let [{left :x top :y} view
         [right bottom] (view-point view size)]
-    (some (fn [{[x y] :pos}]
-            (or (and (neg? dx) (< x left)) (and (pos? dx) (> x right))
-                (and (neg? dy) (< y top)) (and (pos? dy) (> y bottom))))
-          (vals (:nodes document)))))
+    (some (fn [[id {[x y] :pos}]]
+            (and (or (and (neg? dx) (< x left)) (and (pos? dx) (> x right))
+                     (and (neg? dy) (< y top)) (and (pos? dy) (> y bottom)))
+                 (or (nil? eligible?) (eligible? id))))
+          (:nodes document))))
 
 (defn- pan-to-preview [{:keys [gesture view size]} delta]
   (when-let [bounds (:preview-bounds gesture)]
@@ -4589,11 +4597,15 @@
                     (min d (max 0 (- (+ far inset) extent)))))]
       (mapv limit delta (screen [left top]) (screen [right bottom]) size))))
 
+(defn- anchored-edge-preview? [gesture]
+  (or (anchored-ring-or-template? gesture)
+      (and (= :bridge (:mode gesture)) (:preview-bounds gesture))))
+
 (defn drag-edge-direction [{:keys [gesture view size pointer-offset pointer-modifiers touch] :as state}]
-  (let [{:keys [pointer-id mode start last drag-pan handle grip target base edge-pan]} gesture
+  (let [{:keys [pointer-id mode start last drag-pan handle grip target base edge-pan bridge-start bridge-result]} gesture
         attachment-drag? (#{:ring :template} mode)]
     (when (and pointer-id (not (or touch drag-pan))
-               (or (#{:move :chain :ring :template :arrow :shape :box :lasso :reaction-map} mode)
+               (or (#{:move :chain :ring :template :bridge :arrow :shape :box :lasso :reaction-map} mode)
                    (and (= :arrow-handle mode) (#{:from :to} (second handle)))
                    (and (= :transform mode) (#{:scale :resize-shape} (:operation grip)))
                    (and (= :bond mode) (nil? (:painted-bonds gesture))))
@@ -4607,7 +4619,12 @@
             pressure (mapv #(edge-pressure %1 %2 margin) pointer-offset size)]
         (when (not= [0 0] pressure)
           (let [direction (cond
-                            (anchored-ring-or-template? gesture) (pan-to-preview state pressure)
+                            (anchored-edge-preview? gesture) (pan-to-preview state pressure)
+                            (= :bridge mode)
+                            (when (and (nil? bridge-result) (bridges/endpoint? base bridge-start)
+                                       (attachment-beyond-edge? base view size pressure
+                                         #(and (not= bridge-start %) (bridges/endpoint? base %))))
+                              pressure)
                             (not attachment-drag?) pressure
                             (and (nil? target) (not (:alt pointer-modifiers))
                                  (or (:active? edge-pan) (attachment-beyond-edge? base view size pressure)))
@@ -4615,12 +4632,12 @@
             (when (some #(> (abs %) 1e-6) direction) direction)))))))
 
 (defn pan-drag-at-edge [{:keys [gesture pointer-offset pointer-modifiers view] :as state} delta]
-  (let [anchored? (anchored-ring-or-template? gesture)
+  (let [anchored? (anchored-edge-preview? gesture)
         [dx dy] (if anchored? (pan-to-preview state delta) delta)
         zoom (:zoom view)
         view (-> view (update :x + (/ dx zoom)) (update :y + (/ dy zoom)))
         state (cond-> (assoc state :view view)
-                ;; The viewport can move while the pointer still aims the same ring.
+                ;; The viewport can reveal the preview without changing its attachment.
                 (and anchored? (nil? (:edge-aim gesture)))
                 (assoc-in [:gesture :edge-aim] {:offset pointer-offset :point (:last gesture)}))]
     (pointer-move state (view-point view pointer-offset) pointer-modifiers)))
