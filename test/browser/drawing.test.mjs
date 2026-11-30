@@ -471,6 +471,13 @@ async function chooseSelectionCommand(page, drawer, action, input = "click") {
     .getByRole("menuitem", { name: action, exact: true })[input]();
 }
 
+async function selectPointedRing(page) {
+  const menu = page.locator(".item-menu");
+  await menu.waitFor();
+  const ring = menu.getByRole("menuitem", { name: "Select ring", exact: true });
+  await (await ring.count() ? ring : menu.getByRole("menuitem", { name: "Select molecule", exact: true })).click();
+}
+
 async function choosePointedShapeStyle(page, action) {
   await selectPointedItem(page, "shape");
   await chooseSelectionCommand(page, "Shape style", action);
@@ -23757,7 +23764,10 @@ test("recolour one fused ring from the floating toolbar", async t => {
   await fillColour(tools, straw);
   await page.mouse.click(...atBlue, { button: "right" });
   const menu = page.getByRole("menu", { name: "Ring options", exact: true });
-  await menu.getByRole("menuitem", { name: "Edit ring fill…", exact: true }).click();
+  await menu.waitFor();
+  assert.equal(await menu.getByRole("menuitem", { name: "Edit ring fill…", exact: true }).count(), 0);
+  await selectPointedRing(page);
+  await selectionAction(page, "Ring fill").click();
   await fill(blue).waitFor();
   await clear.click();
   await fill(blue).waitFor({ state: "detached" });
@@ -23869,7 +23879,8 @@ test("edit a fused guest inside a painted macrocycle from its exposed interiors"
   await hover(pentagon);
   assert.equal(await vertices(canvas.locator("[data-ring-interior-hover]")), 5);
   await page.mouse.click(...await point(pentagon), { button: "right" });
-  await page.getByRole("menuitem", { name: "Edit ring fill…", exact: true }).click();
+  await selectPointedRing(page);
+  await selectionAction(page, "Ring fill").click();
   assert.equal(await vertices(canvas.locator("[data-ring-fill-target]")), 5);
   await apply(pink);
   await page.keyboard.press("Enter");
@@ -24159,9 +24170,10 @@ test("open molecule actions from a ring through the transparent part of foregrou
   const selectMolecule = menu.getByRole("menuitem", { name: "Select molecule", exact: true });
   await selectMolecule.waitFor();
   assert.equal(await menu.getByRole("menuitem", { name: "Switch aromatic depiction", exact: true }).count(), 0);
-  assert.equal(await selectMolecule.evaluate(button => button.ownerDocument.activeElement === button), true);
+  const selectRing = menu.getByRole("menuitem", { name: "Select ring", exact: true });
+  assert.equal(await selectRing.evaluate(button => button.ownerDocument.activeElement === button), true);
   await screenshot(page, "fused-ring-molecule-menu.png");
-  await page.keyboard.press("Enter");
+  await selectMolecule.press("Enter");
   await canvas.locator("[data-transform-frame]").waitFor();
   assert.equal((await save("smiles", true)).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
   const before = await lineGeometry(canvas);
@@ -30094,6 +30106,10 @@ test("fit and duplicate a ring from Arrange by touch in a short pane", async t =
   await countBonds(6);
   await tools.getByRole("button", { name: "Select", exact: true }).tap();
   const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  await chooseSelectionCommand(page, "Selected ring options", "Fill…", "tap");
+  const fill = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+  await fill.getByRole("button", { name: "Cancel", exact: true }).tap();
+  await fill.waitFor({ state: "detached" });
   const trigger = actions.getByRole("button", { name: "Arrange selection", exact: true });
   await trigger.waitFor();
   assert.ok(await trigger.evaluate(element => {
@@ -33287,7 +33303,7 @@ async function drawCisDiol({ page, canvas, tool, click, drag, point, countBonds 
   return { centre, fill };
 }
 
-test("draw a substituted ring as a chair from its context menu", async t => {
+test("preview a chair from the selected substituted ring", async t => {
   const context = await drawing(t);
   const { page, canvas, tools, tool, click, point, countBonds } = context;
   const { centre, fill } = await drawCisDiol(context);
@@ -33307,7 +33323,8 @@ test("draw a substituted ring as a chair from its context menu", async t => {
   async function begin() {
     const [x, y] = await point(centre);
     await page.mouse.click(x, y, { button: "right" });
-    await page.getByRole("menuitem", { name: "Draw as chair…" }).click();
+    await selectPointedRing(page);
+    await chooseSelectionCommand(page, "Selected ring options", "Draw as chair…");
     await page.waitForFunction(() =>
       document.querySelector('[aria-label="Draw as chair preview"] button[title="Enter"]')?.disabled === false);
   }
@@ -33372,7 +33389,8 @@ test("draw a substituted ring as a chair from its context menu", async t => {
     return [point.x, point.y];
   });
   await page.mouse.click(...ringPoint, { button: "right" });
-  await page.getByRole("menuitem", { name: "Draw as chair…" }).click();
+  await selectPointedRing(page);
+  await chooseSelectionCommand(page, "Selected ring options", "Draw as chair…");
   await flip.waitFor();
   assert.ok((await preview.boundingBox()).height < 48, "The chair controls fit in one row at 320 px");
   const checkVisible = () => canvas.evaluate(svg => {
@@ -33962,7 +33980,8 @@ test("choose a clear chair projection beside artwork in a drawn reaction", async
   const ringEdge = [centre[0], centre[1] - Math.sqrt(3) * 18];
   const begin = async () => {
     await page.mouse.click(...await point(ringEdge), { button: "right" });
-    await page.getByRole("menuitem", { name: "Draw as chair…" }).click();
+    await selectPointedRing(page);
+    await chooseSelectionCommand(page, "Selected ring options", "Draw as chair…");
   };
   const ready = async () => {
     await page.waitForFunction(() =>
@@ -38809,7 +38828,8 @@ test("retain both aromatic circles when reshaping one face of a fused ring", asy
     return [p.x, p.y];
   });
   await page.mouse.click(...leftCircle, { button: "right" });
-  await page.getByRole("menuitem", { name: "Edit delocalisation circle…" }).click();
+  await selectPointedRing(page);
+  await chooseSelectionCommand(page, "Selected ring options", "Circle settings…");
   const inspector = page.getByRole("dialog", { name: "Edit delocalisation circle" });
   await inspector.getByRole("spinbutton", { name: "Radius (pt)" }).fill((after[0][2] - 0.1).toFixed(3));
   await inspector.getByRole("button", { name: "Apply", exact: true }).and(inspector.locator("button:enabled")).waitFor();
@@ -38844,7 +38864,8 @@ test("adjust one aromatic circle with a floating toolbar", async t => {
     await preview.waitFor({ state: "detached" });
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await page.mouse.click(...await point(centre), { button: "right" });
-    await page.getByRole("menuitem", { name: "Edit delocalisation circle…" }).click();
+    await selectPointedRing(page);
+    await chooseSelectionCommand(page, "Selected ring options", "Circle settings…");
     await radius.waitFor();
     assert.equal(await canvas.locator("[data-transform-frame]").count(), 0);
   };
@@ -39224,9 +39245,14 @@ test("switch aromatic depiction directly on one connected system", async t => {
     [circle.cx.baseVal.value, circle.cy.baseVal.value, circle.r.baseVal.value]).sort(([x], [xx]) => x - xx));
   const countCircles = n => page.waitForFunction(count =>
     document.querySelectorAll("svg.canvas circle[data-delocalized], svg.canvas [data-delocalized] circle").length === count, n);
-  const switchRing = async position => {
+  const switchRing = async (position, command = "Show aromatic circles") => {
     await page.mouse.click(...await point(position), { button: "right" });
-    await page.getByRole("menu", { name: "Ring options" }).getByRole("menuitem", { name: "Switch aromatic depiction" }).click();
+    await selectPointedRing(page);
+    await selectionAction(page, "Selected ring options").click();
+    const menu = page.getByRole("menu", { name: "Selected ring options", exact: true });
+    await menu.waitFor();
+    if (command === "Use alternating bonds") await screenshot(page, "selected-ring-options.png");
+    await menu.getByRole("menuitem", { name: command, exact: true }).click();
   };
   const save = async format => {
     await tools.getByLabel("File", { exact: true }).click();
@@ -39266,19 +39292,32 @@ test("switch aromatic depiction directly on one connected system", async t => {
   await canvas.press("ControlOrMeta+Shift+z");
   await countCircles(1);
 
+  await canvas.press("Escape");
   await page.mouse.move(...await point([408, 230]));
   await canvas.press("m");
   await countCircles(2);
-  assert.deepEqual((await geometry())[0], left[0]);
+  const both = await geometry();
+  assert.deepEqual(both[0], left[0]);
+  await switchRing([300, 230], "Use alternating bonds");
+  await countCircles(1);
+  assert.deepEqual(await geometry(), [both[1]]);
+  await canvas.press("m");
+  await countCircles(2);
+  assert.deepEqual(await geometry(), both);
+  await canvas.press("Escape");
+  await page.mouse.move(...await point([408, 230]));
   await canvas.press("m");
   await countCircles(1);
   assert.deepEqual(await geometry(), left);
 
   await page.mouse.move(...await point([720, 270]));
   await canvas.press("Shift+F10");
-  await page.getByRole("menuitem", { name: "Switch aromatic depiction" }).press("Enter");
+  await selectPointedRing(page);
+  await selectionAction(page, "Selected ring options").press("ArrowDown");
+  await page.getByRole("menuitem", { name: "Show aromatic circles", exact: true }).press("Enter");
   await countCircles(3);
   const expected = await geometry();
+  await canvas.press("Escape");
   await page.mouse.move(...await point([950, 270]));
   await canvas.press("m");
   await page.getByRole("status").getByText("No aromatic ring at the pointer", { exact: true }).waitFor();

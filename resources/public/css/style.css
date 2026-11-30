@@ -423,6 +423,10 @@
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary::after { content: none; }
+:where(.molsketch-editor) .selected-ring-controls { display: inline-flex; align-items: center; }
+:where(.molsketch-editor) .selected-ring-controls > button { display: inline-flex; align-items: center; gap: 4px; }
+:where(.molsketch-editor) .selected-ring-controls .toolbox-menu > summary { min-width: 20px; padding-inline: 4px; justify-content: center; }
+:where(.molsketch-editor) .selected-ring-controls .toolbox-menu > summary::after { content: '\25be'; }
 :where(.molsketch-editor) .compact-selection-toolbar .arrange-command-group { grid-template-columns: minmax(0, 1fr); }
 :where(.molsketch-editor) .bracket-mark-commands { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 :where(.molsketch-editor) .bracket-mark-commands button { display: grid; place-items: center; padding-inline: 3px; }

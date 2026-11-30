@@ -15,6 +15,7 @@
             [molsketch-cljs.bridges :as bridges]
             [molsketch-cljs.caption-input :as caption-input]
             [molsketch-cljs.captions :as captions]
+            [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.cip :as cip]
             [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.command-menu :as command-menu]
@@ -605,7 +606,9 @@
 
 (defn- toggle-aromatic! [session state]
   (if (seq (:selection state))
-    (depict-aromatic! session :toggle)
+    (let [document (editor/document state)
+          atoms (m/selection-nodes document (m/expand-selection document (:selection state)))]
+      (depict-aromatic! session :toggle (ring-fills/selected-face document atoms)))
     (let [point (editor/pointer-position state)
           [kind id :as item] (when point (editor/target state point true))
           ring (:face (editor/ring-interior-at state point item))
@@ -5298,7 +5301,7 @@
   [command-menu/menu
    {:class "toolbox-menu"
     :label label
-    :trigger [:<> (tool-icons/icon icon) [:span.selection-action-label label]]
+    :trigger (when icon [:<> (tool-icons/icon icon) [:span.selection-action-label label]])
     :nested? true
     :panel {:class (if row? "toolbox-popover bracket-mark-commands" "toolbox-popover")
             :style style :on-mouse-down focus-pressed-button!}}
@@ -5334,6 +5337,32 @@
           (if daggers? "Remove transition-state double dagger" "Add transition-state double dagger")
           label)
         #(swap! app-state editor/annotate-selected-brackets brush) shortcut brush])]))
+
+(defn- saturated-carbon? [document id]
+  (let [{:keys [elem charge radical valence hydrogen-count] :or {elem :C charge 0 radical 0}
+         :as atom} (get-in document [:nodes id])
+        bonds (m/incident-bonds document id)
+        degree (count bonds)]
+    (and (= :C elem) (atoms/simple-label? atom)
+         (zero? charge) (zero? radical) (nil? valence)
+         (<= degree 4) (or (nil? hydrogen-count) (= 4 (+ degree hydrogen-count)))
+         (every? #(and (= 1 (:order % 1)) (not (:query-order %)) (not (m/dative-bond? %))) bonds))))
+
+(defn- selected-ring-commands [{:keys [app-state] :as session} document ring]
+  (let [circle (circle-style/site document ring)
+        visible? (or circle
+                     (some (fn [{:keys [seams boundary]}]
+                             (every? (into seams boundary) ring))
+                           (mapcat :systems (m/current-aromatic document))))
+        chair-bond (chairs/ring-bond document ring)]
+    (cond-> []
+      (or visible? (not-any? (partial saturated-carbon? document) ring))
+      (conj [(if visible? "Use alternating bonds" "Show aromatic circles")
+             #(depict-aromatic! session (if visible? :bonds :circle) ring) "M"])
+      circle
+      (conj ["Circle settings…" #(swap! app-state editor/begin-circle-edit ring) "Shift+Enter over the ring"])
+      chair-bond
+      (conj ["Draw as chair…" #(draw-as-chair! session chair-bond)]))))
 
 (defn- fit-selection-toolbar! [node]
   (when node
@@ -5375,7 +5404,7 @@
         link? (and reaction-arrow (empty? others) (not (reactions/linked-step document reaction-arrow))
                    (reaction-edit/linkable-arrow? document reaction-arrow))
         ring (when selecting? (ring-fills/selected-face document atoms))
-        circle? (when ring (circle-style/site document ring))
+        ring-commands (when ring (seq (selected-ring-commands session document ring)))
         charge-ids (when selecting? (editor/charge-notation-targets state))
         target (when (and selecting? (= 1 (count selection))) (first selection))
         abbreviation-ids (when selecting? (seq (abbreviations/expandable-ids document selected)))
@@ -5413,7 +5442,6 @@
                 (conj ["Arrow formatting" (if more-arrows (str (count arrow-ids) " arrows") "Arrow") :reaction-arrow
                        (if more-arrows editor/begin-selected-arrow-edit #(editor/begin-arrow-edit % arrow))])
                 ring (conj ["Ring fill" "Fill" :ring #(editor/begin-ring-fill-edit % ring)])
-                circle? (conj ["Circle settings" "Circle" :circle-radius #(editor/begin-circle-edit % ring)])
                 formula (conj ["Edit formula" "Formula" :math #(editor/begin-math-edit % nil formula)])
                 graphic? (conj ["Size artwork" "Size" :rectangle #(editor/begin-artwork-size % target)])
                 repeat-mode
@@ -5456,7 +5484,15 @@
          [document selected symbol canvas-width width compact?]
          [:div.caption-controls
           (for [[label text icon action shortcut] edits]
-            ^{:key label} [selection-edit session label text icon action shortcut])
+            ^{:key label}
+            (if (and (= :ring icon) ring-commands)
+              (let [options (if compact?
+                              (cons ["Fill…" #(swap! app-state action) "Enter over the ring"] ring-commands)
+                              ring-commands)
+                    menu [selection-appearance-menu session "Selected ring options" (when compact? :ring)
+                          (menu-style (if compact? 160 184) (+ 16 (* 31 (count options))) compact?) false options]]
+                (if compact? menu [:div.selected-ring-controls [selection-edit session label text icon action shortcut] menu]))
+              [selection-edit session label text icon action shortcut]))
           (when arrange?
             ^{:key (pr-str (sort selected))}
             [:<>
@@ -6813,7 +6849,7 @@
             (:atom-mark menu) [item-menu/atom-mark-panel menu-session menu]
             :else [item-menu/panel menu-session menu
                    #(clean! session true) #(begin-branch-preview! session %1 %2)
-                   #(depict-aromatic! session :toggle %) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))]
+                   #(show-molecular-properties! session %)])))]
      (when (:template-panel state) [template-panel/panel session])
      (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
        [template-panel/join-site-picker session (:template state)])

@@ -3,14 +3,13 @@
             [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.alternative-groups :as alternatives]
-            [molsketch-cljs.atoms :as atoms]
-            [molsketch-cljs.chairs :as chairs]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.shortcuts :as shortcuts]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.tool-icons :as tool-icons]
@@ -64,11 +63,10 @@
               pointed (first targets)
               ring (when point
                      (:face (editor/ring-interior-at snapshot point pointed)))
-              target (when-not ring pointed)
-              circle-face (editor/circle-face-at snapshot point pointed ring)]
+              target (when-not ring pointed)]
           (when (or target ring)
             (when-let [anchor (or point (target-position document target))]
-              (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring :circle-face circle-face
+              (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring
                                             :ring-scopes (when ring (editor/ring-selection-scopes document ring))
                                             :allow-overlap? allow-overlap?
                                             :crossings (when target (nearby-crossings document targets point (:view snapshot)))
@@ -480,7 +478,7 @@
      (when-not (:ports abbreviation) [branch-sprout-action app-state id choose])]))
 
 (defn- atom-bond-actions [{:keys [app-state] :as session} {:keys [target section]} menu-label order-actions
-                         clean! branch-preview! properties! chair!]
+                         clean! branch-preview! properties!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -518,10 +516,11 @@
          [:button {:type "button" :role "menuitem"
                    :on-click #(choose (fn [] (swap! app-state editor/begin-linker-removal (second target))) false)}
           "Remove atom and reconnect…"])
-       [molecule-actions session document target clean! properties!]
-       (when (and (not atom?) (chairs/site document (second target)))
-         [:button {:type "button" :role "menuitem" :on-click #(choose! session nil (fn [] (chair! (second target))) false)}
-          "Draw as chair…"])])))
+       (when-not atom?
+         (let [[{:keys [face]} other] (vals (ring-fills/edge-faces document (m/ends entity)))]
+           (when (and face (not other))
+             [ring-selection-actions session document (editor/ring-selection-scopes document face) selection])))
+       [molecule-actions session document target clean! properties!]])))
 
 (defn- item-kind [document [kind :as item]]
   (case kind
@@ -599,24 +598,12 @@
              :on-click #(choose! session nil (fn [] (swap! app-state editor/edit-reaction-caption reaction-caption point)) true)}
     "Edit condition…"]])
 
-(defn- saturated-carbon? [document id]
-  (let [{:keys [elem charge radical valence hydrogen-count] :or {elem :C charge 0 radical 0}
-         :as atom} (get-in document [:nodes id])
-        bonds (m/incident-bonds document id)
-        degree (count bonds)]
-    (and (= :C elem) (atoms/simple-label? atom)
-         (zero? charge) (zero? radical) (nil? valence)
-         (<= degree 4) (or (nil? hydrogen-count) (= 4 (+ degree hydrogen-count)))
-         (every? #(and (= 1 (:order % 1)) (not (:query-order %)) (not (m/dative-bond? %))) bonds))))
-
-(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes circle-face crossings section] :as menu}
-             clean! branch-preview! aromatic! properties! chair!]
+(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes crossings section] :as menu}
+             clean! branch-preview! properties!]
   (let [{:keys [selection tool] :as state} @app-state
         document (editor/document state)
         kind (if ring :ring (item-kind document target))
         [_ id] target
-        chair-bond (when ring (chairs/ring-bond document ring))
-        aromatic-option? (and ring (or circle-face (not-any? (partial saturated-carbon? document) ring)))
         multiple? (boolean (next targets))
         select-item? (and target
                           (or (= :bracket kind) multiple? (not (#{:select :lasso} tool)) (not= #{target} selection)))
@@ -633,30 +620,13 @@
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
                                    :math-formula "formula" :bracket "bracket" "item"))])
-     (when (and (not section) circle-face)
-       [:button {:type "button" :role "menuitem" :title "Shift+Enter over the ring"
-                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-circle-edit circle-face)) true)}
-        "Edit delocalisation circle…"])
      (case kind
        (:atom :bond) [atom-bond-actions session menu label (when (= :bond kind) (crossing-actions session document target crossings))
-                      clean! branch-preview! properties! chair!]
+                      clean! branch-preview! properties!]
        :arrow [arrow-actions session target]
        :ring [:<>
-              (cond
-                chair-bond
-                [:button {:type "button" :role "menuitem" :auto-focus true
-                          :on-click #(choose! session nil (fn [] (chair! chair-bond)) false)}
-                 "Draw as chair…"]
-                aromatic-option?
-                [:button {:type "button" :role "menuitem" :title "M" :auto-focus true
-                          :on-click #(do (close! session) (aromatic! ring))}
-                 "Switch aromatic depiction"])
-              [:button {:type "button" :role "menuitem" :title "Enter over the ring"
-                        :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-ring-fill-edit ring)) true)}
-               "Edit ring fill…"]
               [ring-selection-actions session document ring-scopes selection]
-              [molecule-actions session document [:nodes (first ring)] clean! properties!
-               (not (or chair-bond aromatic-option?))]]
+              [molecule-actions session document [:nodes (first ring)] clean! properties!]]
        :text [:<>
               [reaction-selection-actions session document target]
               (when (reaction-geometry/linked-caption document (second target))
