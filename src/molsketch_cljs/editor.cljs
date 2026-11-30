@@ -302,6 +302,9 @@
                         :condense-edit :text-edit :caption-format :math-edit :repeat-edit :transform-edit :alignment :branch-edit
                         :structure-input :structure-preview :alternative-edit :number-edit :sdf-edit :structure-search :similar-selection])))
 
+(defn inline-source-active? [state]
+  (or (:text-edit state) (:math-edit state)))
+
 (defn editing? [state]
   (boolean
    (or (and (= :bridge (:tool state)) (get-in state [:bridge :start]))
@@ -2267,7 +2270,8 @@
 
 (defn import-ready? [state]
   (let [{:keys [fragment formula error needs-paste?]} (first (:pending-imports state))]
-    (and (or fragment formula error needs-paste?) (not (editing? state)) (not (import-placement? state))
+    (and (or fragment formula error needs-paste?) (not (:touch state))
+         (not (editing? state)) (not (import-placement? state))
          (not-any? state [:agent-edit :cut-request]))))
 
 (defn import-status [state]

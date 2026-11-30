@@ -12,6 +12,7 @@
             [molsketch-cljs.model :as m]
             [molsketch-cljs.printing :as printing]
             [molsketch-cljs.svg-artwork :as svg-artwork]
+            [molsketch-cljs.touch :as touch]
             [molsketch-cljs.util :as v]))
 
 (def tex "\\begin{aligned}\\Delta G &= -RT\\ln K \\\\ k &= \\sqrt{k_1k_2}\\end{aligned}")
@@ -126,6 +127,30 @@
                        (is (= changed (editor/document result)))
                        (is (= "The formula changed while it was typesetting. Open it again." (:message result))))
                      (done))))
+          (.catch (fn [error] (is false (ex-message error)) (done)))))))
+
+(deftest typesetting-waits-for-a-pending-tap-before-applying
+  (async done
+    (let [document (m/connect (assoc m/blank :nodes {1 {:pos [80 90]} 2 {:pos [116 90]}}) 1 2)
+          bond [:bonds (first (keys (:bonds document)))]
+          token (js-obj)
+          point [98 90]
+          pressed (-> (editor/create document)
+                      (assoc :view {:x 0 :y 0 :zoom 1} :tool :select)
+                      (editor/begin-math-edit [50 40] nil)
+                      (editor/change-math :tex "E = h f" token)
+                      (editor/dismiss-item-edit :math-edit)
+                      (touch/press 7 point {}))]
+      (-> (formula/typeset "E = h f" 10)
+          (.then (fn [artwork]
+                   (let [ready (editor/finish-math-preview pressed token artwork nil)
+                         selected (touch/release ready 7 point {})
+                         placed (editor/place-ready-import selected)]
+                     (is (= ready (editor/place-ready-import ready)))
+                     (is (= #{bond} (:selection selected) (:selection placed)))
+                     (is (= document (editor/document (editor/undo placed))))
+                     (is (= "E = h f" (:tex (first (vals (:objects (editor/document placed))))))))
+                   (done)))
           (.catch (fn [error] (is false (ex-message error)) (done)))))))
 
 (deftest formula-definitions-are-local-to-one-source

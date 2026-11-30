@@ -213,10 +213,9 @@
     #(remove-watch app-state :place-imports)))
 
 (defn- clicked-formula-preview? [state canvas event]
-  (when (identical? (.-target event) (.-parentElement canvas))
-    (when-let [point (events/svg-point canvas event)]
-      (= [:objects (get-in state [:math-edit :id])]
-         (editor/target state (editor/view-point (:view state) point))))))
+  (when-let [point (events/svg-point canvas event)]
+    (= [:objects (get-in state [:math-edit :id])]
+       (editor/target state (editor/view-point (:view state) point)))))
 
 (defn listen-for-edit-dismissal! [{:keys [app-state svg-element caption-element] :as session}]
   (let [dismiss (fn [event]
@@ -224,7 +223,9 @@
                                       @svg-element)]
                     (let [state @app-state
                           target (.-target event)
-                          root (.closest canvas ".molsketch-editor")]
+                          root (.closest canvas ".molsketch-editor")
+                          canvas-target? (and (instance? js/Node target) (.contains canvas target))
+                          wrapper-target? (identical? target (.-parentElement canvas))]
                       (if (and (get-in state [:structure-preview :apply-after-on-dismiss?])
                                (= "pointerdown" (.-type event))
                                root (instance? js/Node target) (not (.contains root target)))
@@ -233,12 +234,12 @@
                         (when-let [key (editor/item-edit-key state)]
                           (let [form (when (instance? js/Element target)
                                        (.closest target ".inline-text-editor, .bond-editor, .arrow-editor"))
-                                preview-canvas? (and (= key :structure-preview)
-                                                     (editor/geometry-preview? (:structure-preview state))
-                                                     (instance? js/Node target) (.contains canvas target))]
+                                preview-canvas? (and canvas-target? (= key :structure-preview)
+                                                     (editor/geometry-preview? (:structure-preview state)))]
                             (cond
                               (or preview-canvas? (and form root (.contains root form))) nil
-                              (and (= key :math-edit) (clicked-formula-preview? state canvas event))
+                              (and (= key :math-edit) (or canvas-target? wrapper-target?)
+                                   (clicked-formula-preview? state canvas event))
                               ;; The preview and source field belong to the same edit.
                               (.preventDefault event)
                               :else
@@ -249,7 +250,7 @@
                                   (= key :transform-edit)
                                   (core/update-transform! session #(editor/dismiss-item-edit % key))
 
-                                  (and (= key :text-edit) (.contains canvas target)
+                                  (and (#{:text-edit :math-edit} key) canvas-target?
                                        (.hasAttribute root "data-compact-inline-edit"))
                                   ;; Restore the toolbar before the canvas records this contact's viewport.
                                   (flushSync (fn []
@@ -258,7 +259,7 @@
 
                                   :else (swap! app-state editor/dismiss-item-edit key))
                                 (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
-                                           (identical? target (.-parentElement canvas)))
+                                           wrapper-target?)
                                   (.preventDefault event)
                                   (events/focus-canvas! canvas))))))))))]
     (doseq [type ["pointerdown" "contextmenu"]]

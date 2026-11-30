@@ -6300,6 +6300,7 @@
   (let [state @app-state]
     ;; The browser can count a captured drag as one of the two clicks.
     (when (and (#{:select :lasso} (:tool state))
+               (not (editor/inline-source-active? state))
                (not-any? true? (:recent-area-drags state))
                (not-any? state [:touch :reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
       (when-let [at (point session event)]
@@ -6917,9 +6918,9 @@
      (when alignment [alignment-controls session alignment docked-alignment?])
      [:div.canvas-wrap {:on-context-menu (fn [event]
                                           (let [target (.-target event)]
-                                            ;; During a floating edit the canvas does not receive pointer events.
-                                            (when (or (identical? target (.-currentTarget event))
-                                                      (some-> @svg-element (.contains target)))
+                                            (when (and (not (editor/inline-source-active? @app-state))
+                                                       (or (identical? target (.-currentTarget event))
+                                                           (some-> @svg-element (.contains target))))
                                               (canvas-context-menu! session event))))
                         :on-drag-over #(hover-caption-drop! session %)
                         :on-drag-leave #(leave-caption-drop! session %)
@@ -6953,20 +6954,22 @@
                                       (not (editor/selection-padding? state (editor/pointer-position state) (:hover state)))) "arrow-shaft"
                                  arrow-placement "arrow-placement")
                     :style (when (or (:floating? structure-preview) floating-transform? (some state [:style-edit :repeat-edit :atom-edit :bond-edit :arrow-edit
-                                                            :caption-format :math-edit :condense-edit :stereo-edit]))
+                                                            :caption-format :condense-edit :stereo-edit]))
                              {:pointer-events "none"})
                     :tab-index 0
-                    ;; Document capture dismisses a caption before this click reaches the canvas.
-                    :on-pointer-down #(when-not (some @app-state [:structure-search :text-edit]) (canvas-pointer-down! session %))
-                    :on-pointer-move #(when-not (some @app-state [:structure-search :text-edit]) (canvas-pointer-change! session % :move))
+                    ;; Document capture dismisses an inline source edit before the canvas handles this click.
+                    :on-pointer-down #(when-not (or (:structure-search @app-state) (editor/inline-source-active? @app-state))
+                                        (canvas-pointer-down! session %))
+                    :on-pointer-move #(when-not (or (:structure-search @app-state) (editor/inline-source-active? @app-state))
+                                        (canvas-pointer-change! session % :move))
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
                     :on-pointer-up #(canvas-pointer-change! session % :up)
                     :on-pointer-cancel #(canvas-pointer-change! session % :cancel)
                     :on-lost-pointer-capture #(canvas-pointer-change! session % :capture-lost)
                     :on-double-click #(when-not (some @app-state [:structure-search :number-edit :similar-selection]) (canvas-double-click! session %))
-                    :on-drag-over #(when-not (:text-edit @app-state) (hover-import-drop! session %))
+                    :on-drag-over #(when-not (editor/inline-source-active? @app-state) (hover-import-drop! session %))
                     :on-drag-leave #(leave-import-drop! session %)
-                    :on-drop #(when-not (:text-edit @app-state) (drop! session %))}
+                    :on-drop #(when-not (editor/inline-source-active? @app-state) (drop! session %))}
        (let [preview (case (:tool state)
                        :template (:template-preview state)
                        :bridge (when-not (:gesture state) (get-in state [:bridge :result]))

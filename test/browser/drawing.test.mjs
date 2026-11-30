@@ -4622,8 +4622,15 @@ test("click away from a pending formula and keep drawing", async t => {
   await click(390, 220);
   await entry.fill(tex);
   await requested;
-  await page.mouse.click(...await point([580, 220]));
+  const bond = canvas.locator("[data-bond]").first();
+  const bondId = await bond.getAttribute("data-bond");
+  await page.mouse.click(...await bond.locator("line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }));
   await entry.waitFor({ state: "detached" });
+  await selectionAction(page, "Bond formatting").waitFor();
+  await canvas.locator(`[data-bond-highlight="${bondId}"]`).waitFor({ state: "attached" });
   assert.equal(await formula.count(), 0);
 
   await tool("Ring");
@@ -4662,6 +4669,59 @@ test("click away from a pending formula and keep drawing", async t => {
   assert.equal(await formula.getAttribute("aria-label"), tex);
   const reaction = await saveChainFixture(page, tools, "formula-after-click-away", "smiles");
   assert.equal(reaction.buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+});
+
+test("leave a pending formula and select a bond with the same tap in a short pane", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
+    viewport: { width: 840, height: 540 }, hasTouch: true,
+  });
+  const { promise: held, resolve: releaseRenderer } = Promise.withResolvers();
+  t.after(releaseRenderer);
+  await page.route("**/formula-renderer.js", async route => {
+    await held;
+    await route.continue();
+  });
+  const requested = page.waitForRequest("**/formula-renderer.js");
+  await tool("Ring");
+  await click(56, 42);
+  await countBonds(6);
+  await tools.getByLabel("More text tools").click();
+  await tool("Math formula");
+  await page.setViewportSize({ width: 320, height: 180 });
+  await page.locator('.molsketch-editor[data-pane-size="[320 180]"]').waitFor();
+  const geometry = await lineGeometry(canvas);
+  await click(220, 42);
+  const source = page.getByRole("textbox", { name: "LaTeX" });
+  const tex = String.raw`k = k_{1}/k_{-1}`;
+  await source.fill(tex);
+  await requested;
+  await page.locator("[data-compact-inline-edit]").waitFor();
+  const view = await canvasMatrix(canvas);
+  const bond = canvas.locator("[data-bond]").nth(2);
+  const bondId = await bond.getAttribute("data-bond");
+  await page.touchscreen.tap(...await bond.locator("line").first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  }));
+  await source.waitFor({ state: "detached" });
+  const highlight = canvas.locator(`[data-bond-highlight="${bondId}"]`);
+  await highlight.waitFor({ state: "attached" });
+  (await canvasMatrix(canvas)).forEach((value, index) => near(value, view[index], 0.01));
+  const formula = canvas.locator("[data-math-formula]");
+  assert.equal(await formula.count(), 0);
+  releaseRenderer();
+  await formula.waitFor({ state: "attached", timeout: 10000 });
+  assert.equal(await formula.getAttribute("aria-label"), tex);
+  await highlight.waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await screenshot(page, "formula-tap-away.png");
+
+  const saved = await saveChainFixture(page, tools, "formula-tap-away", "svg");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  assert.equal(await formula.getAttribute("aria-label"), tex);
 });
 
 test("place, edit and export a vector math formula beside a molecule", async t => {
@@ -4733,7 +4793,7 @@ test("place, edit and export a vector math formula beside a molecule", async t =
   assert.equal(await latex.evaluate(input => input === document.activeElement), true);
   await latex.fill(multiline);
   await page.waitForFunction(tex => document.querySelector("[data-math-formula]")?.getAttribute("aria-label") === tex, multiline);
-  await page.mouse.click(...await formulaCentre());
+  await page.mouse.dblclick(...await formulaCentre());
   assert.deepEqual(await latex.evaluate(input => [input === document.activeElement, input.value]), [true, multiline]);
   await latex.press("End");
   await latex.press("Shift+Enter");
