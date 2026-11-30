@@ -1416,10 +1416,14 @@
          (vswap! rendered (fn [{:keys [latest]}] {:latest latest :shown latest})))))))
 
 (defn- use-visible-area-selection [{:keys [gesture] :as state} {:keys [shown latest]}]
-  ;; A fast drag can release before its first frame. In that case the
-  ;; committed preview is the closest available snapshot.
+  ;; A committed empty update can clear the DOM before it clears the screen.
+  ;; For other changes, use the most recent committed highlights as usual.
   (let [start (:start gesture)
-        preview (if (identical? start (:start shown)) shown latest)
+        preview (if (and (identical? start (:start shown))
+                         (identical? start (:start latest))
+                         (empty? (:selection-preview latest))
+                         (empty? (:selection-preview gesture)))
+                  shown latest)
         visible (:selection-preview preview)]
     (cond-> state
       (and (previewed-area-drag? gesture)

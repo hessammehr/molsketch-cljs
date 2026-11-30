@@ -24839,6 +24839,7 @@ test("commit the visible box selection when release reports a different position
   await preview.nth(11).waitFor({ state: "attached" });
   await page.mouse.move(...start);
   await preview.first().waitFor({ state: "detached" });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.mouse.up();
   await frame.waitFor({ state: "detached" });
 
