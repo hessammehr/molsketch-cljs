@@ -72,7 +72,7 @@
                         :message (if (= :all choice) "Matching fragments selected" "Matching fragment selected"))
                  :else (editor/change-view state view size)))
              state)))
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn key! [{:keys [app-state] :as session} ^js event]
   (when-not (.-isComposing (.-nativeEvent event))

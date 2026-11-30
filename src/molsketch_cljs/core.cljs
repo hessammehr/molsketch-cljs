@@ -90,7 +90,7 @@
 
 (defn- close-molecular-properties! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :molecular-properties)
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn- molecular-properties-panel [{:keys [app-state svg-element] :as session} {:keys [data error caption-field]}]
   (let [{:keys [formula exact-mass average-mass charge components]} data
@@ -134,7 +134,7 @@
               [:button {:type "button"
                         :on-click #(let [show (if (analysis/field-codes caption-field) [caption-field] analysis/fields)]
                                      (swap! app-state editor/place-analysis-caption show)
-                                     (some-> @svg-element .focus))}
+                                     (events/focus-canvas! @svg-element))}
                "Add live caption"]]]
        :else [:p {:role "status"} "Calculating…"])]))
 
@@ -289,7 +289,7 @@
   (let [filename (.-name file)
         request {:history (:history @app-state) :filename filename}]
     (swap! app-state assoc :pending-open request :message nil)
-    (some-> @svg-element .focus)
+    (events/focus-canvas! @svg-element)
     (.then (transfer/read-file file)
            #(finish-file-open! session request % nil)
            #(finish-file-open! session request nil %))))
@@ -422,7 +422,7 @@
   (swap! app-state dissoc :import-drop)
   (when-not (get-in @app-state [:text-edit :drag])
     (when-let [source (transfer/read-data (.-dataTransfer event) (:style (current session)))]
-      (some-> @svg-element .focus)
+      (events/focus-canvas! @svg-element)
       (let [{:keys [shift] :as event-modifiers} (modifiers session event)]
         (receive-import! session source (cond-> {:pos (point session event) :preview? shift}
                                           shift (assoc :drop-modifiers (select-keys event-modifiers [:alt :align :client])))
@@ -454,7 +454,7 @@
     (.preventDefault event)
     (if-let [{:keys [id offset copy?]} (caption-drop session event)]
       (do (swap! app-state editor/drop-caption-range id offset copy?)
-          (some-> @svg-element .focus))
+          (events/focus-canvas! @svg-element))
       (swap! app-state editor/track-caption-drag nil))))
 
 (defn- caption-drop-caret [[[x1 y1] [x2 y2]]]
@@ -465,14 +465,14 @@
 
 (defn submit-structure! [{:keys [app-state svg-element] :as session} {:keys [value position link-steps?]} preview?]
   (swap! app-state dissoc :structure-input)
-  (some-> @svg-element .focus)
+  (events/focus-canvas! @svg-element)
   (receive-import! session (transfer/read-text value nil (:style (current session)) {:link-steps? link-steps?})
                    {:pos position :preview? preview?} "Could not insert structure: "))
 
 (defn finish-structure-preview! [{:keys [app-state svg-element]} apply?]
   (swap! app-state editor/finish-structure-preview apply?)
   (when-not (get-in @app-state [:structure-preview :floating?])
-    (some-> @svg-element .focus)))
+    (events/focus-canvas! @svg-element)))
 
 (defn run-structure-edit! [{:keys [app-state] :as session} preview?
                            {:keys [pending-label failure-label] :as labels} operation]
@@ -607,7 +607,7 @@
                                  (if explicit? "No attached hydrogens to make explicit" "No ordinary hydrogens to collapse"))})))))))
 
 (defn- review-aromatic! [{:keys [svg-element] :as session}]
-  (some-> @svg-element .focus)
+  (events/focus-canvas! @svg-element)
   (run-structure-edit! session true
     {:title "Review aromatic bonds" :apply-label "Restore aromatic bonds"
      :pending-label "Checking the imported ring chemistry…" :failure-label "Could not restore aromatic bonds"}
@@ -654,11 +654,11 @@
 
 (defn close-stereo! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :stereo-edit)
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn apply-stereo! [{:keys [app-state svg-element]}]
   (when-not (:stereo-edit (swap! app-state editor/apply-stereo-preview))
-    (some-> @svg-element .focus)))
+    (events/focus-canvas! @svg-element)))
 
 (defn- change-stereo! [{:keys [app-state svg-element]} change & args]
   (when (:stereo-edit @app-state)
@@ -670,7 +670,7 @@
           finish (fn [document error]
                    (when (identical? token (get-in @app-state [:stereo-edit :pending]))
                      (when-not (:stereo-edit (swap! app-state editor/finish-stereo-preview token document error))
-                       (some-> @svg-element .focus))))]
+                       (events/focus-canvas! @svg-element))))]
       (-> (js/Promise.resolve)
           (.then #(chemistry/edit-stereo base ids (editor/stereo-changes draft)))
           (.then #(finish % nil) #(finish nil (.-message %)))))))
@@ -756,7 +756,7 @@
 
 (defn finish-caption! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-caption) (swap! app-state dissoc :text-edit))
-  (when-not (:text-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:text-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn- edit-caption-range! [{:keys [app-state caption-element]} apply-style]
   (when-let [input @caption-element]
@@ -858,7 +858,7 @@
 
 (defn finish-atom-edit! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-atom-edit) (swap! app-state dissoc :atom-edit))
-  (when-not (:atom-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:atom-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn rotate! [{:keys [app-state] :as session} angle]
   (case (:tool @app-state)
@@ -905,13 +905,13 @@
 
 (defn begin-reaction! [{:keys [app-state svg-element]} & [infer?]]
   (swap! app-state editor/begin-reaction infer?)
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn finish-reaction! [{:keys [app-state svg-element]} apply? & [mark-changes? destination]]
   (let [choosing? (boolean (get-in @app-state [:reaction-edit :destination-choice]))
         {:keys [reaction-edit]} (swap! app-state editor/finish-reaction apply? mark-changes? destination)]
     (when (or (nil? reaction-edit) (not= choosing? (boolean (:destination-choice reaction-edit))))
-      (some-> @svg-element .focus))))
+      (events/focus-canvas! @svg-element))))
 
 (defn review-reaction-bonds! [{:keys [app-state]} scope]
   (let [{:keys [base bond-review steps active]} (:reaction-edit @app-state)
@@ -935,27 +935,27 @@
 
 (defn finish-extension! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-extension editor/cancel))
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn finish-alignment! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-alignment editor/cancel))
-  (when-not (:alignment @app-state) (some-> @svg-element .focus)))
+  (when-not (:alignment @app-state) (events/focus-canvas! @svg-element)))
 
 (defn- finish-similar-selection! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/apply-similar-selection editor/cancel))
-  (when-not (:similar-selection @app-state) (some-> @svg-element .focus)))
+  (when-not (:similar-selection @app-state) (events/focus-canvas! @svg-element)))
 
 (defn finish-alternative-group! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-alternative-group editor/cancel))
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn finish-numbering! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/apply-numbering editor/cancel))
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn finish-branch! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/place-branch editor/cancel))
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn begin-branch-preview! [{:keys [app-state]} id operation]
   (let [{:keys [base request]} (:branch-edit (swap! app-state editor/begin-branch-preview operation))
@@ -1091,7 +1091,7 @@
       (.preventDefault event)
       (.stopPropagation event)
       (when (reaction-panel/shortcuts key)
-        (some-> @svg-element .focus)))))
+        (events/focus-canvas! @svg-element)))))
 
 (defn- resize-ring-gesture [state size modifiers]
   (let [drawer-ring? (and (nil? (:ring-picker-template state))
@@ -1181,7 +1181,7 @@
       (let [edited (swap! app-state apply-for-save item apply-edit)]
         (cond
           (not (or (get edited item) (:reaction-edit edited)))
-          (do (some-> @svg-element .focus) (save! session :native))
+          (do (events/focus-canvas! @svg-element) (save! session :native))
           (not (or (get-in edited [item :finish-after-preview])
                    (get-in edited [item :error])
                    (get-in edited [:reaction-edit :error])))
@@ -2204,7 +2204,7 @@
               :aria-label name :aria-pressed (boolean active?)
               :on-key-down (when options?
                              #(open-tool-variants! % (.-nextElementSibling (.-currentTarget %))))
-              :on-click #(do (swap! app-state arm) (some-> @svg-element .focus))}
+              :on-click #(do (swap! app-state arm) (events/focus-canvas! @svg-element))}
      (adaptive-label label (or compact (when icon [tool-icons/icon icon])))
      (when shortcut [:kbd {:aria-hidden true} shortcut])]))
 
@@ -2499,7 +2499,7 @@
 
 (defn- finish-condensation! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-condensation) (swap! app-state dissoc :condense-edit))
-  (when-not (:condense-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:condense-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn condensation-editor [{:keys [app-state id-prefix] :as session} {:keys [label preview error]} {:keys [entry controls]}]
   (let [description (str id-prefix "-condensation-error")]
@@ -2884,7 +2884,7 @@
                        :title (if chemical-label "Turn this caption into an editable chemical label"
                                   "Enter an atom, ion or known chemical group")
                        :on-click #(do (swap! app-state editor/interpret-caption)
-                                      (when-not (:text-edit @app-state) (some-> @(:svg-element session) .focus)))}
+                                      (when-not (:text-edit @app-state) (events/focus-canvas! @(:svg-element session))))}
               "Interpret chemically"]))])
       (when error [:p.atom-error {:role "alert"} error])]]))
 
@@ -2910,7 +2910,7 @@
 
 (defn finish-bond! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-bond-edit) (swap! app-state dissoc :bond-edit))
-  (when-not (:bond-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:bond-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn dimension-inputs [dimensions fields {:keys [defaults error-field help-id focus change!]}]
   [:div.atom-properties
@@ -2938,11 +2938,11 @@
 
 (defn finish-style! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-style-edit) (swap! app-state dissoc :style-edit))
-  (when-not (:style-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:style-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn finish-repeat! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-repeat) (swap! app-state editor/cancel))
-  (when-not (:repeat-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:repeat-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn update-transform! [{:keys [app-state svg-element]} step]
   (let [before @app-state
@@ -2967,7 +2967,7 @@
 
 (defn finish-transform! [{:keys [app-state svg-element] :as session} apply?]
   (update-transform! session (if apply? editor/apply-transform-edit editor/cancel))
-  (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:transform-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn- reflection-controls [{:keys [app-state] :as session} {:keys [size view]}
                             {:keys [axis base arrow error preview allow-overlap?]}]
@@ -3112,7 +3112,7 @@
         emphasis! #(change! % (not (true? (fields %))))
         finish! (fn [apply?]
                   (if apply? (swap! app-state editor/apply-caption-format) (swap! app-state dissoc :caption-format))
-                  (when-not (:caption-format @app-state) (some-> @svg-element .focus)))]
+                  (when-not (:caption-format @app-state) (events/focus-canvas! @svg-element)))]
     [:form.inline-text-editor
      {:role "dialog" :aria-label "Format selected captions" :aria-description (str (count ids) " captions")
       :on-submit #(do (.preventDefault %) (finish! true))
@@ -3287,7 +3287,7 @@
         ^{:key label}
         [:button {:type "button" :title title :disabled (boolean pending?)
                   :on-click #(do (swap! app-state start)
-                                 (some-> @svg-element .focus))}
+                                 (events/focus-canvas! @svg-element))}
          label])]
      (when pending? [:p.dimension-help (str "Apply or cancel current " item " edits before sampling.")])]))
 
@@ -3443,7 +3443,7 @@
 
 (defn finish-arrow! [{:keys [app-state svg-element]} apply?]
   (if apply? (swap! app-state editor/apply-arrow) (swap! app-state dissoc :arrow-edit))
-  (when-not (:arrow-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:arrow-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (def arrowheads [[:none "None"] [:full "Full"] [:half-left "Half left"] [:half-right "Half right"]])
 (def ^:private tail-arrowheads [[:none "No tail head"] [:full "Full tail head"]
@@ -3738,7 +3738,7 @@
             :on-click (fn [event]
                         (command-menu/close! (.closest (.-currentTarget event) "details.toolbox-menu"))
                         (run)
-                        (when-not dialog? (some-> @svg-element .focus)))}
+                        (when-not dialog? (events/focus-canvas! @svg-element)))}
    label (when shortcut [:kbd.toolbox-narrowcut {:aria-hidden true} shortcut])])
 
 (defn menu-choice [label value choices change!]
@@ -3864,7 +3864,7 @@
                     (clear!)
                     (command-menu/close! (.closest (.-currentTarget event) "details"))
                     (apply! colour custom?)
-                    (some-> @svg-element .focus))
+                    (events/focus-canvas! @svg-element))
           submit! (fn [event]
                     (.preventDefault event)
                     (when-let [colour (ring-fills/hex-colour (or @draft value))]
@@ -4198,7 +4198,7 @@
                               (when (seq files)
                                 (command-menu/close! (.closest input "details"))
                                 (if import?
-                                  (do (some-> @svg-element .focus)
+                                  (do (events/focus-canvas! @svg-element)
                                       (receive-import! session (transfer/read-files files (:style (current session)))
                                                        {:pos (insert-position session true) :preview? true}
                                                        "Could not import: "))
@@ -4258,7 +4258,7 @@
               :on-click (fn [event]
                           (command-menu/close! (.closest (.-currentTarget event) "details"))
                           (apply!)
-                          (some-> @svg-element .focus))}
+                          (events/focus-canvas! @svg-element))}
      (if glyph (tool-icons/icon glyph) name)]))
 
 (defn- arrange-menu [{:keys [app-state svg-element] :as session} document selection style
@@ -4298,7 +4298,7 @@
                                      :fit (fit! session true)
                                      :delete (swap! app-state editor/delete-items selection)
                                      (arrange! session operation argument))
-                                   (when-not (:transform-edit @app-state) (some-> @svg-element .focus)))}
+                                   (when-not (:transform-edit @app-state) (events/focus-canvas! @svg-element)))}
               label])]
           (when (zero? index)
             [:<>
@@ -4389,7 +4389,7 @@
                    (when (construction/ring-size? size)
                      (swap! app-state choose-ring-size size)
                      (command-menu/close! (.closest form "details.toolbox-menu"))
-                     (some-> @svg-element .focus))))}
+                     (events/focus-canvas! @svg-element))))}
    [:label "Ring size"
     [:input {:name "size" :type "number" :required true :step 1
              :min construction/min-ring-size :max construction/max-ring-size :default-value size}]]
@@ -4674,7 +4674,7 @@
       [:div.toolbox-split {:role "group" :aria-label "Template tool"}
        [:button {:type "button" :aria-label use-label :title (str use-label " · ↓ opens Templates")
                  :class (when active? "active") :aria-pressed (boolean active?)
-                 :on-click #(do (swap! app-state editor/reuse-template) (some-> @svg-element .focus))
+                 :on-click #(do (swap! app-state editor/reuse-template) (events/focus-canvas! @svg-element))
                  :on-context-menu (fn [event] (.preventDefault event) (open-library!))
                  :on-key-down (fn [event]
                                 (when (= "ArrowDown" (.-key event))
@@ -4903,7 +4903,7 @@
                          (seq (:selection state)) "Clean selected molecules (L)"
                          :else "Clean geometry for all molecules (L)")
             :disabled (not (clean-available? state document))
-            :on-click #(do (clean! session) (some-> @svg-element .focus))}
+            :on-click #(do (clean! session) (events/focus-canvas! @svg-element))}
    (tool-icons/icon :clean-geometry)])
 
 (defn toolbox [session {:keys [size pane-size selection] :as state} document inert? narrow-toolbar? & [docked-controls]]
@@ -4964,7 +4964,7 @@
     (when (and (< 1 valence) (seq order))
       [:button {:type "button" :title "Clear the ranks and alternative picks"
                 :on-click #(do (swap! app-state editor/begin-alternative-group query)
-                               (some-> @svg-element .focus))}
+                               (events/focus-canvas! @svg-element))}
        "Reset ranks"])
     [:button {:type "button" :title "Esc" :on-click #(finish-alternative-group! session false)} "Cancel"]
     [:button {:type "button" :title "Enter" :disabled (not (alternatives/ready? valence counts))
@@ -5199,7 +5199,7 @@
                     :on-key-down #(when (= "Enter" (.-key %)) (.stopPropagation %))
                     :on-click #(do (.stopPropagation %)
                                    (swap! app-state editor/reset-replacement-source)
-                                   (some-> @svg-element .focus))}
+                                   (events/focus-canvas! @svg-element))}
            (tool-icons/icon :previous)]))
       (when shared?
         [:button {:type "button" :aria-label "Replace across the route" :title "Replace across the route · ⌘/Ctrl"
@@ -5290,7 +5290,7 @@
                   {:left 6 :top 6}))
         change! (fn [property value]
                   (swap! app-state editor/bridge-option property value)
-                  (some-> @svg-element .focus))]
+                  (events/focus-canvas! @svg-element))]
     [:div.bridge-tools {:class (if docked? "docked-bridge-tools" "inline-text-tools caption-tools")
                         :role "group" :aria-label "Bridge options" :style style}
      [:div.caption-controls
@@ -5315,11 +5315,11 @@
        [tool-icons/icon :reverse-fusion]]
       (when start
         [:button {:type "button" :aria-label "Reset ends" :title "Reset ends"
-                  :on-click #(do (swap! app-state assoc :bridge {} :hover nil :message nil) (some-> @svg-element .focus))}
+                  :on-click #(do (swap! app-state assoc :bridge {} :hover nil :message nil) (events/focus-canvas! @svg-element))}
          [tool-icons/icon :reset]])
       [:button {:type "button" :aria-label "Place bridge" :title "Place bridge (Enter)"
                 :disabled (or (some? (:gesture state)) (nil? (:document result)))
-                :on-click #(do (swap! app-state editor/place-bridge) (some-> @svg-element .focus))}
+                :on-click #(do (swap! app-state editor/place-bridge) (events/focus-canvas! @svg-element))}
        [tool-icons/icon :apply]]]]))
 
 (defn- charge-notation-control [session document ids]
@@ -5357,11 +5357,11 @@
             {:type "button" :aria-label "Place import" :title "Place import (Enter)"
              :aria-keyshortcuts "Enter"
              :disabled (or (nil? (:template-point state)) (some? (:error preview)))
-             :on-click #(do (swap! app-state editor/place-template nil) (some-> @svg-element .focus))}
+             :on-click #(do (swap! app-state editor/place-template nil) (events/focus-canvas! @svg-element))}
             (adaptive-label "Place" [tool-icons/icon :apply])]
            [:button {:type "button" :aria-label "Cancel import" :title "Cancel import (Esc)"
                      :aria-keyshortcuts "Escape"
-                     :on-click #(do (swap! app-state editor/disarm-template) (some-> @svg-element .focus))}
+                     :on-click #(do (swap! app-state editor/disarm-template) (events/focus-canvas! @svg-element))}
             [tool-icons/icon :cancel]]])
         (when importing?
           [toolbar-button session "Match style" nil matched? editor/toggle-import-style
@@ -5408,7 +5408,7 @@
                  :on-click (fn [event]
                              (command-menu/close! (.closest (.-currentTarget event) "details"))
                              (swap! app-state action)
-                             (when-not (:atom-edit @app-state) (some-> @svg-element .focus)))}
+                             (when-not (:atom-edit @app-state) (events/focus-canvas! @svg-element)))}
         label])]))
 
 (defn- stereo-label-name [items]
@@ -5446,7 +5446,7 @@
                  :on-click (fn [event]
                              (command-menu/close! (.closest (.-currentTarget event) "details"))
                              (action)
-                             (when-not (:stereo-edit @app-state) (some-> @svg-element .focus)))}
+                             (when-not (:stereo-edit @app-state) (events/focus-canvas! @svg-element)))}
         label])]))
 
 (defn- selection-appearance-menu [session label icon style row? options & [text]]
@@ -6128,7 +6128,7 @@
           id (.-pointerId event)
           modifiers (modifiers session event)
           state @app-state]
-      (.focus canvas)
+      (events/focus-canvas! canvas)
       (cond
         (touch-event? event)
         (when-let [position (events/svg-point canvas event)]
@@ -6637,7 +6637,7 @@
 (defn- fit-drawing-control [{:keys [svg-element] :as session}]
   [:button.editor-fit-drawing {:type "button" :aria-label "Fit drawing in canvas"
                                :title "Fit drawing (⌘/Ctrl+0)" :aria-keyshortcuts "Meta+0 Control+0"
-                               :on-click #(do (fit! session) (some-> @svg-element .focus))}
+                               :on-click #(do (fit! session) (events/focus-canvas! @svg-element))}
    (tool-icons/icon :fit-drawing)])
 
 (defn- chemistry-finding [{:keys [findings index]}]
@@ -6659,7 +6659,7 @@
             context (m/molecular-items document atoms)]
         (swap! app-state assoc :tool :select :selection items :hover nil :ring-interior-hover nil)
         (fit-items! session @app-state context)
-        (some-> @svg-element .focus)))))
+        (events/focus-canvas! @svg-element)))))
 
 (defn- locate-chemistry-control [session partial?]
   (let [label (if partial? "Locate unspecified positions" "Locate chemical issue")]
@@ -6684,7 +6684,7 @@
       [step-chemistry-control session "Next chemical issue" :next index 1 (= index (dec (count findings)))])
     [:button {:type "button" :aria-label "Close chemical findings" :title "Close chemical findings"
               :on-click #(do (swap! app-state assoc-in [:chemistry-issue :closed?] true)
-                             (some-> @svg-element .focus))}
+                             (events/focus-canvas! @svg-element))}
      (tool-icons/icon :cancel)]]
    [:p (chemistry-issue-message issue)]])
 
@@ -6810,7 +6810,7 @@
          :caption! #(swap! app-state editor/begin-reaction-caption)
         :help! #(open-shortcuts! session)
         :guide [shortcuts-menu session (max 0 (- (or pane-height (second (:size state))) 8)) :reaction-draft]
-         :review! #(review-reaction-bonds! session %) :focus! #(some-> @svg-element .focus)}]
+         :review! #(review-reaction-bonds! session %) :focus! #(events/focus-canvas! @svg-element)}]
        :else [toolbox session state document (or inspector? alignment branch placement destination-choice) narrow-toolbar?
               (when docked-bridge? [bridge-controls session state true])])
      (when-let [search (:structure-search state)] [search-panel/panel session search])
@@ -7101,12 +7101,12 @@
           [reaction-panel/destination-controls destination-choice style
            {:browse! (fn [direction]
                        (swap! app-state editor/cycle-reaction-destination direction)
-                       (some-> @svg-element .focus))
+                       (events/focus-canvas! @svg-element))
             :choose! (fn [destination]
                        (swap! app-state editor/finish-reaction-destination destination)
-                       (some-> @svg-element .focus))
+                       (events/focus-canvas! @svg-element))
             :focus-pressed! focus-pressed-button!}]))
-      (when (:agent-edit state) [agent-panel/panel app-state #(some-> @svg-element .focus)])
+      (when (:agent-edit state) [agent-panel/panel app-state #(events/focus-canvas! @svg-element)])
       (when caption-draft [caption-editor session caption-draft caption-input])
       (when-let [edit (:math-edit state)]
         [math-editor/panel session edit (math-input-layout state edit compact-inline?) #(save! session :native)])
@@ -7144,7 +7144,7 @@
                                   :on-key-down #(when (= "Escape" (.-key %))
                                                   (.preventDefault %) (.stopPropagation %)
                                                   (swap! app-state dissoc :structure-input)
-                                                  (some-> @svg-element .focus))}
+                                                  (events/focus-canvas! @svg-element))}
          [:label {:for (str id-prefix "-chemical-input")} "Insert a structure"]
          [:textarea {:id (str id-prefix "-chemical-input") :auto-focus true :value value :placeholder "Paste SMILES, MOL/SDF, RXN, or molsketch SVG"
                      :on-change #(swap! app-state assoc-in [:structure-input :value] (.-value (.-target %)))}]
@@ -7153,7 +7153,7 @@
             [:input {:type "checkbox" :checked (boolean link-steps?)
                      :on-change #(swap! app-state assoc-in [:structure-input :link-steps?] (.-checked (.-target %)))}]
             "Link matching reaction steps"])
-         [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :structure-input) (some-> @svg-element .focus))} "Cancel"]
+         [:div [:button {:type "button" :on-click #(do (swap! app-state dissoc :structure-input) (events/focus-canvas! @svg-element))} "Cancel"]
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])

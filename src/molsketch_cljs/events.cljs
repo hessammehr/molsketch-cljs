@@ -1,5 +1,10 @@
 (ns molsketch-cljs.events)
 
+(defn focus-canvas! [canvas]
+  (when canvas
+    ;; Restore drawing shortcuts without scrolling the page that hosts the editor.
+    (.focus canvas #js {:preventScroll true})))
+
 (defn canvas-layer [canvas]
   (.querySelector canvas "[data-canvas-layer]"))
 

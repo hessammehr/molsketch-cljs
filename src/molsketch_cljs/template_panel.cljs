@@ -1,5 +1,6 @@
 (ns molsketch-cljs.template-panel
-  (:require ["react-dom" :refer [flushSync]]
+  (:require [molsketch-cljs.events :as events]
+            ["react-dom" :refer [flushSync]]
             [cljs.reader :as reader]
             [clojure.string :as str]
             [reagent.core :as r]
@@ -39,11 +40,11 @@
 
 (defn close! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :template-panel)
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn select-template! [{:keys [app-state svg-element]} template]
   (swap! app-state #(-> % (dissoc :template-panel) (editor/arm-library-template template)))
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn- scroll-results-to-start! [dialog]
   (when-let [results (.querySelector dialog ".template-library-results")]
@@ -160,7 +161,7 @@
 (defn join-site-picker [{:keys [app-state svg-element]} {:keys [fragment import-source] :as template}]
   (let [finish! (fn [f & args]
                   (apply swap! app-state f args)
-                  (some-> @svg-element .focus))
+                  (events/focus-canvas! @svg-element))
         close! #(finish! update :template dissoc :site-picker?)
         choose! #(finish! editor/choose-template-site %)]
     [:div.dialog-shade

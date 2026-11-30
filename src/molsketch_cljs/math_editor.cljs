@@ -1,11 +1,12 @@
 (ns molsketch-cljs.math-editor
-  (:require [clojure.string :as str]
+  (:require [molsketch-cljs.events :as events]
+            [clojure.string :as str]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.math-formula :as formula]))
 
 (defn- finish! [{:keys [app-state svg-element]} apply?]
   (swap! app-state (if apply? editor/request-math-apply editor/cancel))
-  (when-not (:math-edit @app-state) (some-> @svg-element .focus)))
+  (when-not (:math-edit @app-state) (events/focus-canvas! @svg-element)))
 
 (defn- preview! [{:keys [app-state svg-element]} save! token artwork error]
   (let [state @app-state
@@ -16,7 +17,7 @@
         save? (and finishing? (= :save finish-after-preview) artwork (= base (get-in state [:history :present])))
         next (swap! app-state editor/finish-math-preview token artwork error)]
     (when-not (:math-edit next)
-      (when focus? (some-> @svg-element .focus))
+      (when focus? (events/focus-canvas! @svg-element))
       (when (and save? @svg-element) (save!)))))
 
 (defn- change! [{:keys [app-state] :as session} save! field value]

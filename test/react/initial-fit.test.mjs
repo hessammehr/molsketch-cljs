@@ -163,6 +163,48 @@ test("use the packaged React editor in a host application", async t => {
     assert.deepEqual(await statusControls(), ["Fit drawing in canvas"]);
     assert.equal(await height(), blankHeight);
   });
+  await t.test("use the visible canvas and toolbar without scrolling the host page", async t => {
+    const page = await browser.newPage({ viewport: { width: 1040, height: 650 } });
+    t.after(() => page.close());
+    await page.goto(`http://127.0.0.1:${server.address().port}/blank`);
+    const canvas = page.getByRole("application", { name: "Chemical structure editor" });
+    const tools = page.getByRole("navigation", { name: "Drawing tools" });
+    const bond = tools.getByRole("button", { name: "Bond", exact: true });
+    await bond.waitFor();
+    await page.locator("main").evaluate(host => {
+      document.body.style.minHeight = "1600px";
+      host.style.cssText = "width:960px;height:530px;margin-top:530px";
+      window.scrollTo(0, 0);
+    });
+    const clickVisible = async control => {
+      const box = await control.boundingBox();
+      const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      assert.ok(point.y >= 0 && point.y < 650, "The control should already be in the viewport");
+      await page.mouse.click(point.x, point.y);
+    };
+    const focusedCanvas = canvas.and(page.locator(":focus"));
+    const scrollTop = () => page.evaluate(() => window.scrollY);
+
+    await clickVisible(bond);
+    await bond.and(page.locator('[aria-pressed="true"]')).waitFor();
+    await focusedCanvas.waitFor();
+    assert.equal(await scrollTop(), 0);
+
+    await page.keyboard.press("2");
+    const double = tools.getByRole("button", { name: "Double bond", exact: true });
+    await double.and(page.locator('[aria-pressed="true"]')).waitFor();
+    const box = await canvas.boundingBox();
+    await page.mouse.click(box.x + 105, box.y + 32);
+    const drawn = canvas.locator("[data-bond]");
+    await drawn.locator("line").nth(1).waitFor();
+    assert.equal(await scrollTop(), 0);
+
+    await clickVisible(tools.getByLabel("Tools", { exact: true }));
+    await clickVisible(tools.getByRole("button", { name: "Undo", exact: true }));
+    await drawn.waitFor({ state: "detached" });
+    await focusedCanvas.waitFor();
+    assert.equal(await scrollTop(), 0);
+  });
   await t.test("save the visible geometry cleanup from the host button", async t => {
     const page = await browser.newPage();
     t.after(() => page.close());

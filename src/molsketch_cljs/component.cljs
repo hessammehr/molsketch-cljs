@@ -250,7 +250,7 @@
                                 (when (and (#{:structure-preview :repeat-edit :transform-edit :text-edit} key)
                                            (identical? target (.-parentElement canvas)))
                                   (.preventDefault event)
-                                  (.focus canvas #js {:preventScroll true}))))))))))]
+                                  (events/focus-canvas! canvas))))))))))]
     (doseq [type ["pointerdown" "contextmenu"]]
       (.addEventListener js/document type dismiss true))
     (fn []
@@ -263,7 +263,7 @@
         on-change (.-onChange props)]
     (react/useEffect
      (fn []
-       (when (:standalone? session) (some-> @(:svg-element session) .focus))
+       (when (:standalone? session) (events/focus-canvas! @(:svg-element session)))
        (raster-ink/prepare-document! (editor/document @(:app-state session)))
        (listen-for-window-events! session))
      #js [session])

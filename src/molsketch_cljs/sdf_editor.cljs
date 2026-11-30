@@ -1,12 +1,13 @@
 (ns molsketch-cljs.sdf-editor
-  (:require [molsketch-cljs.editor :as editor]))
+  (:require [molsketch-cljs.events :as events]
+            [molsketch-cljs.editor :as editor]))
 
 (defn panel [{:keys [app-state svg-element]} {:keys [title fields components error]}]
   (let [change! (fn [path value]
                   (swap! app-state update :sdf-edit #(assoc-in (dissoc % :error) path value)))
         finish! (fn [apply?]
                   (swap! app-state editor/finish-sdf-edit apply?)
-                  (when-not (:sdf-edit @app-state) (some-> @svg-element .focus)))]
+                  (when-not (:sdf-edit @app-state) (events/focus-canvas! @svg-element)))]
     [:form.atom-editor.sdf-editor {:role "dialog" :aria-label "SDF data"
                                    :on-submit (fn [event] (.preventDefault event) (finish! true))
                                    :on-key-down (fn [event]

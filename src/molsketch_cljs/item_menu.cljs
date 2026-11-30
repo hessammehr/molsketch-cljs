@@ -1,5 +1,6 @@
 (ns molsketch-cljs.item-menu
-  (:require [clojure.string :as str]
+  (:require [molsketch-cljs.events :as events]
+            [clojure.string :as str]
             [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.arrange :as arrange]
             [molsketch-cljs.alternative-groups :as alternatives]
@@ -105,13 +106,13 @@
 
 (defn- close! [{:keys [app-state svg-element]}]
   (swap! app-state dissoc :item-menu)
-  (some-> @svg-element .focus))
+  (events/focus-canvas! @svg-element))
 
 (defn- choose! [{:keys [app-state svg-element]} selection change! dialog?]
   (swap! app-state #(cond-> (-> % (dissoc :item-menu) (assoc :hover nil))
                       selection (assoc :selection selection)))
   (change!)
-  (when-not dialog? (some-> @svg-element .focus)))
+  (when-not dialog? (events/focus-canvas! @svg-element)))
 
 (defn- choose-mark! [{:keys [app-state] :as session} mark action dialog?]
   (choose! session nil
