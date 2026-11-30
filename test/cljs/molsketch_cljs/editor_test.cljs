@@ -991,8 +991,9 @@
         preview (e/pointer-move held [25 0] {})
         released (e/pointer-up preview [25 0] {})]
     (is (= 2 (get-in preview [:gesture :join-preview :target])))
-    (is (= "The atoms have different chemical properties" (e/join-status preview) (:message released)))
-    (is (= base (e/document released)))
+    (is (= "Join blocked · The atoms have different chemical properties" (e/join-status preview)))
+    (is (= "The atoms have different chemical properties" (:message released)))
+    (is (= base (e/document preview) (e/document released)))
     (is (empty? (get-in released [:history :past])))))
 
 (deftest a-primary-amine-fits-a-skeletal-vertex-and-preserves-its-substituent

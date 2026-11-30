@@ -6022,6 +6022,54 @@ async function checkTerminalJoin(t, {
   }
 }
 
+test("keep the drawing in place when a dragged atom cannot join", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  await tool("Oxygen (O)");
+  await click(245, 256);
+  await tool("Bond");
+  await drag([520, 256], [484, 256]);
+  await countBonds(1);
+  await tools.getByLabel("More elements", { exact: true }).click();
+  await tool("Fluorine (F)");
+  await click(484, 256);
+  await tool("Select");
+
+  const fluorine = canvas.getByText("F", { exact: true });
+  const oxygen = canvas.locator("[data-canvas-layer] text").filter({ hasText: /O/ });
+  const blocked = canvas.locator('[data-atom-join="invalid"]');
+  const status = page.getByRole("status");
+  const save = () => saveChainFixture(page, tools, "blocked-atom-join", "cdx");
+  const before = await save();
+  const beforeOxygen = await svgScreenBox(oxygen);
+  const destination = await svgGlyphPoint(fluorine);
+  const bonds = await lineGeometry(canvas);
+  await page.mouse.move(...await point([245, 256]));
+  await page.mouse.down();
+  await page.mouse.move(...destination, { steps: 8 });
+  await blocked.waitFor();
+  assert.deepEqual(await svgScreenBox(oxygen), beforeOxygen);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await status.getByText(/Join blocked · The atoms have different chemical properties/).waitFor();
+  const marker = await svgScreenBox(blocked);
+  const label = await svgScreenBox(fluorine);
+  assert.equal(await blocked.evaluate(element => element.tagName), "rect");
+  assert.ok(marker.x < label.x && marker.x + marker.width > label.x + label.width);
+  assert.ok(marker.y < destination[1] && marker.y + marker.height > destination[1]);
+  assert.ok(await blocked.getAttribute("stroke-dasharray"));
+  await screenshot(page, "blocked-atom-target.png");
+
+  await page.mouse.move(...await point([420, 160]));
+  await blocked.waitFor({ state: "detached" });
+  assert.notDeepEqual(await svgScreenBox(oxygen), beforeOxygen);
+  await page.mouse.move(...destination);
+  await blocked.waitFor();
+  assert.deepEqual(await svgScreenBox(oxygen), beforeOxygen);
+  await page.mouse.up();
+  await blocked.waitFor({ state: "detached" });
+  await status.getByText("The atoms have different chemical properties", { exact: true }).waitFor();
+  assert.deepEqual((await save()).buffer, before.buffer);
+});
+
 test("join two drawn alcohols without stacking their carbon bonds", t =>
   checkTerminalJoin(t, { name: "aligned-ether-join" }));
 
@@ -7407,6 +7455,9 @@ test("drag a painted pyrrolidine onto a cyclohexane edge to fuse the two rings",
   const obstruction = canvas.locator("[data-ring-artwork]");
   await obstruction.waitFor();
   assert.equal(await seam.count(), 0);
+  const blockedSeam = canvas.locator('[data-ring-join="invalid"]');
+  assert.ok(await blockedSeam.getAttribute("stroke-dasharray"));
+  await page.getByRole("status").getByText(/Join blocked · Fused rings would overlap foreground artwork/).waitFor();
   assert.deepEqual(await lineGeometry(canvas), before);
   await screenshot(page, "drag-fuse-foreground-blocked.png");
   await page.mouse.up();

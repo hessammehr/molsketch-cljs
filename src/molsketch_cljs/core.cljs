@@ -1888,6 +1888,15 @@
        (= :arrow (:kind object)) (arrows/render object (assoc (drawing/style document object) :color colour))
        :else (item-highlight document target zoom {:colour colour}))]))
 
+(defn- atom-contact-outline [document id zoom radius marker]
+  (let [{:keys [runs] [[left top] [right bottom]] :box} (drawing/label-layout document id)]
+    (if (seq runs)
+      (let [padding (/ 3 zoom)]
+        [:rect (assoc marker :x (- left padding) :y (- top padding) :rx padding
+                      :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding)))])
+      (let [[x y] (get-in document [:nodes id :pos])]
+        [:circle (assoc marker :cx x :cy y :r (/ radius zoom))]))))
+
 (defn overlay [document state fill-target id-prefix]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
@@ -2147,25 +2156,16 @@
    (when-let [[x y] (get-in state [:caption-condition :contact])]
      [:circle {:cx x :cy y :r (/ 5 zoom) :data-condition-placement (name (get-in state [:caption-condition :side]))}])
    (when-let [id (get-in state [:gesture :connect-to])]
-     (let [zoom (get-in state [:view :zoom])
-           {:keys [runs] [[left top] [right bottom]] :box} (drawing/label-layout document id)
-           marker {:data-connect-to id :stroke-width (/ 2 zoom)}]
-       (if (seq runs)
-         (let [padding (/ 3 zoom)]
-           [:rect (assoc marker :x (- left padding) :y (- top padding) :rx padding
-                         :width (+ (- right left) (* 2 padding)) :height (+ (- bottom top) (* 2 padding)))])
-         (let [[x y] (get-in document [:nodes id :pos])]
-           [:circle (assoc marker :cx x :cy y :r (/ 7 zoom))]))))
+     (atom-contact-outline document id zoom 7 {:data-connect-to id :stroke-width (/ 2 zoom)}))
    (when-let [{:keys [target error kind vertex]} (get-in state [:gesture :join-preview])]
-     (let [zoom (get-in state [:view :zoom])
-           stroke (if error "#E54438" "#367d80")
-           status (if error "invalid" "ready")]
+     (let [status (if error "invalid" "ready")
+           marker (cond-> {:stroke (if error "#E54438" "#367d80")}
+                    error (assoc :stroke-dasharray (str (/ 3 zoom) " " (/ 2 zoom))))]
        (if (= :bonds kind)
          (let [[a b] (m/ends (get-in document [:bonds target]))
                from (get-in document [:nodes a :pos]) to (get-in document [:nodes b :pos])]
-           (drawing/line from to {:stroke stroke :stroke-width (/ 4 zoom) :opacity 0.85 :data-ring-join status}))
-         (let [[x y] (get-in document [:nodes (or vertex target) :pos])]
-           [:circle {:cx x :cy y :r (/ 8 zoom) :stroke stroke :data-atom-join status}]))))
+           (drawing/line from to (assoc marker :stroke-width (/ 4 zoom) :opacity 0.85 :data-ring-join status)))
+         (atom-contact-outline document (or vertex target) zoom 8 (assoc marker :data-atom-join status)))))
    (for [{:keys [axis ends]} (get-in state [:gesture :guides])
          :let [[a b] ends zoom (get-in state [:view :zoom])]]
      (with-meta (drawing/line a b {:stroke-width (/ 1 zoom) :stroke-dasharray (str (/ 4 zoom) " " (/ 3 zoom))

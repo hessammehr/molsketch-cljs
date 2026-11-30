@@ -3506,8 +3506,9 @@
                                                  (v/translate start delta) (pointer-radius (:view state))))
         separator (when (and drop? plus-drag (not free?))
                     (separator-drop base plus-drag delta (v/translate start delta)))
-        motion (or drop separator (when (:document join) join) guided
-                   (arrange/translation working moving (or (:delta pivot) delta) translation-options))
+        motion (when-not (:error join)
+                 (or drop separator join guided
+                     (arrange/translation working moving (or (:delta pivot) delta) translation-options)))
         hidden-bond-error (:hidden-bond-error motion)
         covered-labels (:nodes (ex-data hidden-bond-error))
         placement (when (and (not (or drop separator join terminal hidden-bond-error))
@@ -3603,17 +3604,16 @@
 
 (defn join-status [state]
   (when-let [{:keys [error kind rephased? fit-scale vertex]} (get-in state [:gesture :join-preview])]
-    (case kind
-      :bonds
-      (if error (str error " · Shift moves without fusing")
-        (str "Release to fuse rings"
-             (when fit-scale (str " · Scale moving ring to " (js/Number (.toFixed (* 100 fit-scale) 2)) "%"))
-             (when rephased? " · Alternating bonds adjust")
-             " · Esc cancels"))
-      (or error (let [element (when vertex (get-in (document state) [:nodes vertex :elem] :C))]
-                  (if (and element (not= :C element))
-                    (str "Release to join at " (name element) " · Alt for free placement")
-                    "Release to join atoms · Alt for free placement"))))))
+    (cond
+      error (str "Join blocked · " error (when (= :bonds kind) " · Shift moves without fusing"))
+      (= :bonds kind) (str "Release to fuse rings"
+                          (when fit-scale (str " · Scale moving ring to " (js/Number (.toFixed (* 100 fit-scale) 2)) "%"))
+                          (when rephased? " · Alternating bonds adjust")
+                          " · Esc cancels")
+      :else (let [element (when vertex (get-in (document state) [:nodes vertex :elem] :C))]
+              (if (and element (not= :C element))
+                (str "Release to join at " (name element) " · Alt for free placement")
+                "Release to join atoms · Alt for free placement")))))
 
 (defn- snapped-end [document start atom point order free?]
   (if free? point
