@@ -634,6 +634,10 @@
                      (throw (ex-info "This atom has no assigned tetrahedral configuration" {})))
                    (place-wave (assoc before :stereo nil) candidates)))))))
 
+(defn mark-stereocentres-unknown [document ids]
+  (reduce (fn [pending id] (.then pending #(mark-stereo-unknown % id)))
+          (js/Promise.resolve document) (sort ids)))
+
 (defn edit-stereo [document ids changes]
   (when (empty? ids) (throw (ex-info "Select a stereocentre with a wedge or hashed wedge" {})))
   (let [group-change? (contains? changes :group)

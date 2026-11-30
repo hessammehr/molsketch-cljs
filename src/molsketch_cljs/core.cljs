@@ -486,17 +486,21 @@
                                       (-> (dissoc :structure-preview)
                                           (assoc :message (str failure-label ". " (.-message error)))))))))))
 
-(defn invert-stereocentres! [session]
-  (run-structure-edit! session true
-    {:title "Invert stereocentres" :apply-label "Apply inversion" :pending-label "Checking stereochemistry…"
-     :failure-label "Could not invert stereochemistry"}
-    (fn [document selection]
-      (let [ids (m/inversion-targets document selection)
-            n (count ids)]
-        (-> (chemistry/invert-stereocentres document ids)
-            (.then (fn [updated]
-                     {:document updated :changed? true
-                      :summary (str "Inverted " n (if (= 1 n) " stereocentre" " stereocentres"))})))))))
+(defn- preview-stereocentres! [session ids action]
+  (let [n (count ids)
+        count-label (str n (if (= 1 n) " stereocentre" " stereocentres"))
+        [edit title apply-label failure summary]
+        (case action
+          :invert [chemistry/invert-stereocentres "Invert stereocentres" "Apply inversion"
+                   "Could not invert stereochemistry" (str "Inverted " count-label)]
+          :unknown [chemistry/mark-stereocentres-unknown "Mark stereochemistry unknown" "Mark unknown"
+                    "Could not mark stereochemistry unknown" (str "Marked " count-label " unknown")])]
+    (run-structure-edit! session true
+      {:title title :apply-label apply-label :pending-label "Checking stereochemistry…"
+       :failure-label failure :stereo-ids ids}
+      (fn [document _]
+        (-> (edit document ids)
+            (.then #(hash-map :document % :changed? true :summary summary)))))))
 
 (defn draw-as-chair! [session bond]
   (run-structure-edit! session true
@@ -931,11 +935,8 @@
         (.then #(swap! app-state editor/finish-branch-preview request % nil))
         (.catch #(swap! app-state editor/finish-branch-preview request nil (.-message %))))))
 
-(defn change-stereocentre! [{:keys [app-state]} id action]
-  (let [[edit message] (case action
-                         :invert [chemistry/invert-stereocentre "Stereocentre inverted"]
-                         :unknown [chemistry/mark-stereo-unknown "Stereochemistry marked unknown"])
-        {:keys [history selection] :as start} @app-state
+(defn- invert-pointed-stereocentre! [{:keys [app-state]} id]
+  (let [{:keys [history selection] :as start} @app-state
         request (js-obj)
         finish! (fn [document error]
                   (swap! app-state
@@ -946,12 +947,12 @@
                                         (not (editor/editing? state)))
                                  (if error
                                    (assoc state :message error)
-                                   (assoc (editor/commit state document) :message message))
+                                   (assoc (editor/commit state document) :message "Stereocentre inverted"))
                                  (assoc state :message "Stereocentre edit cancelled")))
                              state))))]
     (swap! app-state assoc :stereocentre-edit request :message "Checking stereochemistry…")
     (-> (js/Promise.resolve)
-        (.then #(edit (editor/document start) id))
+        (.then #(chemistry/invert-stereocentre (editor/document start) id))
         (.then #(finish! % nil))
         (.catch #(finish! nil (.-message %))))))
 
@@ -1321,11 +1322,11 @@
                   (let [document (editor/document state)
                         selected (m/inversion-targets document (:selection state))]
                     (if (> (count selected) 1)
-                      (invert-stereocentres! session)
+                      (preview-stereocentres! session selected :invert)
                       (let [item (or (some->> (editor/pointer-position state) (editor/target state))
                                      (item-menu/keyboard-target state))]
                         (if-let [center (or (editor/stereocentre-target document item) (first selected))]
-                          (change-stereocentre! session center :invert)
+                          (invert-pointed-stereocentre! session center)
                           (message! session "Choose a stereocentre with a wedge or hashed wedge"))))))
                 true)
             (and alt? (not (.-shiftKey event)) (or (= lower "s") (= "KeyS" (.-code event))))
@@ -3441,8 +3442,8 @@
   [[:keep "Keep current groups"] [:none "No group"] [:absolute "Absolute (abs)"]
    [:or "Relative (or)"] [:and "Mixture (&)"]])
 
-(def ^:private stereo-label-options
-  [[:keep "Keep label visibility"] [:show "Show label"] [:hide "Hide label"]])
+(def ^:private stereo-marker-options
+  [[:keep "Keep marker visibility"] [:show "Show group marker"] [:hide "Hide group marker"]])
 
 (defn- stereo-group-icon [kind]
   (case kind
@@ -3450,7 +3451,7 @@
     :none (tool-icons/icon :ungroup-stereo)
     (tool-icons/element-icon ({:absolute "abs" :or "or" :and "&"} kind))))
 
-(defn- stereo-label-icon [choice]
+(defn- stereo-marker-icon [choice]
   (tool-icons/icon (case choice :keep :reset :show :compare :hide :hide-label)))
 
 (defn- stereo-editor [{:keys [app-state] :as session}
@@ -3488,11 +3489,11 @@
                                       :title "Group number · Clear for automatic" :value number :placeholder "Auto"
                                       :auto-complete "off" :spell-check false :aria-invalid (boolean error)
                                       :on-change #(change-stereo! session assoc-in [:stereo-edit :number] (.. % -target -value))}])
-       [:button {:type "button" :aria-label "Label visibility"
-                 :title (get (into {} stereo-label-options) visibility)
+       [:button {:type "button" :aria-label "Group marker visibility"
+                 :title (get (into {} stereo-marker-options) visibility)
                  :data-format-drawer "visibility" :aria-expanded (= panel :visibility)
                  :on-click #(toggle! :visibility)}
-        (stereo-label-icon (if (= visibility :keep) :show visibility))]
+        (stereo-marker-icon (if (= visibility :keep) :show visibility))]
        [:button.stereo-cancel {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
                               :on-click #(close-stereo! session)}
         (tool-icons/icon :cancel)]
@@ -3502,7 +3503,7 @@
       (case panel
         :groups [format-drawer-options :groups "Stereo group types" stereo-group-options kind stereo-group-icon
                  #(when (not= kind %) (change-stereo! session editor/change-stereo-kind %)) focus-drawer?]
-        :visibility [format-drawer-options :visibility "Stereo label visibility" stereo-label-options visibility stereo-label-icon
+        :visibility [format-drawer-options :visibility "Group marker visibility" stereo-marker-options visibility stereo-marker-icon
                      #(when (not= visibility %) (change-stereo! session assoc-in [:stereo-edit :visibility] %)) focus-drawer?]
         nil)
       (when pending [:p {:role "status"} "Checking stereochemistry…"])
@@ -4108,16 +4109,7 @@
        {:dialog? true :disabled (or (editor/editing? state) (if selected? (not atoms?) (empty? (:nodes document))))}]
       [:div.toolbox-rule]
       (when atoms?
-        [:<>
-         (let [items (:selection state)
-               marked (some #(get-in document (conj % :cip-label)) items)]
-           [menu-action session (if marked "Hide stereochemistry" "Show stereochemistry")
-            #(set-cip-visibility! session items (not marked))])
-         [menu-action session "Repeat unit…" #(swap! app-state editor/begin-repeat) {:dialog? true :title "Shift-P"}]
-         (when (seq (m/inversion-targets document (:selection state)))
-           [menu-action session "Invert selected stereocentres…" #(invert-stereocentres! session) {:title "Shift-I"}])
-         (when (seq (editor/stereo-selection state))
-           [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Alt+S"}])])]))
+        [menu-action session "Repeat unit…" #(swap! app-state editor/begin-repeat) {:dialog? true :title "Shift-P"}])]))
 
 (defn- open-edit-menu! [event]
   (when (= "ArrowDown" (.-key event))
@@ -5240,6 +5232,44 @@
                              (when-not (:atom-edit @app-state) (some-> @svg-element .focus)))}
         label])]))
 
+(defn- stereo-label-name [items]
+  (case (set (map first items))
+    #{:nodes} "R/S labels"
+    #{:bonds} "E/Z labels"
+    "R/S and E/Z labels"))
+
+(defn- stereo-menu [{:keys [app-state svg-element] :as session} document {:keys [centres groups labels]} style]
+  (let [n (count centres)
+        shown (filter #(get-in document (conj % :cip-label)) labels)
+        hidden (remove #(get-in document (conj % :cip-label)) labels)
+        actions (cond-> []
+                  (pos? n)
+                  (conj [(if (= n 1) "Invert stereocentre…" (str "Invert " n " stereocentres…"))
+                         #(preview-stereocentres! session centres :invert) "Shift+I"]
+                        [(if (= n 1) "Mark stereocentre unknown…" (str "Mark " n " stereocentres unknown…"))
+                         #(preview-stereocentres! session centres :unknown)])
+                  (seq groups)
+                  (conj ["Groups and markers…" #(swap! app-state editor/begin-stereo-edit groups) "Alt+S"])
+                  (seq hidden)
+                  (conj [(str "Show " (stereo-label-name hidden)) #(set-cip-visibility! session hidden true)])
+                  (seq shown)
+                  (conj [(str "Hide " (stereo-label-name shown)) #(set-cip-visibility! session shown false)]))]
+    [command-menu/menu
+     {:class "toolbox-menu selection-stereo-menu"
+      :label "Stereo"
+      :trigger [:<> (tool-icons/icon :stereo) [:span.selection-action-label "Stereo"]]
+      :nested? true
+      :panel {:class "toolbox-popover" :style style :on-mouse-down focus-pressed-button!}}
+     (for [[label action shortcut] actions]
+       ^{:key label}
+       [:button {:type "button" :role "menuitem" :tab-index -1
+                 :title (when shortcut (str label " · " shortcut)) :aria-keyshortcuts shortcut
+                 :on-click (fn [event]
+                             (command-menu/close! (.closest (.-currentTarget event) "details"))
+                             (action)
+                             (when-not (:stereo-edit @app-state) (some-> @svg-element .focus)))}
+        label])]))
+
 (defn- selection-actions [{:keys [app-state] :as session} state document]
   (let [selected (:selection state)
         selecting? (#{:select :lasso} (:tool state))
@@ -5247,6 +5277,12 @@
         selection (m/expand-selection document selected)
         atoms (when selecting? (into #{} (keep (fn [[kind id]] (when (= :nodes kind) id))) selection))
         bonds (when selecting? (m/bonds-in-selection document selection))
+        stereo (when (or (seq atoms) (seq bonds))
+                 (let [centres (m/inversion-targets document selected)
+                       groups (editor/stereo-selection state)
+                       labels (cip/selection-items document selection centres bonds)]
+                   (when (or (seq centres) (seq groups) (seq labels))
+                     {:centres centres :groups groups :labels labels})))
         captions (when selecting? (editor/caption-size-targets document selection))
         [arrow & more-arrows :as arrow-ids] (editor/selected-arrow-ids state)
         reaction-arrows (reaction-edit/selected-arrows document selected)
@@ -5300,7 +5336,7 @@
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
             short? (and (< canvas-width 400) (< canvas-height 132))
-            estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0) (if abbreviation-ids 112 0)
+            estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (cond symbol 36 (seq reaction-arrows) 200 :else 0))
             width (min (if short? 88 326) estimated-width (- canvas-width 12))
             height (if (> estimated-width width) 68 38)
@@ -5327,6 +5363,9 @@
           (when arrange?
             ^{:key (pr-str (sort selected))}
             [:<>
+             (when stereo
+               [stereo-menu session document stereo
+                (selection-popover-style (:size state) position height 228 153 short?)])
              (when abbreviation-ids
                [abbreviation-menu session document abbreviation-ids abbreviation-target
                 (selection-popover-style (:size state) position height 178 110 short?)])
@@ -6276,6 +6315,7 @@
         atom-input (when (:atom-edit state) (atom-input-layout state))
         condensation (:condense-edit state)
         stereo (:stereo-edit state)
+        stereo-targets (or (:ids stereo) (:stereo-ids structure-preview))
         transform-kind (get-in state [:transform-edit :kind])
         [pane-width pane-height] (:pane-size state)
         pane-width (or pane-width (first (:size state)))
@@ -6472,10 +6512,10 @@
              (when (seq arrow-artwork)
                [obstruction-overlay document {:objects arrow-artwork} nil :data-reaction-arrow-artwork zoom])])
           (cond
-            stereo [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
-                    (for [id (sort (:ids stereo))]
-                      ^{:key id} [:g {:data-stereo-preview-target id}
-                                  [item-highlight (or (:preview stereo) document) [:nodes id] zoom false]])]
+            stereo-targets [:g {:pointer-events "none" :stroke "#367d80" :stroke-width (/ 1.25 zoom) :fill "none"}
+                            (for [id (sort stereo-targets)]
+                              ^{:key id} [:g {:data-stereo-preview-target id}
+                                          [item-highlight (or (:preview stereo) document) [:nodes id] zoom false]])]
             (:alternative-edit state) [alternative-overlay document (:alternative-edit state) zoom]
             spacing [:<>
                      [spacing-overlay spacing zoom]
@@ -6661,14 +6701,14 @@
       (when-let [menu (:item-menu state)]
         (let [menu (assoc menu :style (item-menu-style state document menu))
               menu-session (assoc session :open-shortcuts! #(open-shortcuts! session)
+                                          :invert-pointed-stereo! #(invert-pointed-stereocentre! session %)
                                           :edit-pointed! #(edit-item! session))]
           (cond
             (:reaction-caption menu) [item-menu/reaction-caption-panel menu-session menu]
             (:atom-mark menu) [item-menu/atom-mark-panel menu-session menu]
             :else [item-menu/panel menu-session menu
                    #(clean! session true) #(begin-branch-preview! session %1 %2)
-                   #(change-stereocentre! session %1 %2) #(depict-aromatic! session :toggle %)
-                   #(set-cip-visibility! session %1 %2) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))]
+                   #(depict-aromatic! session :toggle %) #(show-molecular-properties! session %) #(draw-as-chair! session %)])))]
      (when (:template-panel state) [template-panel/panel session])
      (when (and (= :template (:tool state)) (get-in state [:template :site-picker?]))
        [template-panel/join-site-picker session (:template state)])

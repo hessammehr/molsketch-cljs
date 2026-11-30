@@ -6052,21 +6052,24 @@
                    :message (cond remove? "Caption removed" existing? "Caption updated"
                                   condition "Reaction condition placed" :else "Caption placed")))))))
 
-(defn stereocentre-target [document [kind id]]
-  (let [center (case kind
-                 :nodes id
-                 :bonds (m/wedged-atom (get-in document [:bonds id]))
-                 nil)]
+(defn stereo-atom [document [kind id]]
+  (case kind :nodes id :bonds (m/wedged-atom (get-in document [:bonds id])) nil))
+
+(defn stereocentre-target [document item]
+  (let [center (stereo-atom document item)]
     (when (and center (or (m/tetrahedral-order document center)
                           (seq (m/stereocentre-bonds document center)))) center)))
 
 (defn stereo-selection [state]
-  (m/stereo-targets (document state) (or (seq (:selection state)) (active-selection state))))
+  (let [doc (document state)
+        items (m/expand-selection doc (or (seq (:selection state)) (active-selection state)))
+        centres (into #{} (keep #(stereo-atom doc %)) items)]
+    (into #{} (filter centres) (m/stereo-targets doc items))))
 
-(defn begin-stereo-edit [state]
-  (let [state (cancel state)
+(defn begin-stereo-edit [state & [explicit-ids]]
+  (let [ids (or explicit-ids (stereo-selection state))
+        state (cancel state)
         base (document state)
-        ids (stereo-selection state)
         groups (set (map #(get-in base [:nodes % :stereo-group]) ids))
         [kind number :as group] (when (= 1 (count groups)) (first groups))]
     (if (seq ids)

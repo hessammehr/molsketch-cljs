@@ -141,9 +141,7 @@
           alt? (.-altKey event)
           shortcut (cond
                      (and (not shift?) (not alt?) (#{"delete" "backspace"} key)) "Delete"
-                     (and (not shift?) (not alt?) (= key "t")) "T"
-                     (and alt? (not shift?) (or (= key "s") (= "KeyS" (.-code event)))) "Alt+S"
-                     (and shift? (not alt?) (= key "i")) "Shift+I")]
+                     (and (not shift?) (not alt?) (= key "t")) "T")]
       (when shortcut
         (.querySelector root (str "button[aria-keyshortcuts='" shortcut "']"))))))
 
@@ -154,6 +152,24 @@
                                                    (assoc :section section :returned-from (:section menu))
                                                    (dissoc :preview :selection-preview :add-branches?)))
                        state))))
+
+(defn- pointed-stereo-key! [{:keys [app-state invert-pointed-stereo!] :as session} ^js event target]
+  (when (and target (not (or (.-metaKey event) (.-ctrlKey event) (some-> event .-nativeEvent .-isComposing))))
+    (let [key (str/lower-case (.-key event))
+          alt? (.-altKey event)
+          shift? (.-shiftKey event)
+          document (editor/document @app-state)]
+      (cond
+        (and invert-pointed-stereo! shift? (not alt?) (= key "i"))
+        (when-let [centre (editor/stereocentre-target document target)]
+          (when-not (.-repeat event) (choose! session nil #(invert-pointed-stereo! centre) false))
+          true)
+
+        (and alt? (not shift?) (or (= key "s") (= "KeyS" (.-code event))))
+        (when-let [id (editor/stereo-atom document target)]
+          (when (or (get-in document [:nodes id :stereo-group]) (editor/stereocentre-target document target))
+            (when-not (.-repeat event) (choose! session nil #(swap! app-state editor/begin-stereo-edit #{id}) true))
+            true))))))
 
 (defn- key-down! [{:keys [app-state open-shortcuts! edit-pointed!] :as session} ^js event]
   (.stopPropagation event)
@@ -181,6 +197,7 @@
                  (when-not (.-repeat event) (.click button)))
       edit? (do (.preventDefault event)
                 (when-not (.-repeat event) (choose! session #{target} edit-pointed! true)))
+      (pointed-stereo-key! session event target) (.preventDefault event)
       action (do (.preventDefault event)
                  (when-not (.-repeat event)
                    (choose! session #{(get-in @app-state [:item-menu :target])}
@@ -458,19 +475,13 @@
      (when-not (:ports abbreviation) [branch-sprout-action app-state id choose])]))
 
 (defn- atom-bond-actions [{:keys [app-state] :as session} {:keys [target section]} menu-label order-actions
-                         clean! branch-preview! stereo! cip! properties! chair!]
+                         clean! branch-preview! properties! chair!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
         entity (get-in document target)
         abbreviation (when atom? (:abbreviation entity))
         selection (:selection state)
-        stereocentre (when-not atom? (m/wedged-atom entity))
-        center (editor/stereocentre-target document target)
-        stereo-items (cond
-                       (and (selection target) (< 1 (count selection))) selection
-                       stereocentre #{[:nodes stereocentre]}
-                       :else #{target})
         choose #(choose! session #{target} %1 %2)
         sections (if atom?
                    {:atom-position (atom-position-actions session document selection target abbreviation choose)}
@@ -490,25 +501,6 @@
                    :on-click #(do (swap! app-state editor/begin-atom-alignment (second target))
                                   (close! session))}
           "Align by this atom…"])
-       (when center
-         [:<>
-          [:button {:type "button" :role "menuitem" :title "Invert stereocentre · Shift+I" :aria-keyshortcuts "Shift+I"
-                    :on-click #(choose (fn [] (stereo! center :invert)) false)}
-           "Invert stereocentre"]
-          [:button {:type "button" :role "menuitem"
-                    :on-click #(choose (fn [] (stereo! center :unknown)) false)}
-           "Mark stereochemistry unknown"]])
-       (when (seq (m/stereo-targets document stereo-items))
-         [:button {:type "button" :role "menuitem" :title "Stereo groups · Alt+S" :aria-keyshortcuts "Alt+S"
-                   :on-click #(choose! session stereo-items (fn [] (swap! app-state editor/begin-stereo-edit)) true)}
-          "Stereo groups…"])
-       (let [cip-target (or (when center [:nodes center])
-                            (when (or (:cip-label entity) (= 2 (:order entity))) target))]
-         (when cip-target
-           (let [shown? (boolean (get-in document (conj cip-target :cip-label)))]
-             [:button {:type "button" :role "menuitem"
-                       :on-click #(choose (fn [] (cip! #{cip-target} (not shown?))) false)}
-              (if shown? "Hide stereochemistry" "Show stereochemistry")])))
        (when (and atom? (alternatives/query-site? document (second target)))
          [:button {:type "button" :role "menuitem"
                    :on-click #(choose (fn [] (swap! app-state editor/begin-alternative-group (second target))) false)}
@@ -646,7 +638,7 @@
          (every? #(and (= 1 (:order % 1)) (not (:query-order %)) (not (m/dative-bond? %))) bonds))))
 
 (defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes circle-face crossings section] :as menu}
-             clean! branch-preview! stereo! aromatic! cip! properties! chair!]
+             clean! branch-preview! aromatic! properties! chair!]
   (let [{:keys [selection tool] :as state} @app-state
         document (editor/document state)
         kind (if ring :ring (item-kind document target))
@@ -676,7 +668,7 @@
         "Edit delocalisation circle…"])
      (case kind
        (:atom :bond) [atom-bond-actions session menu label (when (= :bond kind) (crossing-actions session document target crossings))
-                      clean! branch-preview! stereo! cip! properties! chair!]
+                      clean! branch-preview! properties! chair!]
        :arrow [arrow-actions session target]
        :ring [:<>
               (cond

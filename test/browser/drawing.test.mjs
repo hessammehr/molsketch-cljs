@@ -413,6 +413,16 @@ async function chooseAbbreviation(page, name) {
   await menu.getByRole("menuitem", { name, exact: true }).click();
 }
 
+async function stereoCommands(page, action = "click") {
+  await selectionAction(page, "Stereo")[action]();
+  return page.getByRole("menu", { name: "Stereo", exact: true });
+}
+
+async function chooseStereo(page, name) {
+  const menu = await stereoCommands(page);
+  await menu.getByRole("menuitem", { name, exact: true }).click();
+}
+
 async function editPointedItem(page, noun, action) {
   const menu = page.locator(".item-menu");
   await menu.waitFor();
@@ -6266,14 +6276,13 @@ test("flip an alkene toward clear space and preview why its other end is blocked
 test("show R/S and E/Z at the canvas and update the labels while editing", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t);
   const fileMenu = tools.getByLabel("File", { exact: true });
-  const editMenu = tools.getByLabel("Edit", { exact: true });
   const labels = canvas.locator("[data-cip-label]");
   const atomLabel = labels.and(canvas.locator('[data-cip-label^="nodes-"]'));
   const bondLabel = labels.and(canvas.locator('[data-cip-label^="bonds-"]'));
   const label = (item, text) => item.filter({ hasText: text }).waitFor();
-  const moveToBond = async () => {
+  const moveToBond = async (button = "right") => {
     const from = await lineEnd(canvas, 0, 1), to = await lineEnd(canvas, 0, 2);
-    await page.mouse.click(...from.map((value, i) => (value + to[i]) / 2), { button: "right" });
+    await page.mouse.click(...from.map((value, i) => (value + to[i]) / 2), { button });
   };
   const open = async (name, buffer) => {
     await fileMenu.click();
@@ -6290,15 +6299,14 @@ test("show R/S and E/Z at the canvas and update the labels while editing", async
     return readFile(await file.path());
   };
   await open("terminal-stereo.cdxml", await readFile(new URL("../fixtures/transfer/terminal-stereo.cdxml", import.meta.url)));
-  await moveToBond();
-  await page.getByRole("menuitem", { name: "Show stereochemistry", exact: true }).click();
+  await moveToBond("left");
+  await chooseStereo(page, "Show E/Z labels");
   await label(bondLabel, "(E)");
   assert.equal(await atomLabel.count(), 0);
   await canvas.press("ControlOrMeta+z");
   await labels.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+a");
-  await editMenu.click();
-  await tools.getByRole("button", { name: "Show stereochemistry", exact: true }).click();
+  await chooseStereo(page, "Show R/S and E/Z labels");
   await atomLabel.waitFor();
   await label(bondLabel, "(E)");
   const configuration = await atomLabel.textContent();
@@ -6317,9 +6325,11 @@ test("show R/S and E/Z at the canvas and update the labels while editing", async
   await label(bondLabel, "(Z)");
   await canvas.press("Enter");
   await page.getByRole("toolbar", { name: "Flip alkene geometry" }).waitFor({ state: "detached" });
-  const annotation = await atomLabel.boundingBox();
-  await page.mouse.click(annotation.x + annotation.width / 2, annotation.y + annotation.height / 2, { button: "right" });
-  await page.getByRole("menuitem", { name: "Invert stereocentre", exact: true }).click();
+  await clickSvgGlyph(page, atomLabel, { button: "right" });
+  const atomOptions = page.getByRole("menu", { name: "Atom options", exact: true });
+  await atomOptions.waitFor();
+  assert.equal(await atomOptions.getByRole("menuitem", { name: /Invert|Show stereochemistry/ }).count(), 0);
+  await page.keyboard.press("Shift+i");
   await label(atomLabel, opposite);
   await label(bondLabel, "(Z)");
   await canvas.press("ControlOrMeta+z");
@@ -6341,8 +6351,7 @@ test("show R/S and E/Z at the canvas and update the labels while editing", async
   }
   assert.equal((await save("smiles")).toString().trim(), "O[C@@H](Cl)/C=C\\F");
   await canvas.press("ControlOrMeta+a");
-  await editMenu.click();
-  await tools.getByRole("button", { name: "Hide stereochemistry", exact: true }).click();
+  await chooseStereo(page, "Hide R/S and E/Z labels");
   await labels.first().waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+z");
   await label(atomLabel, opposite);
@@ -6356,18 +6365,18 @@ test("show R/S and E/Z at the canvas and update the labels while editing", async
       op: "stereochemistry", items: [snapshot.stereochemistry[0].item], show: false,
     }],
   }));
-  await commands.getByRole("button", { name: "Preview commands" }).click();
-  await commands.getByRole("button", { name: "Apply commands" }).click();
-  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  await commands.getByRole("button", { name: "Preview commands" }).press("Enter", { timeout: 10000 });
+  await commands.getByRole("button", { name: "Apply commands" }).press("Enter", { timeout: 10000 });
+  await commands.getByRole("button", { name: "Close drawing commands" }).press("Enter");
   await bondLabel.waitFor({ state: "detached" });
   await label(atomLabel, opposite);
 });
 
 test("edit stereochemical groups directly from wedges and their visible labels", async t => {
   const { page, canvas, tools, tool, point, drag, click, countBonds } = await drawing(t);
-  const chooseAt = async (coordinate, name) => {
-    await page.mouse.click(...await point(coordinate), { button: "right" });
-    await page.getByRole("menuitem", { name, exact: true }).click();
+  const keyAt = async (coordinate, key) => {
+    await page.mouse.move(...await point(coordinate));
+    await canvas.press(key);
   };
   const save = async format => (await saveChainFixture(page, tools, "authored-stereo-groups", format)).buffer;
   await tool("Bond");
@@ -6382,13 +6391,13 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await drag([566, 251], [584, 282]);
   await countBonds(9);
   await tool("Select");
-  await chooseAt([314, 276], "Bromine");
-  await chooseAt([296, 183], "Chlorine");
-  await chooseAt([584, 220], "Oxygen");
-  await chooseAt([584, 282], "Chlorine");
-  await chooseAt([305, 261], "Wedge");
-  await chooseAt([305, 199], "Hashed wedge");
-  await chooseAt([575, 267], "Wedge");
+  await keyAt([314, 276], "b");
+  await keyAt([296, 183], "Shift+c");
+  await keyAt([584, 220], "o");
+  await keyAt([584, 282], "Shift+c");
+  await keyAt([305, 261], "w");
+  await keyAt([305, 199], "h");
+  await keyAt([575, 267], "w");
   await click(700, 320);
   const dialog = page.getByRole("dialog", { name: "Stereo groups" });
   const markers = canvas.locator("[data-stereo-label]");
@@ -6397,12 +6406,12 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   const apply = dialog.getByRole("button", { name: "Apply", exact: true });
   const toolbar = dialog.getByRole("toolbar", { name: "Stereo group formatting", exact: true });
   const group = kind => selectFormatOption(dialog, "Group type", "Stereo group types", kind === "or" ? "Relative (or)" : "Mixture (&)");
-  const visibility = action => selectFormatOption(dialog, "Label visibility", "Stereo label visibility", action);
+  const visibility = action => selectFormatOption(dialog, "Group marker visibility", "Group marker visibility", action);
   const chooseGroup = async (type, number, centres, count, useEnter = false) => {
     assert.equal(await toolbar.getAttribute("aria-description"), centres);
     await group(type);
     await groupNumber.fill(number);
-    await visibility("Show label");
+    await visibility("Show group marker");
     const marker = named((type === "or" ? "or" : "&") + number).nth(count - 1);
     await marker.waitFor();
     assert.equal(await canvas.locator("[data-stereo-preview-target]").count(), count);
@@ -6434,13 +6443,19 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   await dialog.waitFor({ state: "detached" });
   await named(/^or11$/).first().waitFor({ state: "detached" });
   await page.mouse.click(...await point([314, 214]), { button: "right" });
-  await page.getByRole("menuitem", { name: "Stereo groups…", exact: true }).waitFor();
-  await page.mouse.move(...await point([575, 267]));
+  await page.getByRole("menu", { name: "Atom options", exact: true }).waitFor();
   await page.keyboard.press("Alt+s");
+  await dialog.waitFor();
+  assert.equal(await toolbar.getAttribute("aria-description"), "1 centre");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  await chooseStereo(page, "Groups and markers…");
   await chooseGroup("or", "7", "2 centres", 2, true);
   await click(700, 320);
   await page.mouse.click(...await point([575, 267]), { button: "right" });
-  await page.getByRole("menuitem", { name: "Stereo groups…", exact: true }).waitFor();
+  const wedgeOptions = page.getByRole("menu", { name: "Bond options", exact: true });
+  await wedgeOptions.waitFor();
+  assert.equal(await wedgeOptions.getByRole("menuitem", { name: /Stereo groups|Invert/ }).count(), 0);
   await page.mouse.move(...await point([305, 261]));
   await page.locator(":focus").dispatchEvent("keydown", { key: "ß", code: "KeyS", altKey: true });
   await dialog.waitFor();
@@ -6450,7 +6465,7 @@ test("edit stereochemical groups directly from wedges and their visible labels",
   const absolute = (await save("smiles")).toString().trim();
   assert.equal(absolute, "CC[C@@H](Cl)[C@H](C)Br.C[C@@H](O)Cl |o1:2,4|");
   await page.mouse.click(...await point([575, 267]), { button: "right" });
-  await page.getByRole("menuitem", { name: "Invert stereocentre", exact: true }).waitFor();
+  await wedgeOptions.waitFor();
   await page.mouse.move(...await point([305, 261]));
   await page.keyboard.press("Shift+i");
   await page.getByRole("status").getByText("Stereocentre inverted", { exact: true }).waitFor();
@@ -6458,7 +6473,8 @@ test("edit stereochemical groups directly from wedges and their visible labels",
                "CC[C@@H](Cl)[C@H](C)Br.C[C@H](O)Cl |o1:2,4|");
   await canvas.press("ControlOrMeta+z");
   assert.equal((await save("smiles")).toString().trim(), absolute);
-  await chooseAt([575, 267], "Stereo groups…");
+  await click(575, 267);
+  await chooseStereo(page, "Groups and markers…");
   await chooseGroup("and", "4", "1 centre", 1);
   const relative = markers.filter({ hasText: /^or7$/ });
   const mixture = markers.filter({ hasText: /^&4$/ });
@@ -6469,14 +6485,14 @@ test("edit stereochemical groups directly from wedges and their visible labels",
     const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(text.getScreenCTM());
     return [p.x, p.y];
   });
-  await click(700, 320);
+  await click(925, 460);
   const where = await markerPoint(relative.first());
   await page.mouse.move(...where);
   await canvas.locator("[data-stereo-highlight]").waitFor();
   await page.mouse.dblclick(...where);
   assert.equal(await toolbar.getAttribute("aria-description"), "1 centre");
   assert.equal(await dialog.getByLabel("Group number").inputValue(), "7");
-  await visibility("Hide label");
+  await visibility("Hide group marker");
   await relative.nth(1).waitFor({ state: "detached" });
   await dialog.getByRole("button", { name: "Apply", exact: true }).click();
   await relative.nth(1).waitFor({ state: "detached" });
@@ -6507,7 +6523,7 @@ test("edit stereochemical groups directly from wedges and their visible labels",
 });
 
 test("keep stereo group controls beside their marker in a shallow pane", async t => {
-  const { page, canvas, tools } = await drawing(t, { viewport: { width: 320, height: 196 } });
+  const { page, canvas, tools } = await drawing(t, { hasTouch: true, viewport: { width: 320, height: 196 } });
   await tools.getByLabel("File", { exact: true }).click();
   await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/native/lactic-acid.cdxml"));
   await page.getByRole("status").getByText(/Opened lactic-acid/).waitFor();
@@ -6525,7 +6541,7 @@ test("keep stereo group controls beside their marker in a shallow pane", async t
   const entry = dialog.getByRole("textbox", { name: "Group number", exact: true });
   const original = await entry.inputValue();
   const group = toolbar.getByRole("button", { name: "Group type", exact: true });
-  const visibility = toolbar.getByRole("button", { name: "Label visibility", exact: true });
+  const visibility = toolbar.getByRole("button", { name: "Group marker visibility", exact: true });
   const focused = control => control.evaluate(el => el === document.activeElement);
   const allReachable = () => dialog.locator("button:not([disabled]), input").evaluateAll(elements =>
     elements.every(element => {
@@ -6560,7 +6576,7 @@ test("keep stereo group controls beside their marker in a shallow pane", async t
   await page.keyboard.press("ArrowRight");
   assert.equal(await focused(visibility), true);
   await page.keyboard.press("ArrowDown");
-  const hide = dialog.getByRole("button", { name: "Hide label", exact: true });
+  const hide = dialog.getByRole("button", { name: "Hide group marker", exact: true });
   await hide.waitFor();
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("ArrowRight");
@@ -6573,6 +6589,19 @@ test("keep stereo group controls beside their marker in a shallow pane", async t
   await dialog.waitFor({ state: "detached" });
   await marker.filter({ hasText: `&${original}` }).waitFor();
   await page.locator("[data-compact-inline-edit]").waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+a");
+  const commands = await stereoCommands(page, "tap");
+  const editGroup = commands.getByRole("menuitem", { name: "Groups and markers…", exact: true });
+  await editGroup.waitFor();
+  const [menu, area] = await Promise.all([commands.boundingBox(), canvas.boundingBox()]);
+  assert.ok(menu.x >= area.x && menu.y >= area.y && menu.x + menu.width <= area.x + area.width + 0.1 &&
+            menu.y + menu.height <= area.y + area.height + 0.1);
+  await screenshot(page, "stereo-menu-shallow-pane.png");
+  await editGroup.tap();
+  await dialog.waitFor();
+  assert.equal(await toolbar.getAttribute("aria-description"), "1 centre");
+  await entry.press("Escape");
+  await dialog.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), strokes);
 });
 
@@ -34357,18 +34386,22 @@ test("copy and edit ChemDraw stereocentres stored without drawn wedges", async t
     const p = new DOMPoint(65, 75).matrixTransform(layer.getScreenCTM());
     return [p.x, p.y];
   });
-  await page.mouse.click(...centre, { button: "right" });
-  await atomMenu.getByRole("menuitem", { name: "Invert stereocentre", exact: true }).click();
-  await status.getByText("Stereocentre inverted", { exact: true }).waitFor();
+  await page.mouse.click(...centre);
+  await chooseStereo(page, "Invert stereocentre…");
+  await page.getByRole("region", { name: "Invert stereocentres preview" })
+    .getByRole("button", { name: "Apply inversion", exact: true }).click();
+  await status.getByText("Inverted 1 stereocentre", { exact: true }).waitFor();
   await click(930, 560);
   await copySMILES("F[C@@](Cl)(Br)I.F[C@@H](Cl)Br");
   await canvas.press("Control+z");
   await markedBonds.first().waitFor({ state: "detached" });
   await copySMILES(identity);
 
-  await page.mouse.click(...centre, { button: "right" });
-  await atomMenu.getByRole("menuitem", { name: "Mark stereochemistry unknown", exact: true }).click();
-  await status.getByText("Stereochemistry marked unknown", { exact: true }).waitFor();
+  await page.mouse.click(...centre);
+  await chooseStereo(page, "Mark stereocentre unknown…");
+  await page.getByRole("region", { name: "Mark stereochemistry unknown preview" })
+    .getByRole("button", { name: "Mark unknown", exact: true }).click();
+  await status.getByText("Marked 1 stereocentre unknown", { exact: true }).waitFor();
   await click(930, 560);
   await copySMILES("FC(Cl)Br.F[C@@](Cl)(Br)I");
   await canvas.press("Control+z");
@@ -43173,7 +43206,11 @@ test("draw and reverse a hollow wedge, then reopen the chiral structure", async 
 });
 
 test("recreate the reference ecdysteroid from a blank drawing and reopen both ChemDraw formats", async t => {
-  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const clearSelection = async () => {
+    await canvas.press("Escape");
+    await page.getByRole("toolbar", { name: "Selection actions", exact: true }).waitFor({ state: "detached" });
+  };
   const coordinates = [
     [49.88,124.18], [49.88,109.78], [62.35,102.58], [62.35,88.18], [49.88,80.98], [37.41,88.18],
     [24.94,80.98], [12.47,88.18], [0,80.98], [12.47,102.58], [0,109.78], [24.94,109.78],
@@ -43318,7 +43355,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await tool("Select");
   for (const id of [1, 9, 11, 19, 24, 27, 31]) await key(atom(id), "o");
   await page.waitForFunction(() => document.querySelectorAll("svg.canvas text").length === 7);
-  await click(800, 450);
+  await clearSelection();
   await screenshot(page, "standalone-ecdysteroid.png");
   await assertIdentity();
   async function savePair(basename) {
@@ -43335,8 +43372,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   const exported = await savePair("standalone-ecdysteroid");
   const descriptors = canvas.locator("[data-cip-label]");
   await canvas.press("ControlOrMeta+a");
-  await tools.getByLabel("Edit", { exact: true }).click();
-  await tools.getByRole("button", { name: "Show stereochemistry", exact: true }).click();
+  await chooseStereo(page, "Show R/S labels");
   await descriptors.nth(9).waitFor();
   assert.deepEqual((await descriptors.allTextContents()).sort(), [
     "(R)", "(R)", "(R)", "(R)", "(R)", "(R)", "(R)", "(S)", "(S)", "(S)",
@@ -43353,7 +43389,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   }, artwork);
   const originalArtwork = await bondArtwork();
   const enantiomer = identity.replace(/@@?/g, mark => mark === "@" ? "@@" : "@");
-  await click(800, 450);
+  await clearSelection();
   await canvas.press("ControlOrMeta+a");
   await canvas.press("Shift+i");
   await inversion.waitFor();
@@ -43370,8 +43406,7 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await waitForArtwork(originalArtwork);
   await assertIdentity();
 
-  await tools.getByLabel("Edit", { exact: true }).click();
-  await tools.getByRole("button", { name: "Invert selected stereocentres…", exact: true }).click();
+  await chooseStereo(page, "Invert 10 stereocentres…");
   await apply.click();
   await page.getByRole("status").getByText("Inverted 10 stereocentres", { exact: true }).waitFor();
   await waitForArtwork(invertedArtwork);
@@ -43381,23 +43416,23 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await assertIdentity();
   await canvas.press("ControlOrMeta+Shift+z");
   await waitForArtwork(invertedArtwork);
-  await click(800, 450);
+  await clearSelection();
   await screenshot(page, "ecdysteroid-enantiomer.png");
   const enantiomerFiles = await savePair("standalone-ecdysteroid-enantiomer");
   enantiomerFiles.push(await saveChainFixture(page, tools, "standalone-ecdysteroid-enantiomer", "svg"));
   await canvas.press("ControlOrMeta+z");
   await assertIdentity();
-  await click(800, 450);
+  await clearSelection();
 
   const [centerX, centerY] = await point(atom(23));
   const inverted = page.getByRole("status").getByText("Stereocentre inverted", { exact: true });
-  await page.mouse.click(centerX, centerY, { button: "right" });
-  const invert = page.getByRole("menu", { name: "Atom options" })
-    .getByRole("menuitem", { name: "Invert stereocentre", exact: true });
-  await invert.waitFor();
+  await page.mouse.click(centerX, centerY);
+  const stereoMenu = await stereoCommands(page);
+  await stereoMenu.getByRole("menuitem", { name: "Invert stereocentre…", exact: true }).waitFor();
   await screenshot(page, "stereocentre-menu.png");
-  await invert.click();
-  await inverted.waitFor();
+  await stereoMenu.getByRole("menuitem", { name: "Invert stereocentre…", exact: true }).click();
+  await apply.click();
+  await page.getByRole("status").getByText("Inverted 1 stereocentre", { exact: true }).waitFor();
   await assertIdentity(epimer);
   await canvas.press("Control+z");
   await assertIdentity();
@@ -43408,19 +43443,20 @@ test("recreate the reference ecdysteroid from a blank drawing and reopen both Ch
   await assertIdentity();
   await canvas.press("Control+z");
   await assertIdentity(epimer);
-  await click(800, 450);
+  await clearSelection();
   await screenshot(page, "standalone-ecdysteroid-epimer.png");
   const epimerFiles = await savePair("standalone-ecdysteroid-epimer");
-  await page.mouse.click(centerX, centerY, { button: "right" });
-  await page.getByRole("menu", { name: "Atom options" })
-    .getByRole("menuitem", { name: "Mark stereochemistry unknown", exact: true }).click();
-  await page.getByRole("status").getByText("Stereochemistry marked unknown", { exact: true }).waitFor();
+  await page.mouse.click(centerX, centerY);
+  await chooseStereo(page, "Mark stereocentre unknown…");
+  await page.getByRole("region", { name: "Mark stereochemistry unknown preview" })
+    .getByRole("button", { name: "Mark unknown", exact: true }).click();
+  await page.getByRole("status").getByText("Marked 1 stereocentre unknown", { exact: true }).waitFor();
   await assertIdentity(unknown);
   await canvas.press("Control+z");
   await assertIdentity(epimer);
   await canvas.press("Control+Shift+z");
   await assertIdentity(unknown);
-  await click(800, 450);
+  await clearSelection();
   await screenshot(page, "standalone-ecdysteroid-unknown.png");
   const unknownFiles = await savePair("standalone-ecdysteroid-unknown");
   const parse = file => new DOMParser().parseFromString(file.buffer.toString("utf8"), "application/xml");
@@ -78938,10 +78974,13 @@ test("invert two pointer-selected centres while leaving the pointed centre alone
     return [p.x, p.y];
   }, coords);
   await tool("Select");
-  await page.mouse.click(...await point(position("Cl")));
-  await page.keyboard.down("Shift");
-  await page.mouse.click(...await point(position("Br")));
-  await page.keyboard.up("Shift");
+  const pickCentres = async () => {
+    await page.mouse.click(...await point(position("Cl")));
+    await page.keyboard.down("Shift");
+    await page.mouse.click(...await point(position("Br")));
+    await page.keyboard.up("Shift");
+  };
+  await pickCentres();
   await page.mouse.move(...await point(position("O")));
   await canvas.press("Shift+i");
   const region = page.getByRole("region", { name: "Invert stereocentres preview" });
@@ -78950,5 +78989,23 @@ test("invert two pointer-selected centres while leaving the pointed centre alone
   const save = () => saveChainFixture(page, tools, "selective-inversion", "smiles");
   assert.equal((await save()).buffer.toString().trim(), "O[C@H](/C=C/F)[C@H](Br)[C@@H](F)Cl");
   await canvas.press("ControlOrMeta+z");
-  assert.equal((await save()).buffer.toString().trim(), "O[C@H](/C=C/F)[C@@H](Br)[C@H](F)Cl");
+  const original = "O[C@H](/C=C/F)[C@@H](Br)[C@H](F)Cl";
+  assert.equal((await save()).buffer.toString().trim(), original);
+
+  await canvas.press("Escape");
+  await pickCentres();
+  await chooseStereo(page, "Mark 2 stereocentres unknown…");
+  const unknown = page.getByRole("region", { name: "Mark stereochemistry unknown preview" });
+  const markUnknown = unknown.getByRole("button", { name: "Mark unknown", exact: true });
+  await unknown.getByRole("button", { name: "After", pressed: true }).waitFor();
+  assert.equal(await canvas.locator("[data-stereo-preview-target]").count(), 2);
+  await canvas.press("Escape");
+  await unknown.waitFor({ state: "detached" });
+  assert.equal((await save()).buffer.toString().trim(), original);
+  await chooseStereo(page, "Mark 2 stereocentres unknown…");
+  await markUnknown.click();
+  await unknown.waitFor({ state: "detached" });
+  assert.equal((await save()).buffer.toString().trim(), "O[C@H](/C=C/F)C(Br)C(F)Cl");
+  await canvas.press("ControlOrMeta+z");
+  assert.equal((await save()).buffer.toString().trim(), original);
 });

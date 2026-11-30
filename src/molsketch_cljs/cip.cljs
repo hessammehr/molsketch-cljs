@@ -21,6 +21,22 @@
           (.set markers document items)
           items))))
 
+(defn selection-items [document selection centres bonds]
+  (let [labelled? #(get-in document (conj % :cip-label))
+        potential-alkene? (fn [bond]
+                            (when (and (m/positionable-double? bond) (not (:query-order bond)))
+                              (let [[a b :as ends] (m/ends bond)]
+                                (when (every? #(next (m/incident-bonds document %)) ends)
+                                  ;; RDKit assigns double-bond descriptors starting at eight-membered rings.
+                                  (let [ring (m/ring-path document a b)]
+                                    (or (nil? ring) (<= 8 (count ring))))))))]
+    (into (set (map #(vector :nodes %) centres))
+          (concat (filter labelled? selection)
+                  (keep (fn [id]
+                          (let [item [:bonds id]]
+                            (when (or (labelled? item) (potential-alkene? (get-in document item))) item)))
+                        bonds)))))
+
 (defn origin [document [kind id]]
   (if (= :nodes kind) (get-in document [:nodes id :pos])
     (let [[a b] (m/ends (get-in document [:bonds id]))]
