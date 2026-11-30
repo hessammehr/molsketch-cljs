@@ -104,6 +104,8 @@ The duplicated-mol-data files come from copying and pasting two annotated molecu
 
 The direct-curved-reaction control comes from two drags between ring interiors and a move of the final product. Both ChemDraw 18 re-saves retain the visible curves and introduce an extra step record. Molsketch opens the two authored steps with their shared intermediate. The independent ChemDraw SVG records both shafts and their two filled heads.
 
+The acyclic-curved-route control links ethanol, acetaldehyde and acetic acid in two drags across the gaps. Both arrows follow the shared intermediate. The render records the circular and Bézier shafts and their clearance around the oxygen labels after undoing the move.
+
 The clear-linked-bend control comes from bending the first arrow of a two-step route away from a nearby ring. The standalone walkthrough exercises the blocked bend and modifier override before committing the clear curve. The second arrow and all four molecules retain their positions in the independent ChemDraw SVG.
 
 The wide-wavy-isotope control comes from a short bond edited in the standalone bond inspector. The wave fits between HO and the nitrogen-15 label. Both ChemDraw 18 re-saves retain the bond display and its local dimensions. The native SVG shows ChemDraw's single lobe. Inkscape retains the vector wave and both editable text labels. WordCraft renders the EMF and keeps its bytes intact in DOCX.

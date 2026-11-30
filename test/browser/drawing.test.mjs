@@ -56528,6 +56528,128 @@ test("join two existing reaction schemes with a drawn arrow or an open tip", asy
   }
 });
 
+test("link curved steps through the gaps between acyclic molecules", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const reactant = canvas.locator('[data-arrow-participant="reactant"]');
+  const product = canvas.locator('[data-arrow-participant="product"]');
+  const save = format => saveChainFixture(page, tools, "acyclic-curved-route", format);
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  const bond = async (from, to) => {
+    await tool("Bond");
+    await drag(from, to);
+  };
+  const bondEnds = index => canvas.locator("[data-bond]").nth(index).locator("line").first().evaluate(line =>
+    ["1", "2"].map(end => {
+      const point = new DOMPoint(line[`x${end}`].baseVal.value, line[`y${end}`].baseVal.value)
+        .matrixTransform(line.getScreenCTM());
+      return [point.x, point.y];
+    }));
+  const atomO = async index => {
+    const [, end] = await bondEnds(index);
+    await page.mouse.move(...end);
+    await canvas.press("o");
+  };
+  for (const x of [120, 465, 810]) {
+    await bond([x, 300], [x + 36, 300]);
+    await bond([x + 36, 300], [x + 54, 269]);
+  }
+  await bond([846, 300], [864, 331]);
+  await countBonds(7);
+  await tool("Select");
+  for (const index of [1, 3, 5, 6]) await atomO(index);
+  for (const index of [3, 5]) {
+    const [[x, y], [u, v]] = await bondEnds(index);
+    await page.mouse.move((x + u) / 2, (y + v) / 2);
+    await canvas.press("2");
+    await canvas.locator("[data-bond]").nth(index).locator("line").nth(1).waitFor({ state: "attached" });
+  }
+  const stationary = await lineGeometry(canvas);
+  const expected = "CCO>>CC=O\nCC=O>>CC(=O)O";
+  assert.deepEqual((await identity()).split(".").sort(), ["CC(=O)O", "CC=O", "CCO"]);
+
+  const aim = async (from, to) => {
+    await page.mouse.move(...await point(from));
+    await page.mouse.down();
+    await page.mouse.move(...await point(to), { steps: 6 });
+  };
+  const linkedPreview = async () => {
+    await reactant.waitFor();
+    await product.waitFor();
+    await status.getByText(/Release to link this reaction step/).waitFor();
+  };
+  await arrowStyle(tools, "Curved arrow");
+  // The same drag can finish on the atom itself to attach a mechanism arrow.
+  await aim([202, 294], [465, 300]);
+  await canvas.locator('[data-curve-contact="true"]').waitFor();
+  assert.equal(await product.count(), 0);
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await shafts.first().waitFor({ state: "detached" });
+
+  await aim([202, 294], [450, 294]);
+  await linkedPreview();
+  await page.keyboard.down("ControlOrMeta");
+  await reactant.waitFor({ state: "detached" });
+  await page.keyboard.up("ControlOrMeta");
+  await linkedPreview();
+  await canvas.press("Escape");
+  await page.mouse.up();
+  await shafts.first().waitFor({ state: "detached" });
+
+  await aim([202, 294], [450, 294]);
+  await linkedPreview();
+  await page.mouse.up();
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  await arrowStyle(tools, "Bézier arrow");
+  await aim([547, 294], [795, 294]);
+  await linkedPreview();
+  await screenshot(page, "acyclic-curved-route-preview.png");
+  await page.mouse.up();
+  await shafts.nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), stationary);
+  assert.equal(await identity(), expected);
+  await canvas.press("ControlOrMeta+z");
+  await shafts.nth(1).waitFor({ state: "detached" });
+  assert.equal(await identity(), "CCO>>CC=O\nCC(=O)O");
+  await canvas.press("ControlOrMeta+Shift+z");
+  assert.equal(await identity(), expected);
+
+  const paths = () => shafts.evaluateAll(items => items.map(path => path.getAttribute("d")));
+  const original = await paths();
+  await tool("Select");
+  const [[x, y], [u, v]] = await bondEnds(2);
+  const grip = [(x + u) / 2, (y + v) / 2];
+  await page.mouse.dblclick(...grip);
+  await canvas.locator("[data-transform-frame]").waitFor();
+  await page.mouse.move(...grip);
+  await page.mouse.down();
+  await page.mouse.move(grip[0], grip[1] + 84, { steps: 5 });
+  await page.mouse.up();
+  const moved = await paths();
+  assert.equal(moved.length, 2);
+  assert.ok(moved.every((path, index) => path !== original[index]), "both curves follow the shared intermediate");
+  assert.equal(await identity(), expected);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await paths(), original);
+  assert.deepEqual(await lineGeometry(canvas), stationary);
+
+  const native = await save("cdxml");
+  const xml = new DOMParser().parseFromString(native.buffer.toString(), "application/xml");
+  const [first, second] = Array.from(xml.getElementsByTagName("step"));
+  assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
+  for (const source of [await save("svg"), await save("cdx"), native]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(7);
+    assert.equal(await shafts.count(), 2);
+    assert.equal(await identity(), expected);
+  }
+});
+
 test("draw a two-step curved reaction by dragging between ring interiors", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

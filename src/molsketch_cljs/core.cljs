@@ -5246,7 +5246,7 @@
                reaction-link "Release to link this reaction step · Alt draws freely"
                (and reaction-context
                     (editor/curved-arrow-tool? state)
-                    (get-in state [:pointer-modifiers :align])) "Drawing freely · Release ⌘/Ctrl to link rings"
+                    (get-in state [:pointer-modifiers :align])) "Drawing freely · Release ⌘/Ctrl to link molecules"
                (and reaction-context (get-in state [:pointer-modifiers :alt])) "Drawing freely · Release Alt to link molecules"
                (and (not (editor/curved-arrow-tool? state)) (= :retrosynthetic (:arrow-style state)))
                "Drag from target to precursor · Alt draws freely"
@@ -5254,9 +5254,11 @@
                                  "Drag from this ring to link its end · Alt draws freely"
                                  "Drag from this molecule to link its end · Alt draws freely")
                (and (:arrow-placement state) (editor/curved-arrow-tool? state))
-               "Click to place the curve · Drag to set its reach"
+               (if (reactions/participant-arrow-types (:arrow-style state))
+                 "Click to place the curve · Drag between molecules to link"
+                 "Click to place the curve · Drag to set its reach")
                (and (editor/curved-arrow-tool? state) (reactions/participant-arrow-types (:arrow-style state)))
-               "Drag from or to a ring interior to link · Point at an atom or bond for a mechanism arrow"
+               "Drag between molecules or from inside a ring to link · Alt draws freely"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (reactions/participant-arrow-types (:arrow-style state :normal))
                "Click for a horizontal arrow · Drag from or to a molecule to link · Alt draws freely"

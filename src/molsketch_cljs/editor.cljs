@@ -4000,19 +4000,16 @@
                          (if curved?
                            (curve-reaction-participant base end zoom arrow-type)
                            (reaction-geometry/participant base (reaction-target base end zoom))))
-        link (when linking?
-               (let [[source product] (cond
-                                        curved? [reaction-source picked-product]
-                                        (or reaction-source picked-product)
+        mechanism-end? (and linking? curved? (= :normal arrow-type) (nil? picked-product)
+                             (curve-contact base end zoom arrow-type))
+        link (when (and linking? (not mechanism-end?))
+               (let [[source product] (if (or reaction-source picked-product)
                                         [(or reaction-source (inferred-participant base @reaction-context start end))
                                          (or picked-product (inferred-participant base @reaction-context end start))]
-                                        :else (inferred-gap-pair base @reaction-context start end))
-                     complete? (and source product)
-                     mechanism-end? (and source curved? (= :normal arrow-type) (nil? picked-product)
-                                         (curve-contact base end zoom arrow-type))]
+                                        (inferred-gap-pair base @reaction-context start end))
+                     complete? (and source product)]
                  ;; A single assignment requires an explicit pick. Preserve the existing inference for a complete step.
-                 (when (and (not= source product) (or complete? reaction-source picked-product)
-                            (not mechanism-end?))
+                 (when (and (not= source product) (or complete? reaction-source picked-product))
                    (let [span (cond-> arrow (and source (not product)) (assoc :to drawn-end))
                          shaped (shape-arrow-brush state span bezier?)]
                      (reaction-edit/preview-direct-link base @reaction-context id shaped
