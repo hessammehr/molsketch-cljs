@@ -1517,6 +1517,17 @@
     (is (< 0.5 zoom 0.6))
     (is (= [130 32] (e/view-point view [140 18])))))
 
+(deftest fitting-beside-an-overlay-keeps-as-much-zoom-as-possible
+  (let [bounds [0 0 150 135]
+        size [280 93]
+        regular (e/fitted-view bounds size)
+        clear (e/fitted-views-beside-control bounds size regular [162 35])
+        wide (e/fitted-views-beside-control bounds size regular [266 35])]
+    (is (= (:zoom regular) (:zoom (first clear))))
+    (is (< (:zoom (first wide)) (:zoom regular)))
+    (is (every? #(<= 0 (:zoom %) (:zoom regular)) (concat clear wide)))
+    (is (empty? (e/fitted-views-beside-control bounds size regular size)))))
+
 (deftest framing-exact-spacing-respects-the-original-and-manual-views
   (let [base (-> (assoc m/blank :nodes {1 {:pos [20 20]} 2 {:pos [30 20]}
                                       3 {:pos [20 42]} 4 {:pos [30 42]}})

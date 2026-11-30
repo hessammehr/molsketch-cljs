@@ -55,6 +55,30 @@
                    (/ (available height) (max 40 (- bottom top))))]
     (centered-view [(/ (+ left right) 2) (/ (+ top bottom) 2)] zoom size)))
 
+(defn fitted-views-beside-control
+  "Try each side of a floating control, keeping the fitted zoom if there is room."
+  [[left top right bottom :as bounds] [width height :as size] {:keys [zoom]} [control-width control-height]]
+  (let [margin 6
+        clearance 8
+        horizontal (+ margin control-width clearance)
+        vertical (+ margin control-height clearance)
+        edge-x (- width margin)
+        edge-y (- height margin)
+        areas [[margin vertical edge-x edge-y]
+               [margin margin edge-x (- height vertical)]
+               [margin margin (- width horizontal) edge-y]
+               [horizontal margin edge-x edge-y]]
+        [x y] (v/box-center bounds)
+        centre (v/scale size 0.5)]
+    (map second
+         (sort-by first
+                  (for [[l t r b :as area] areas
+                        :let [w (- r l) h (- b t)] :when (and (pos? w) (pos? h))
+                        :let [scale (min zoom (/ w (max 1 (- right left))) (/ h (max 1 (- bottom top))))
+                              [screen-x screen-y :as position] (v/box-center area)]]
+                    [[(- scale) (v/distance-squared centre position)]
+                     {:zoom scale :x (- x (/ screen-x scale)) :y (- y (/ screen-y scale))}])))))
+
 (defn- reveal-padding [[width height]]
   (min 18 (/ (min width height) 4)))
 

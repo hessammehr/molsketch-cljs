@@ -197,16 +197,41 @@
 (defn- arrange! [{:keys [app-state svg-element]} operation argument]
   (swap! app-state #(editor/arrange-selection (measure-viewport % @svg-element) operation argument)))
 
+(declare inline-control-boxes screen-ink-box)
+
+(defn- floating-selection-box [svg]
+  (when-let [bar (some-> svg .-parentElement (.querySelector ".selection-toolbar"))]
+    (let [left (.-offsetLeft bar) top (.-offsetTop bar)
+          width (.-offsetWidth bar) height (.-offsetHeight bar)]
+      (when (and (pos? width) (pos? height))
+        [left top (+ left width) (+ top height)]))))
+
 (defn- fit-items! [{:keys [app-state svg-element]} state items]
-  (let [bounds (arrange/selection-bounds (editor/document state) items)
-        measure! (fn [fit-bounds]
-                   (flushSync (fn []
-                                (swap! app-state measure-viewport @svg-element fit-bounds)
-                                (r/flush))))]
+  (let [document (editor/document state)
+        bounds (arrange/selection-bounds document items)
+        apply! (fn [update!]
+                 (flushSync (fn []
+                              (swap! app-state update!)
+                              (r/flush))))]
     ;; Commit the current pane's toolbar and footer layout before reading the
     ;; drawing area. The previous chrome may still wrap during a host resize.
-    (measure! nil)
-    (measure! bounds)))
+    (apply! #(measure-viewport % @svg-element))
+    (apply! #(measure-viewport % @svg-element bounds))
+    (let [{:keys [size view]} @app-state]
+      (when bounds
+        (when-let [[left top right bottom :as bar] (floating-selection-box @svg-element)]
+          (let [ink (filterv #(v/boxes-intersect? bounds %) (inline-control-boxes document nil))
+                overlaps? (fn [view control]
+                            (and control (some #(v/boxes-intersect? control (screen-ink-box view %)) ink)))
+                place! (fn [camera] (apply! #(update-viewport % @svg-element camera size)))]
+            (when (overlaps? view bar)
+              ;; The toolbar can reflow once the drawing moves. Use the first
+              ;; clear view in order of zoom, with no intermediate paint.
+              (when-not (some (fn [camera]
+                                (place! camera)
+                                (not (overlaps? camera (floating-selection-box @svg-element))))
+                              (editor/fitted-views-beside-control bounds size view [(- right left) (- bottom top)]))
+                (place! view)))))))))
 
 (defn fit! [{:keys [app-state] :as session} & [selection?]]
   (let [state @app-state

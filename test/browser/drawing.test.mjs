@@ -331,6 +331,18 @@ test("fit the filled-ring toolbar to its controls at desktop and narrow widths",
   assert.equal(await canvas.locator("[data-ring-fill]").getAttribute("fill"), "#F5E7DE");
 });
 
+async function fittedArtworkIsClear(canvas) {
+  return canvas.evaluate(svg => {
+    const artwork = svg.querySelector("[shape-rendering=geometricPrecision]").getBoundingClientRect();
+    const toolbar = svg.parentElement.querySelector(".selection-toolbar").getBoundingClientRect();
+    const pane = svg.getBoundingClientRect();
+    const fits = artwork.left >= pane.left && artwork.right <= pane.right &&
+      artwork.top >= pane.top && artwork.bottom <= pane.bottom;
+    return fits && (artwork.left >= toolbar.right || artwork.right <= toolbar.left ||
+      artwork.top >= toolbar.bottom || artwork.bottom <= toolbar.top);
+  });
+}
+
 test("keep every action on a mixed selection reachable without scrolling the toolbar", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 900, height: 650 } });
   const name = "specimen-resaved.cdxml";
@@ -365,16 +377,41 @@ test("keep every action on a mixed selection reachable without scrolling the too
     assert.ok(layout.count >= 10);
     assert.equal(layout.overflow, 0, `All controls fit at ${width} × ${height}`);
     assert.deepEqual(layout.hidden, []);
-    if (height === 184) assert.ok((await toolbar.boundingBox()).height < 40, "Leave room to see the fitted drawing");
+    if (height === 184) {
+      assert.ok((await toolbar.boundingBox()).height < 40, "Leave room to see the fitted drawing");
+      assert.ok(await fittedArtworkIsClear(canvas), "The fitted specimen clears the compact row");
+    }
     await screenshot(page, `mixed-selection-${width}x${height}.png`);
   }
   await chooseArrangement(page, "Fit selection");
+  assert.ok(await fittedArtworkIsClear(canvas), "Fitting the selection also clears the row");
   assert.deepEqual(await lineGeometry(canvas), geometry);
   const saved = await saveChainFixture(page, tools, "mixed-selection-toolbar", "svg", true);
   await file.click();
   await tools.locator("input[type=file]").setInputFiles(saved);
   await countBonds(121);
   await page.getByRole("status").getByText("Opened " + saved.name, { exact: false }).waitFor();
+});
+
+test("fit a narrow molecule beside the toolbar in a shallow pane at the original zoom", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 280, height: 184 } });
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/transfer/standalone-ecdysteroid.cdxml"));
+  await countBonds(37);
+  const fit = page.getByRole("button", { name: "Fit drawing in canvas", exact: true });
+  await fit.click();
+  const [zoom] = await canvasMatrix(canvas);
+  const geometry = await lineGeometry(canvas);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Select all");
+  await chooseArrangement(page, "Fit selection");
+  assert.ok(await fittedArtworkIsClear(canvas));
+  const fitted = await canvasMatrix(canvas);
+  near(fitted[0], zoom, 0.00001);
+  await canvas.press("Shift+f");
+  assert.deepEqual(await canvasMatrix(canvas), fitted);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await screenshot(page, "fit-ecdysteroid-beside-toolbar.png");
 });
 
 test("keep neighbouring ring interiors selectable in compact panes", async t => {
