@@ -1338,6 +1338,29 @@
     (is (not (polygon/padded-overlap? neighbours bars 0.08))
         (str wedge " with " hash " at " angle "°, rotated " rotation "°"))))
 
+(deftest a-hashed-wedge-keeps-separate-bars-beside-multiple-strokes-and-hollow-wedges
+  (doseq [neighbor [{:order 2 :double-side 0} {:order 2 :double-side -1}
+                    {:order 2 :double-side 1} {:order 3} {:display :hollow-end}]
+          hash [:hash :hash-end]
+          angle [30 -30 60 -60]
+          rotation [0 71 183]
+          :let [centre [32 32]
+                point (fn [degrees length]
+                        (v/translate centre (v/rotate-degrees [length 0] (+ rotation degrees))))
+                document (-> (assoc m/blank :nodes {1 {:pos centre} 2 {:pos (point 0 14.4)}
+                                                    3 {:pos (point angle 18)} 4 {:pos (point 205 14.4)}})
+                             (m/connect 1 2 neighbor)
+                             (m/connect 1 3 {:display hash})
+                             (m/connect 1 4))
+                bars (rendered-polygons document 6)
+                outlines (map second (mapcat #(crossings/ink % true)
+                                             (drawing/bond-primitives (drawing/bond document 5))))
+                description (str neighbor " with " hash " at " angle "°, rotated " rotation "°")]]
+    (is (<= 3 (count bars)) description)
+    (is (not-any? #(polygon/padded-overlap? [%] bars 0.07) outlines) description)
+    (let [pitches (map (fn [[a b]] (v/distance (first a) (first b))) (partition 2 1 bars))]
+      (is (every? #(< (abs (- (first pitches) %)) 1e-8) pitches) description))))
+
 (deftest a-native-shallow-junction-reopens-with-distinct-hash-bars
   (let [root "test/fixtures/native/mixed-wedge-hash-junction"
         document (-> (fs/readFileSync (str root ".cdx")) cdx/read chemdraw/read)

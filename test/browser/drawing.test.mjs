@@ -32024,6 +32024,69 @@ test("drag new alkyne and allene bonds straight with an Option override", async 
   }
 });
 
+test("keep hash bars clear while moving a neighbouring double stroke", async t => {
+  const { page, tools, canvas, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(8);
+  };
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/separate-hash-junctions.cdxml"));
+  const bars = canvas.locator('[data-bond="9"] > polygon');
+  const barPoints = () => bars.evaluateAll(items => items.map(mark => Array.from(mark.points, p => [p.x, p.y])));
+  const double = canvas.locator('[data-bond="8"] > line');
+  const countBars = count => page.waitForFunction(n =>
+    document.querySelectorAll('svg.canvas [data-bond="9"] > polygon').length === n, count);
+  const topEdge = () => double.evaluateAll(lines => Math.min(...lines.map(line =>
+    line.y1.baseVal.value - Number(line.getAttribute("stroke-width")) / 2)));
+  await countBars(7);
+  const original = await barPoints();
+  const geometry = await lineGeometry(canvas, ["8"]);
+  const lastBarEdge = await bars.evaluateAll(items => Math.max(...items.flatMap(mark =>
+    Array.from(mark.points, point => point.y))));
+  assert.ok(await topEdge() - lastBarEdge >= 0.07);
+  const otherHashes = () => canvas.locator('[data-bond="19"] > polygon, [data-bond="29"] > polygon')
+    .evaluateAll(items => items.map(mark => mark.getAttribute("points")));
+  const fixed = await otherHashes();
+  await screenshot(page, "separate-hash-junctions.png");
+
+  const site = await double.first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2, line.y1.baseVal.value)
+      .matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...site);
+  await canvas.press("r");
+  await countBars(8);
+  const shifted = await barPoints();
+  assert.notDeepEqual(shifted, original);
+  assert.deepEqual(await otherHashes(), fixed);
+  await canvas.press("ControlOrMeta+z");
+  await countBars(7);
+  assert.deepEqual(await barPoints(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await countBars(8);
+  assert.deepEqual(await barPoints(), shifted);
+  await canvas.press("ControlOrMeta+z");
+  await countBars(7);
+
+  const save = format => saveChainFixture(page, tools, "separate-hash-junctions", format);
+  const identity = () => save("smiles").then(file => file.buffer.toString().trim());
+  const expected = "C#CC.C=C(C)C.CC(C)C";
+  assert.equal(await identity(), expected);
+  for (const source of [await save("svg"), await save("cdx"), await save("cdxml")]) {
+    await open(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBars(7);
+    assert.deepEqual(await lineGeometry(canvas, ["8"]), geometry);
+    (await barPoints()).forEach((bar, i) => bar.forEach((point, j) =>
+      point.forEach((value, axis) => near(value, original[i][j][axis], 0.00005))));
+    assert.equal(await identity(), expected);
+  }
+});
+
 test("join both ends of solid wedges to the middle stroke of a triple bond", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const save = format => saveChainFixture(page, tools, "wedge-alkyne-junctions", format);

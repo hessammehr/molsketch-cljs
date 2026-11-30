@@ -1200,6 +1200,36 @@
         (reduce max spacing clearance))
       0)))
 
+(declare bond-strokes bond-primitives)
+
+(defn- hash-junction-ink [document end opposite padding]
+  (for [bond (painted-incident-bonds document end)
+        :let [display (:display bond :solid)]
+        :when (and (not ((:nodes bond) opposite))
+                   (or (hollow-wedges display)
+                       (and (> (bond-draw-order bond) 1) (#{:solid :bold :dash} display))))
+        primitive (bond-primitives (bond-strokes document nil bond))
+        [paint outline] (crossings/ink primitive true)
+        :let [[l t r b] (v/points-box outline)]
+        :when (and paint (not= "none" paint) l)]
+    {:outline outline :box (v/segment-box [[l t] [r b]] padding)}))
+
+(defn- separate-hash-bars [document narrow wide width bars]
+  (let [padding (* 0.1 width)
+        obstacles (into (vec (hash-junction-ink document narrow wide padding))
+                        (hash-junction-ink document wide narrow padding))]
+    (if (empty? obstacles) bars
+      (let [clear? (fn [bar]
+                     (let [box (v/points-box bar)]
+                       (not-any? (fn [{outline :outline bounds :box}]
+                                   (and (v/boxes-intersect? box bounds)
+                                        (polygon/padded-overlap? [outline] [bar] padding)))
+                                 obstacles)))
+            runs (partition-by first (map (juxt clear? identity) bars))
+            ;; Use a continuous part of the taper so the visible bars keep their pitch.
+            best (first (sort-by (comp - count) (filter ffirst runs)))]
+        (if (seq best) (mapv second best) bars)))))
+
 (defn stereo-outline [document display narrow wide p q s]
   (let [length (v/distance p q)
         [dx dy :as axis] (v/normalize (v/displacement p q) 1)
@@ -1244,11 +1274,12 @@
               first-bar (if (and (zero? intervals) (= :hash display)) (- end thickness) start)
               half-width (fn [x] (+ inner (* (- outer inner) (/ (- x start) span))))]
           (when (pos? thickness)
-            (mapv (fn [i]
-                    (let [a (+ first-bar (* i pitch))
-                          b (+ a thickness) w1 (half-width a) w2 (half-width b)]
-                      [(point a (- w1)) (point b (- w2)) (point b w2) (point a w1)]))
-                  (range (inc intervals)))))))))
+            (let [bars (mapv (fn [i]
+                               (let [a (+ first-bar (* i pitch))
+                                     b (+ a thickness) w1 (half-width a) w2 (half-width b)]
+                                 [(point a (- w1)) (point b (- w2)) (point b w2) (point a w1)]))
+                             (range (inc intervals)))]
+              (separate-hash-bars document narrow wide (:line-width s) bars))))))))
 
 (defn- stereo-primitives [document bond p q s attrs]
   (let [[a b] (m/ends bond)
