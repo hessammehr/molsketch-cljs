@@ -3620,8 +3620,9 @@
     (when-not (and target (.contains menu target))
       (set! (.-open menu) false))))
 
-(defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog? pressed aria-label shortcut]}]]
+(defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog? pressed aria-label shortcut drag-start drag-end]}]]
   [:button {:type "button" :disabled (boolean disabled) :title title :aria-label aria-label :aria-pressed pressed
+            :draggable (when drag-start true) :on-drag-start drag-start :on-drag-end drag-end
             :on-click (fn [event]
                         (command-menu/close! (.closest (.-currentTarget event) "details.toolbox-menu"))
                         (run)
@@ -3875,6 +3876,54 @@
      ^{:key format}
      [menu-action session label #(copy! session format selection?)])])
 
+(defn- svg-drag-action [{:keys [app-state] :as session} selection? action save]
+  (r/with-let [prepared (volatile! nil)]
+    (let [matches? (fn [{:keys [base selected]}]
+                     (let [state @app-state]
+                       (and (identical? base (editor/document state))
+                            (= selected (when selection? (:selection state))))))
+          start! (fn [event]
+                   (let [state @app-state
+                         base (editor/document state)
+                         selected (when selection? (:selection state))
+                         scoped (when-not (and selection? (empty? selected))
+                                  (if selection? (m/copy-document base selected) base))
+                         prepare #(svg/prepare-drawing % (drawing/export-frame %))]
+                     (try
+                       (if-let [data (and scoped (.-dataTransfer event))]
+                         (let [cached (when (and @prepared (matches? @prepared)) @prepared)
+                               result (or (:result cached)
+                                          (if (analysis/pending? scoped)
+                                            (.then (analysis/await-pending scoped) prepare)
+                                            (prepare scoped)))]
+                           (if (map? result)
+                             (do (transfer/drag-svg! data (:source result))
+                                 (when-let [warning (first (:warnings result))] (message! session warning)))
+                             (do (.preventDefault event)
+                                 (when-not cached
+                                   (let [request {:base base :selected selected :result result}]
+                                     (vreset! prepared request)
+                                     (message! session "Preparing SVG for dragging…")
+                                     (.then result
+                                            #(when (identical? request @prepared)
+                                               (vreset! prepared (assoc request :result %))
+                                               (when (matches? request) (message! session "SVG ready. Drag it again.")))
+                                            #(when (identical? request @prepared)
+                                               (vreset! prepared nil)
+                                               (when (matches? request)
+                                                 (transfer-failed! session base "SVG drag failed: " %)))))))))
+                         (.preventDefault event))
+                       (catch :default error
+                         (.preventDefault event)
+                         (transfer-failed! session base "SVG drag failed: " error)))))]
+      [menu-action session "SVG" save
+       {:aria-label action :title "Click to save SVG · Drag to a browser editor"
+        :drag-start start!
+        :drag-end (fn [event]
+                    (when-let [menu (.closest (.-currentTarget event) "details.file-menu")]
+                      (set! (.-open menu) false)))}])
+    (finally (vreset! prepared nil))))
+
 (defn- save-submenu [{:keys [app-state] :as session} selection?]
   (let [chemdraw-stereobonds? (:chemdraw-stereobonds? @app-state)
         save (fn [format]
@@ -3887,8 +3936,10 @@
                           :pdf (if selection? "Print selection / PDF" "Print / PDF")
                           (str (if selection? "Save selection as " "Save ") label))]]
        ^{:key format}
-       [menu-action session label #(save format)
-        {:aria-label action :title (when (and (= :native format) (not selection?)) "Save editable drawing (⌘/Ctrl-S)")}])]))
+       (if (= format :svg)
+         [svg-drag-action session selection? action #(save :svg)]
+         [menu-action session label #(save format)
+          {:aria-label action :title (when (and (= :native format) (not selection?)) "Save editable drawing (⌘/Ctrl-S)")}]))]))
 
 (defn file-menu [{:keys [app-state svg-element] :as session}]
   (r/with-let [hover (volatile! nil)]

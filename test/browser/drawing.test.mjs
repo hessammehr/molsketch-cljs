@@ -20036,6 +20036,98 @@ test("aim a free arrow endpoint with the same angle stops as a new arrow", async
     document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, original);
 });
 
+test("drag a selected molecule as an editable SVG from its save row", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const reactant = [300, 310], product = [625, 310];
+  await tool("Benzene");
+  await click(...reactant);
+  await tool("Ring");
+  await click(...product);
+  await countBonds(12);
+  await tool("Arrow");
+  await page.mouse.move(...await point(reactant));
+  await page.mouse.down();
+  await page.mouse.move(...await point(product), { steps: 8 });
+  await page.getByRole("status").getByText(/Release to link this reaction step/).waitFor();
+  await page.mouse.up();
+  await tool("Select");
+  await click(...reactant);
+
+  const expected = await saveChainFixture(page, tools, "selected-drag-control", "svg", true);
+  await tools.getByLabel("File", { exact: true }).click();
+  await openFileSubmenu(tools, "Save selection");
+  const row = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
+  assert.equal(await row.getAttribute("draggable"), "true");
+  const captured = await canvas.evaluateHandle(element => {
+    const transfer = {};
+    element.addEventListener("drop", event => {
+      transfer.svg = event.dataTransfer.getData("image/svg+xml");
+      transfer.url = event.dataTransfer.getData("text/uri-list") || event.dataTransfer.getData("text/plain");
+    }, { once: true });
+    return transfer;
+  });
+  await row.dragTo(canvas, { targetPosition: { x: 900, y: 530 } });
+  await countBonds(18);
+  const data = await captured.jsonValue();
+  await captured.dispose();
+  assert.equal(data.svg, expected.buffer.toString());
+  assert.match(data.url, /^data:image\/svg\+xml;base64,/);
+  assert.equal(Buffer.from(data.url.split(",", 2)[1], "base64").toString(), data.svg);
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await writeFile(resolve(folder, "selected-molecule-from-drag.svg"), data.svg);
+  const newSelection = await saveChainFixture(page, tools, "selected-drag-reopen", "smiles", true);
+  assert.equal(newSelection.buffer.toString().trim(), "c1ccccc1");
+  const whole = await saveChainFixture(page, tools, "selected-drag-reaction", "smiles");
+  assert.equal(whole.buffer.toString().trim(), "c1ccccc1>>C1CCCCC1\nc1ccccc1");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+});
+
+test("prepare portable SVG artwork for dragging and refresh it after an edit", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const webp = await readFile(new URL("../fixtures/transfer/transparent-artwork.webp", import.meta.url));
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "drag-artwork.webp", mimeType: "image/webp", buffer: webp,
+  });
+  await status.getByText(/Opened drag-artwork.webp/).waitFor();
+  await canvas.locator("image[data-raster-artwork]").waitFor();
+  const row = tools.getByRole("button", { name: "Save SVG", exact: true });
+  const begin = () => row.evaluate(button => {
+    const dataTransfer = new DataTransfer();
+    const event = new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer });
+    button.dispatchEvent(event);
+    return { blocked: event.defaultPrevented, svg: dataTransfer.getData("image/svg+xml") };
+  });
+  const open = async () => {
+    await file.click();
+    await openFileSubmenu(tools, "Save");
+  };
+  await open();
+  assert.deepEqual(await begin(), { blocked: true, svg: "" });
+  await status.getByText("SVG ready. Drag it again.", { exact: true }).waitFor();
+  const first = await begin();
+  const parse = source => new DOMParser().parseFromString(source, "application/xml");
+  const firstDoc = parse(first.svg);
+  assert.equal(first.blocked, false);
+  assert.match(firstDoc.getElementsByTagName("image")[0].getAttribute("xlink:href"), /^data:image\/png;base64,/);
+  assert.ok(firstDoc.getElementById("molsketch").textContent.includes(webp.toString("base64")));
+  await canvas.press("Escape");
+  await tool("Benzene");
+  await click(250, 240);
+  await countBonds(6);
+  await open();
+  // The row still exists. Its former payload belongs to the drawing before the ring.
+  assert.deepEqual(await begin(), { blocked: true, svg: "" });
+  await status.getByText("SVG ready. Drag it again.", { exact: true }).waitFor();
+  const second = await begin();
+  assert.equal(second.blocked, false);
+  assert.ok(second.svg.includes("data-bond="));
+  assert.notEqual(second.svg, first.svg);
+});
+
 test("File groups clipboard and export commands in keyboard-accessible submenus", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

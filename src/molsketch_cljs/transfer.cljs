@@ -36,6 +36,13 @@
     (.click a)
     (js/setTimeout #(.revokeObjectURL js/URL url) 10000)))
 
+(defn drag-svg! [data source]
+  (let [url (svg/data-url source)]
+    (set! (.-effectAllowed data) "copy")
+    (.setData data "image/svg+xml" source)
+    (.setData data "text/uri-list" url)
+    (.setData data "text/plain" url)))
+
 (defn read-smiles-input [lines style link-steps?]
   (let [read-line #(-> (reaction-smiles/read-record % style) (.then (fn [fragment] (m/with-import-style-mode fragment :generated))))]
     (-> (js/Promise.all (into-array (map read-line lines)))
