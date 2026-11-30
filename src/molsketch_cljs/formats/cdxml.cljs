@@ -3,28 +3,9 @@
             [clojure.set :as set]
             [molsketch-cljs.captions :as captions]
             [molsketch-cljs.formats.cdx :as cdx]
-            [molsketch-cljs.formats.cdx-anchors :as anchors]
-            [molsketch-cljs.formats.cdx-arc :as arc]
-            [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
-            [molsketch-cljs.formats.cdx-artwork-layers :as artwork-layers]
-            [molsketch-cljs.formats.cdx-aromatic :as aromatic]
-            [molsketch-cljs.formats.cdx-aromatic-artwork :as aromatic-artwork]
-            [molsketch-cljs.formats.cdx-bold-stroke :as bold-stroke]
-            [molsketch-cljs.formats.cdx-bond-display :as bond-display]
-            [molsketch-cljs.formats.cdx-brackets :as bracket-format]
-            [molsketch-cljs.formats.cdx-coordinate-width :as coordinate-width]
-            [molsketch-cljs.formats.cdx-double-position :as double-position]
-            [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
-            [molsketch-cljs.formats.cdx-label-margins :as label-margins]
             [molsketch-cljs.formats.cdx-literal-labels :as literal-labels]
-            [molsketch-cljs.formats.cdx-mol-data :as mol-data]
-            [molsketch-cljs.formats.cdx-reaction-chords :as chords]
-            [molsketch-cljs.formats.cdx-reactions :as reactions]
             [molsketch-cljs.formats.cdx-source :as source-tree]
-            [molsketch-cljs.formats.cdx-spacing :as spacing]
-            [molsketch-cljs.formats.cdx-stereo :as stereo]
-            [molsketch-cljs.formats.cdx-symbols :as symbols]
             [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml-schema :as schema]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
@@ -125,32 +106,7 @@
                                 (fn [props name value]
                                   (if-let [entry (when-not (and (= "Closed" name) (= "curve" (:name node)) (contains? attrs "CurveSpacing"))
                                                    (get schema/by-name name))]
-                                    (try (if-let [encoded (if (and (= "objecttag" (:name node)) (= "Name" name)
-                                                                  (or (#{"enhancedstereo" "stereo"} value)
-                                                                      (chemdraw/native-repeat-tag-names value)
-                                                                      (= symbols/overall-charge-name value)
-                                                                      (text/wrap-tag-name? value)
-                                                                      (symbols/circle-tag-name? value)
-                                                                      (symbols/triplet-tag-name? value)
-                                                                      (anchors/tag-name? value)
-                                                                      (mol-data/tag-name? value)
-                                                                      (arc/tag-name? value)
-                                                                      (arrow-curves/tag-name? value)
-                                                                      (artwork-layers/tag-name? value)
-                                                                      (aromatic/tag-name? value)
-                                                                      (aromatic-artwork/tag-name? value)
-                                                                      (bold-stroke/tag-name? value)
-                                                                      (bond-display/tag-name? value)
-                                                                      (double-position/tag-name? value)
-                                                                      (bracket-format/tag-name? value)
-                                                                      (coordinate-width/tag-name? value)
-                                                                      (layout/tag-name? value)
-                                                                      (labels/tag-name? value)
-                                                                      (literal-labels/tag-name? value)
-                                                                      (label-margins/tag-name? value)
-                                                                      (spacing/tag-name? value)
-                                                                      (chords/tag-name? value)
-                                                                      (reactions/tag-name? value)))
+                                    (try (if-let [encoded (if (and (= "objecttag" (:name node)) (= "Name" name))
                                                            (text/utf8 value)
                                                            (schema/encode entry value))]
                                            (assoc props (first entry) encoded) props)
@@ -275,33 +231,8 @@
                           (if-let [data (get properties tag)]
                             (assoc attrs name (cond
                                                 (= 0xa2a tag) (chemdraw/repeat-label object (chemdraw/font-table tree))
-                                                (and (= 0x8 tag) (= 0x8011 (:tag object))
-                                                     (or (stereo/marker? object) (stereo/descriptor? object)
-                                                         (= data chemdraw/bracket-tag-name) (= data chemdraw/repeat-pattern-tag-name)
-                                                         (= data symbols/overall-charge-bytes)
-                                                         (text/wrap-tag-bytes? data)
-                                                         (symbols/circle-tag-bytes? data)
-                                                         (symbols/triplet-tag-bytes? data)
-                                                         (anchors/tag-bytes? data)
-                                                         (mol-data/tag-bytes? data)
-                                                         (arc/tag-bytes? data)
-                                                         (arrow-curves/tag-bytes? data)
-                                                         (artwork-layers/tag-bytes? data)
-                                                         (aromatic/tag-bytes? data)
-                                                         (aromatic-artwork/tag-bytes? data)
-                                                         (bold-stroke/tag-bytes? data)
-                                                         (bond-display/tag-bytes? data)
-                                                         (double-position/tag-bytes? data)
-                                                         (bracket-format/tag-bytes? data)
-                                                         (coordinate-width/tag-bytes? data)
-                                                         (layout/tag-bytes? data)
-                                                         (labels/tag-bytes? data)
-                                                         (literal-labels/tag-bytes? data)
-                                                         (label-margins/tag-bytes? data)
-                                                         (spacing/tag-bytes? data)
-                                                         (chords/tag-bytes? data)
-                                                         (reactions/tag-bytes? data)))
-                                                (text/decode data charset)
+                                                (and (= 0x8 tag) (= 0x8011 (:tag object)))
+                                                (text/decode-object-tag-string data charset)
                                                 :else (schema/decode entry data charset)))
                             (dissoc attrs name)) attrs))
                       original-attrs changed)

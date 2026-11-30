@@ -1919,14 +1919,43 @@
       (> (number-prop incoming 0x501 0) (number-prop host 0x501 0))
       (assoc-in (conj host-path :properties 0x501) (prop incoming 0x501)))))
 
-(defn- connection-child? [circles {:keys [tag id]}]
-  (or (contains? #{0x8004 0x8005} tag) (and (= 0x8007 tag) (contains? circles id))))
+(def ^:private internal-object-tag-prefixes (mapv text/utf8 ["/CS/CD/" "/molsketch/"]))
+
+(defn- fragment-data-tag? [{:keys [tag properties children xml] :as object}]
+  (when (= 0x8011 tag)
+    (let [name (text/object-tag-payload (prop object 0x8))
+          value (prop object 0xd05)]
+      (and (seq name) (empty? children)
+           (not-any? #(= % (take (count %) name)) internal-object-tag-prefixes)
+           (every? #{0x8 0xd00 0xd03 0xd04 0xd05} (keys properties))
+           (every? #{"id" "Name" "TagType" "Tracking" "Persistent" "Value"} (keys (:attrs xml)))
+           (not-any? map? (:children xml))
+           (case (number-prop object 0xd00 0)
+             1 (= 8 (count value))
+             2 (= 4 (count value))
+             3 (some? value)
+             false)))))
+
+(defn- connection-child? [circles allow-data-tags? {:keys [tag id] :as object}]
+  (or (contains? #{0x8004 0x8005} tag)
+      (and (= 0x8007 tag) (contains? circles id))
+      (and allow-data-tags? (fragment-data-tag? object))))
+
+(def ^:private fragment-styles (into #{0x301 0x302} (vals geometry-styles)))
+
+(defn- editable-connection-table? [{:keys [properties children xml]} circles]
+  (and (every? (into fragment-styles [0xa 0x204 0x501]) (keys properties))
+       (every? (partial connection-child? circles true) children)
+       (every? #{"id" "Z" "BoundingBox" "Absolute" "color" "bgcolor" "BondLength" "BondSpacing" "BondSpacingAbs"
+                 "LineWidth" "BoldWidth" "MarginWidth" "HashSpacing"} (keys (:attrs xml)))
+       (not-any? #(and (map? %) (not (contains? % :object))) (:children xml))))
 
 (defn merge-connection-table [tree imported host-path incoming-path children circles]
   (let [incoming (get-in imported incoming-path)
         host (get-in tree host-path)
         remap #(source/replace-reference % (:id incoming) (:id host))
-        {connected true others false} (group-by (partial connection-child? circles) (map remap children))
+        allow-data-tags? (editable-connection-table? incoming circles)
+        {connected true others false} (group-by #(boolean (connection-child? circles allow-data-tags? %)) (map remap children))
         tree (append-connection-children tree host-path incoming connected)
         imported (cond-> (remap imported)
                    (seq others) (assoc-in (conj incoming-path :children) others)
@@ -1979,15 +2008,6 @@
                 (apply min (map first sources)))))
           (m/components {:nodes (select-keys (:nodes document) atoms) :bonds bonds}))))
 
-(def ^:private fragment-styles (into #{0x301 0x302} (vals geometry-styles)))
-
-(defn- editable-connection-table? [{:keys [properties children xml]} circles]
-  (and (every? (into fragment-styles [0xa 0x204 0x501]) (keys properties))
-       (every? (partial connection-child? circles) children)
-       (every? #{"id" "Z" "BoundingBox" "Absolute" "color" "bgcolor" "BondLength" "BondSpacing" "BondSpacingAbs"
-                 "LineWidth" "BoldWidth" "MarginWidth" "HashSpacing"} (keys (:attrs xml)))
-       (not-any? #(and (map? %) (not (contains? % :object))) (:children xml))))
-
 (defn- clear-fragment-bounds [fragment]
   (cond-> (update fragment :properties dissoc 0x204)
     (:xml fragment) (update-in [:xml :attrs] dissoc "BoundingBox")))
@@ -2038,6 +2058,8 @@
                    ;; writer, which removes it if the ring no longer survives.
                    0x8007 (when-let [ring (circles id)]
                             (or (some bond-part (sort ring)) first-part))
+                   ;; Scalar user data follows the table that keeps the original ID.
+                   0x8011 first-part
                    nil))]
       (letfn [(split [fragment]
                 (let [atoms (keep #(when (= 0x8004 (:tag %)) (:id %)) (:children fragment))
@@ -2829,4 +2851,4 @@
   (let [copied? (boolean (seq (:cdx-imports document)))
         document (place-on-page (cond-> document (not copied?) project-binary-captions))]
     ;; Copied source records become addressable only after the trees are merged.
-    (-> document (write-for-transfer copied? circles?) (binary-closed-shapes document) cdx/write)))
+    (-> document (write-for-transfer copied? circles?) (binary-closed-shapes document) text/plain-object-tag-names cdx/write)))

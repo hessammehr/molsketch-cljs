@@ -300,8 +300,7 @@
             (let [value (cdx/read-double data)]
               (when (js/Number.isFinite value) (str value))))
         2 (when (= 4 (count data)) (str (cdx/integer data true)))
-        3 (let [value (try (text/decode data 65001)
-                           (catch :default _ (text/decode data (or charset 1252))))]
+        3 (let [value (text/decode-object-tag-string data charset)]
             (when-not (re-find #"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]" value) value))
         nil)
       (catch :default _ nil))))

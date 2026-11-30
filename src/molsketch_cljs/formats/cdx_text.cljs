@@ -16,6 +16,21 @@
 
 (defn utf8 [text] (vec (.encode (js/TextEncoder.) text)))
 
+(defn object-tag-payload [data]
+  (if (= [0 0] (take 2 data)) (subvec data 2) data))
+
+(defn decode-object-tag-string [data charset]
+  (let [data (object-tag-payload data)]
+    (try (decode data 65001)
+         (catch :default _ (decode data (or charset 1252))))))
+
+(defn plain-object-tag-names [{:keys [tag properties children] :as object}]
+  (cond-> object
+    ;; Older Molsketch drawings carried a style header on user-defined names.
+    (and (= 0x8011 tag) (contains? properties 0x8))
+    (update-in [:properties 0x8] object-tag-payload)
+    (seq children) (update :children #(mapv plain-object-tag-names %))))
+
 (defn generic-list [{:keys [names exclude?]}]
   (when-not (<= 1 (count names) 32767)
     (throw (ex-info "A native generic list must have between 1 and 32767 names" {})))

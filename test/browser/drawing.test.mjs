@@ -73652,6 +73652,56 @@ test("grow a reaction intermediate through the space used by its conditions", as
   }
 });
 
+test("save an erased bond on a ChemDraw intermediate with a sample tag", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const name = "tagged-intermediate.cdxml";
+  const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+  const file = tools.getByLabel("File", { exact: true });
+  const open = async drawing => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await page.getByRole("status").getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+  };
+  const save = format => saveChainFixture(page, tools, "cut-tagged-intermediate", format);
+  await open({ name, mimeType: "application/xml", buffer });
+  await countBonds(19);
+  const position = await canvas.locator('[data-bond="44"] line').first().evaluate(line => {
+    const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+    const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+    const point = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await tool("Eraser");
+  await page.mouse.click(...position);
+  await countBonds(18);
+  await tool("Select");
+
+  const verify = output => {
+    const xml = new DOMParser().parseFromString(output.buffer.toString(), "text/xml");
+    const notes = Array.from(xml.getElementsByTagName("objecttag")).filter(note => note.getAttribute("Name") === "sample-batch");
+    assert.equal(notes.length, 1);
+    assert.equal(notes[0].getAttribute("Value"), "Batch E-17");
+    const table = notes[0].parentNode;
+    assert.equal(table.getAttribute("id"), "47");
+    assert.equal(table.getElementsByTagName("n").length, 6);
+    const [first, second] = Array.from(xml.getElementsByTagName("step"));
+    const products = first.getAttribute("ReactionStepProducts").trim().split(/\s+/).sort();
+    assert.equal(products.length, 2);
+    assert.deepEqual(second.getAttribute("ReactionStepReactants").trim().split(/\s+/).sort(), products);
+    assert.ok(products.includes(table.getAttribute("id")));
+  };
+  verify(await save("cdxml"));
+  const binary = await save("cdx");
+  const editableSvg = await save("svg");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(19);
+  for (const output of [binary, editableSvg]) {
+    await open(output);
+    await countBonds(18);
+    verify(await save("cdxml"));
+  }
+});
+
 test("split a linked intermediate with the eraser and move each new participant", async t => {
   const { page, canvas, tools, tool, click, drag, point, countBonds } = await drawing(t);
   await tool("Benzene");

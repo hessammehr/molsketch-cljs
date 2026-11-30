@@ -622,7 +622,7 @@
                            (filter #(= parent (:id %)))
                            first :children
                            (filter #(= 0x8011 (:tag %)))
-                           (map (juxt #(text/decode (subvec (chemdraw/prop % 0x8) 2) 65001) identity))
+                           (map (juxt #(text/decode (chemdraw/prop % 0x8) 65001) identity))
                            (into {})))
         check-tags (fn [tree parent expected relative]
                      (let [{:strs [sample runs response]} (tag-records tree parent)]
@@ -656,9 +656,17 @@
     (let [unknown-xml (str/replace-first source-text "TagType=\"String\"" "TagType=\"Unknown\"")
           unknown (cdxml/read unknown-xml)
           sample-path (into (get-in document [:nodes 3 :cdx-path]) [:children 1 :properties 0xd05])
-          invalid (-> (raw-tree document) (assoc-in sample-path [1 2]) cdx/write cdx/read chemdraw/read)]
+          name-path (conj (pop sample-path) 0x8)
+          invalid (-> (raw-tree document) (assoc-in sample-path [1 2]) cdx/write cdx/read chemdraw/read)
+          legacy (-> (raw-tree document)
+                     (update-in name-path #(into [0 0] %))
+                     (update-in sample-path #(into [0 0] %))
+                     cdx/write cdx/read chemdraw/read)]
       (is (= unknown-xml (cdxml/write unknown)))
       (is (some #(str/includes? % "CDXML-only properties") (chemdraw/export-warnings unknown)))
+      (is (str/includes? (cdxml/write legacy) "Name=\"sample\""))
+      (is (str/includes? (cdxml/write legacy) "Value=\"Survey μ3 &amp; Å&#10;validated\""))
+      (is (= (text/utf8 "sample") (get-in (raw-tree legacy) name-path)))
       (is (= [1 2] (get-in (raw-tree invalid) sample-path)))
       (is (some #(str/includes? % "1 unmapped binary properties") (cdxml/export-warnings invalid))))))
 
@@ -856,6 +864,41 @@
     (is (thrown-with-msg? js/Error #"Independent ChemDraw metadata prevents splitting"
                           (cdxml/write edited)))
     (is (= (set (m/components edited)) (set (m/components (native/read (native/write edited))))))))
+
+(deftest splits-and-rejoins-a-source-table-with-scalar-object-tags
+  (let [source (fs/readFileSync "test/fixtures/native/tagged-intermediate.cdxml" "utf8")
+        imported (cdxml/read source)
+        binary #(-> % chemdraw/write-binary cdx/read chemdraw/read)
+        tagged-table (fn [tree id] (some #(when (= id (:id %)) %) (tagged tree 0x8003)))
+        batch-tag (fn [tree] (some #(when (chemdraw/named-tag? (text/utf8 "sample-batch") %) %)
+                                   (tagged tree 0x8011)))
+        atom-ids (fn [fragment] (set (map :id (tagged fragment 0x8004))))
+        preserved (fn [tree]
+                    (let [tag (batch-tag tree)]
+                      (is (some #{(:id tag)} (map :id (:children (tagged-table tree 47)))))
+                      (is (= "Batch E-17" (text/decode (chemdraw/prop tag 0xd05) 65001)))
+                      (is (= 1 (count (filter #(chemdraw/named-tag? (text/utf8 "sample-batch") %) (tagged tree 0x8011)))))))]
+    (doseq [input [imported (binary imported)]]
+      (let [cut (m/delete-selection input #{[:bonds 44]})
+            tree (chemdraw/write cut)]
+        (is (nil? (:unsplit-fragments tree)))
+        (is (no-dangling-references? tree))
+        (doseq [reopened [(cdxml/read (cdxml/write cut)) (binary cut)]]
+          (let [tree (chemdraw/write reopened)
+                [first-step second-step] (first (vals (:schemes reopened)))
+                pieces (set (map set (:products first-step)))]
+            (is (= #{#{13 14 15 16 17 18} #{43}} pieces))
+            (is (= pieces (set (map set (:reactants second-step)))))
+            (is (= #{13 14 15 16 17 18} (atom-ids (tagged-table tree 47))))
+            (preserved tree)
+            (let [joined (-> reopened (m/connect 13 43) (m/reconcile-schemes reopened) chemdraw/write)]
+              (is (no-dangling-references? joined))
+              (is (= #{13 14 15 16 17 18 43} (atom-ids (tagged-table joined 47))))
+              (preserved joined))))))
+    (let [special (-> (str/replace source "sample-batch" "/CS/CD/assign")
+                      cdxml/read (m/delete-selection #{[:bonds 44]}))]
+      (is (thrown-with-msg? js/Error #"Independent ChemDraw metadata prevents splitting"
+                            (cdxml/write special))))))
 
 (deftest portable-selection-does-not-embed-unselected-source
   (let [selected (m/selected-document (cdxml/read complex-source) #{[:nodes 4] [:nodes 5]})
