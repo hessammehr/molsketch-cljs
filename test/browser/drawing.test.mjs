@@ -24283,7 +24283,7 @@ test("recolour one fused ring from the floating toolbar", async t => {
   await menu.waitFor();
   assert.equal(await menu.getByRole("menuitem", { name: "Edit ring fill…", exact: true }).count(), 0);
   await selectPointedRing(page);
-  await chooseSelectionCommand(page, "Selected ring options", "Fill…");
+  await selectionAction(page, "Ring fill").click();
   await fill(blue).waitFor();
   await clear.click();
   await fill(blue).waitFor({ state: "detached" });
@@ -24341,6 +24341,108 @@ test("recolour one fused ring from the floating toolbar", async t => {
     await fill(straw).waitFor();
     assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
   }
+});
+
+test("apply a selected fused face fill by touch in a shallow pane", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 420 }, hasTouch: true, isMobile: true,
+  });
+  const blue = "#E1ECF3", straw = "#F5EDD6", sage = "#E7EEE1", custom = "#DCEBE6";
+  const fill = colour => canvas.locator(`[data-ring-fill][fill="${colour}" i]`);
+  const centre = colour => fill(colour).evaluate(polygon => {
+    const points = [...polygon.points], n = points.length;
+    const x = points.reduce((sum, p) => sum + p.x, 0) / n;
+    const y = points.reduce((sum, p) => sum + p.y, 0) / n;
+    const screen = new DOMPoint(x, y).matrixTransform(polygon.getScreenCTM());
+    return [screen.x, screen.y];
+  });
+  await tool("Benzene");
+  await click(146, 179);
+  await tool("5-ring");
+  await drag([156, 148], [156, 115]);
+  await countBonds(10);
+  await fillColour(tools, blue);
+  await click(146, 179);
+  await fillColour(tools, straw);
+  await click(166, 133);
+  const neighbour = await fill(straw).getAttribute("points");
+  const bonds = await lineGeometry(canvas);
+  await tool("Select");
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).tap();
+
+  const face = await centre(blue);
+  const options = page.getByRole("menu", { name: "Ring options", exact: true });
+  if (browser.browserType().name() === "chromium") {
+    const client = await page.context().newCDPSession(page);
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: face[0], y: face[1] }] });
+    await options.waitFor();
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } else await page.mouse.click(...face, { button: "right" });
+  await options.getByRole("menuitem", { name: "Select ring", exact: true }).tap();
+  const action = selectionAction(page, "Ring fill");
+  const reachable = locator => locator.evaluate(node => {
+    const b = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+  });
+  assert.ok(await reachable(action));
+  await action.tap();
+  const dialog = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+  const toolbar = dialog.getByRole("toolbar", { name: "Ring fill", exact: true });
+  const apply = toolbar.getByRole("button", { name: "Apply", exact: true });
+  const cancel = toolbar.getByRole("button", { name: "Cancel", exact: true });
+  const target = canvas.locator("[data-ring-fill-target]");
+  assert.equal(await target.getAttribute("points"), await fill(blue).getAttribute("points"));
+  const panel = await toolbar.locator("..").boundingBox();
+  for (const [x, y] of [face, await centre(straw)]) {
+    assert.ok(x < panel.x || x > panel.x + panel.width || y < panel.y || y > panel.y + panel.height,
+      "the palette leaves both faces visible");
+  }
+  assert.ok(await toolbar.evaluate(bar => {
+    const panel = bar.parentElement;
+    return panel.scrollHeight <= panel.clientHeight && panel.scrollWidth <= panel.clientWidth;
+  }));
+  await toolbar.getByRole("button", { name: sage, exact: true }).tap();
+  await fill(sage).waitFor();
+  assert.ok(await reachable(apply) && await reachable(cancel));
+  await screenshot(page, "ring-fill-by-touch-280.png");
+  await apply.tap();
+  await dialog.waitFor({ state: "detached" });
+  await fill(sage).waitFor();
+
+  await action.tap();
+  await toolbar.getByRole("button", { name: "Custom colour", exact: true }).tap();
+  const hex = dialog.getByRole("textbox", { name: "Hex colour", exact: true });
+  assert.ok(await reachable(hex));
+  await hex.fill("yellow?");
+  await dialog.getByRole("alert").waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await toolbar.getByRole("button", { name: "Back to swatches", exact: true }).tap();
+  await toolbar.getByRole("button", { name: sage, exact: true, pressed: true }).waitFor();
+  await toolbar.getByRole("button", { name: "Custom colour", exact: true }).tap();
+  await hex.fill(custom);
+  await fill(custom).waitFor();
+  assert.ok(await reachable(apply) && await reachable(cancel));
+  await screenshot(page, "custom-ring-fill-by-touch-280.png");
+  await apply.tap();
+  await dialog.waitFor({ state: "detached" });
+  await fill(custom).waitFor();
+  assert.equal(await fill(straw).getAttribute("points"), neighbour);
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  await canvas.press("ControlOrMeta+z");
+  await fill(sage).waitFor();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await fill(custom).waitFor();
+  const save = format => saveChainFixture(page, tools, "short-fused-ring-fill", format);
+  const output = await save("cdxml");
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.locator("input[type=file]").setInputFiles(output);
+  await page.getByRole("status").getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+  await countBonds(10);
+  await fill(custom).waitFor();
+  await fill(straw).waitFor();
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2c(c1)CCC2");
 });
 
 test("edit a fused guest inside a painted macrocycle from its exposed interiors", async t => {
@@ -30753,7 +30855,7 @@ test("fit and duplicate a ring from Arrange by touch in a short pane", async t =
   await countBonds(6);
   await tools.getByRole("button", { name: "Select", exact: true }).tap();
   const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
-  await chooseSelectionCommand(page, "Selected ring options", "Fill…", "tap");
+  await selectionAction(page, "Ring fill").tap();
   const fill = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
   await fill.getByRole("button", { name: "Cancel", exact: true }).tap();
   await fill.waitFor({ state: "detached" });

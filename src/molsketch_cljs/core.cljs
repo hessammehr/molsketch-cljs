@@ -3776,18 +3776,34 @@
 
 (defn- ring-fill-editor [{:keys [app-state] :as session}
                          {:keys [base preview error] {:keys [face colour hex custom?]} :ring-fill-edit}]
-  (let [swatches (mapv second ring-fills/palette)
+  (let [state @app-state
+        [canvas-width canvas-height] (:size state)
+        swatches (mapv second ring-fills/palette)
+        compact? (or (< canvas-width 310) (and (< canvas-width 400) (< canvas-height 132)))
+        columns (min (cond (>= canvas-height 92) 4 (>= canvas-height 66) 5 :else 10)
+                     (max 1 (js/Math.floor (/ (- canvas-width 14) 26))))
+        custom-fields? (and compact? custom?)
+        back-label (if custom-fields? "Back to swatches" "Custom colour")
+        palette-height (if compact? (+ 2 (* 26 (js/Math.ceil (/ (+ (count swatches) 4) columns)))) 38)
+        tools-width (if compact? (+ 2 (* 26 columns)) 298)
         custom-colour? (and colour (not (some #{colour} swatches)))
         finish! (partial finish-structure-preview! session)
         change! #(swap! app-state editor/preview-ring-fill %)
         sample! (partial sample-ring-fill! app-state)
-        tools-height (if custom? (if error 97 77) 38)
-        style (artwork-formatting-style @app-state base (map #(vector :nodes %) face) 298 tools-height 38)]
+        tools-height (cond custom-fields? (if error 88 64)
+                           custom? (if error 97 77)
+                           :else palette-height)
+        minimum-height (if custom-fields? 64 palette-height)
+        style (artwork-formatting-style state base (map #(vector :nodes %) face)
+                                        tools-width tools-height minimum-height)]
     [:form.inline-text-editor (floating-edit-form "Edit ring fill" finish!)
      [:div.inline-text-tools.ring-fill-edit-tools
-      {:style style :on-click #(focus-inline-button! app-state :structure-preview %)}
-      [:div.caption-controls.floating-formatting-toolbar.ring-fill-edit-toolbar {:role "toolbar" :aria-label "Ring fill"}
-       (for [swatch (conj swatches nil)
+      {:class (when compact? "compact-ring-fill-editor")
+       :style style :on-click #(focus-inline-button! app-state :structure-preview %)}
+      [:div.caption-controls.floating-formatting-toolbar.ring-fill-edit-toolbar
+       {:role "toolbar" :aria-label "Ring fill"
+        :style (when compact? {:grid-template-columns (str "repeat(" columns ", 24px)")})}
+       (for [swatch (when-not custom-fields? (conj swatches nil))
              :let [label (or swatch "Clear fill")]]
          ^{:key label}
          [:button {:type "button" :aria-label label :title label :aria-pressed (= colour swatch)
@@ -3805,13 +3821,15 @@
                                       (change! swatch)
                                       (finish! true))))}
           [colour-chip swatch (when-not swatch "clear-colour")]])
-       [:button {:type "button" :aria-label "Custom colour" :title "Custom colour" :aria-expanded (boolean custom?)
+       [:button {:type "button" :aria-label back-label :title back-label :aria-expanded (boolean custom?)
                  :auto-focus (boolean custom-colour?)
                  :on-click #(swap! app-state
                                    (fn [state]
                                      (cond-> (update-in state [:structure-preview :ring-fill-edit :custom?] not)
                                        (and custom? error) (editor/preview-ring-fill colour))))}
-        (if custom-colour? [colour-chip colour nil] (tool-icons/icon :more))]
+        (cond custom-fields? (tool-icons/icon :previous)
+              custom-colour? [colour-chip colour nil]
+              :else (tool-icons/icon :more))]
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish! false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (or (nil? preview) (boolean error))}
@@ -3894,8 +3912,16 @@
                                     (swap! app-state #(-> % (editor/set-drawing-colour colour)
                                                           (remember-colour colour custom?))))}]))
 
+(defn- side-of-face [canvas-width width face-centre]
+  (when face-centre
+    (let [[left _ right] face-centre
+          left-room (- left 12)
+          right-room (- canvas-width right 12)]
+      (when (<= width (max left-room right-room))
+        (if (> left-room right-room) 6 (- canvas-width width 6))))))
+
 (defn- selection-popover-style [[canvas-width canvas-height :as size] [left top _ bottom :as toolbar]
-                                artwork ink width preferred-height dock?]
+                                artwork ink face-centre width preferred-height dock?]
   (let [width (max 0 (min width (- canvas-width 12)))
         height (max 0 (min preferred-height (- canvas-height 12)))
         room-below (- canvas-height bottom 11)
@@ -3905,13 +3931,16 @@
         preferred-top (if below? (+ bottom 5) (- top height 5))
         preferred {:left left-edge :top (max 6 (min preferred-top (- canvas-height height 6))) :max-height height}
         locate (fn [boxes]
-                 (let [position (clear-inline-controls size preferred [width height] toolbar boxes
+                 (let [boxes (cond-> boxes face-centre (conj face-centre))
+                       position (clear-inline-controls size preferred [width height] toolbar boxes
                                                        {:minimum-height 72 :top-positioned? true})]
                    (when (:max-width position) position)))
         clear (locate @artwork)
         position (if (and clear (>= (:max-height clear) height))
                    clear
-                   (or (locate @ink) clear))]
+                   (or (locate @ink) clear
+                       (when-let [left (side-of-face canvas-width width face-centre)]
+                         (assoc preferred :left left))))]
     (merge {:width width :left (- (if position (:left position) left-edge) left) :right "auto"}
            (if position
              {:top (- (:top position) top) :max-height (min height (:max-height position))}
@@ -3923,9 +3952,9 @@
 
 (defonce ^:private selection-popover-cache (js/WeakMap.))
 
-(defn- selection-popover-styles [{:keys [size view]} document toolbar obstacles grips]
+(defn- selection-popover-styles [{:keys [size view]} document toolbar obstacles grips face-centre]
   ;; Hover changes neither the placement nor the artwork the menus need to clear.
-  (let [layout [size view toolbar grips]
+  (let [layout [size view toolbar grips face-centre]
         [previous styles] (.get selection-popover-cache document)]
     (if (= layout previous)
       styles
@@ -3933,7 +3962,7 @@
             artwork (delay (mapv screen obstacles))
             ink (delay (let [fills (map (comp v/points-box :points) (ring-fills/layers document))]
                          (mapv screen (concat (formatting-ink document) fills grips))))
-            styles (memoize (partial selection-popover-style size toolbar artwork ink))]
+            styles (memoize (partial selection-popover-style size toolbar artwork ink (some-> face-centre screen)))]
         (.set selection-popover-cache document [layout styles])
         styles))))
 
@@ -5618,7 +5647,9 @@
             short? (and (< canvas-width 400) (< canvas-height 132))
             compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> compact-controls 6)))
             shared-inspection (when (and compact-pane? (seq inspection-atoms)) inspection-atoms)
-            compact-width (if (and (seq reaction-arrows) (> compact-controls 6)) 114 88)
+            compact-width (cond (and (seq reaction-arrows) (> compact-controls 6)) 114
+                                ring-commands 106
+                                :else 88)
             width (min (if compact-pane? compact-width labelled-limit) estimated-width (- canvas-width 12))
             compact-height (if (<= (- compact-controls (if shared-inspection 1 0)) 3) 38 68)
             height (if compact-pane? compact-height (if (> estimated-width width) 68 38))
@@ -5633,7 +5664,16 @@
                                         (v/offset-box [(- r) (- r) r r] point))) equilibrium-grips)
             grips (into equilibrium-boxes (map #(v/offset-box grip-box (:point %))) (:handles (editor/selection-frame state)))
             obstacles (into (inline-control-boxes document nil) grips)
+            face-centre (when ring
+                          (let [centre (v/box-center (v/points-box (ring-fills/points document ring)))
+                                r (/ 4 zoom)]
+                            (v/offset-box [(- r) (- r) r r] centre)))
             position (floating-tools-style state bounds width height compact-pane? obstacles)
+            ;; When the whole face cannot be spared, leave its centre reachable.
+            position (if-let [side (when (and compact-pane? (nil? (:max-width position)))
+                                     (side-of-face canvas-width width (some->> face-centre (screen-ink-box (:view state)))))]
+                       (assoc position :left side)
+                       position)
             ;; Keep the canvas handles reachable when a shallow pane has room for controls only beside the arrow.
             stack-width 74
             stack-height (+ 2 (* 26 (js/Math.ceil (/ compact-controls 3))))
@@ -5650,7 +5690,7 @@
             width (cond stacked-position stack-width compact? (min compact-width width) :else (:max-width position width))
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
-            menu-style (selection-popover-styles state document toolbar obstacles grips)]
+            menu-style (selection-popover-styles state document toolbar obstacles grips face-centre)]
         [selection-toolbar
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
           :class (str "inline-text-tools canvas-options selection-toolbar"
@@ -5663,12 +5703,11 @@
             ^{:key label}
             (cond
               (and (= :ring icon) ring-commands)
-              (let [options (if compact?
-                              (cons ["Fill…" #(swap! app-state action) "Enter over the ring"] ring-commands)
-                              ring-commands)
-                    menu [selection-appearance-menu session "Selected ring options" (when compact? :ring)
-                          (menu-style (if compact? 160 184) (+ 16 (* 31 (count options))) compact?) false options]]
-                (if compact? menu [:div.selection-split-controls [selection-edit session label text icon action shortcut] menu]))
+              [:div.selection-split-controls
+               [selection-edit session label text icon action shortcut]
+               [selection-appearance-menu session "Selected ring options" nil
+                (menu-style (if compact? 160 184) (+ 16 (* 31 (count ring-commands))) compact?)
+                false ring-commands]]
               (and typography? (not compact?) (= text-control icon))
               [:div.selection-split-controls
                [selection-edit session label text icon action shortcut]
