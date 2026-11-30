@@ -208,6 +208,13 @@
 :where(.molsketch-editor) .item-menu { position: absolute; z-index: 3; display: grid; gap: 3px; width: min(238px, calc(100% - 12px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: #fff; border: 1px solid #cdd6d2; border-radius: 6px; box-shadow: 0 7px 23px #26383b23; }
 :where(.molsketch-editor) .item-menu button { border-color: transparent; text-align: left; }
 :where(.molsketch-editor) .item-menu button[aria-current=true] { color: #23544e; background: #e1ece6; }
+:where(.molsketch-editor) .item-menu button.item-submenu,
+:where(.molsketch-editor) .item-menu button.item-submenu-back { display: flex; align-items: center; gap: 8px; }
+:where(.molsketch-editor) .item-menu button.item-submenu { justify-content: space-between; }
+:where(.molsketch-editor) .item-menu button.item-submenu-back { border-bottom: 1px solid #e1e7e2; }
+:where(.molsketch-editor) .item-submenu span,
+:where(.molsketch-editor) .item-submenu-back span { font-size: 1.3em; line-height: 1; }
+:where(.molsketch-editor) .item-section-actions { display: grid; gap: 3px; }
 :where(.molsketch-editor) .item-targets { display: grid; gap: 2px; padding-bottom: 5px; border-bottom: 1px solid #e1e7e2; }
 :where(.molsketch-editor) .item-targets button { display: flex; align-items: center; gap: 5px; min-width: 0; min-height: 27px; }
 :where(.molsketch-editor) .item-targets button[aria-checked=true] { color: #23544e; background: #e1ece6; }
@@ -560,9 +567,9 @@
 :where(.molsketch-editor) .docked-formatting [data-full-transform] input::-webkit-inner-spin-button { appearance: none; }
 :where(.molsketch-editor) .docked-formatting .exact-transform-tools[data-overlap-warning] { max-height: 98px; }
 :where(.molsketch-editor) .docked-formatting .exact-transform-tools :is(.atom-error, .transform-overlap) { margin-block: 0; }
-:where(.molsketch-editor) .docked-formatting [data-full-transform] .exact-transform-feedback { display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; }
-:where(.molsketch-editor) .docked-formatting [data-full-transform] .exact-transform-feedback .atom-error { flex: 1 1 150px; }
-:where(.molsketch-editor) .docked-formatting [data-full-transform] .exact-transform-feedback .transform-overlap { flex: 0 0 auto; }
+:where(.molsketch-editor) .docked-formatting .exact-transform-feedback { display: flex; flex-wrap: wrap; align-items: center; column-gap: 4px; }
+:where(.molsketch-editor) .docked-formatting .exact-transform-feedback .atom-error { flex: 1 1 150px; }
+:where(.molsketch-editor) .docked-formatting .exact-transform-feedback .transform-overlap { flex: 0 0 auto; }
 @container (max-width: 300px) {
   :where(.molsketch-editor) .spacing-gap { gap: 3px; }
   :where(.molsketch-editor) .spacing-gap input { width: 52px; }

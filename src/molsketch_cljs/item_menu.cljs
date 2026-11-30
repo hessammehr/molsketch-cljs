@@ -147,12 +147,22 @@
       (when shortcut
         (.querySelector root (str "button[aria-keyshortcuts='" shortcut "']"))))))
 
+(defn- browse-section! [app-state section]
+  (swap! app-state (fn [state]
+                     (if-let [menu (:item-menu state)]
+                       (assoc state :item-menu (-> menu
+                                                   (assoc :section section :returned-from (:section menu))
+                                                   (dissoc :preview :selection-preview :add-branches?)))
+                       state))))
+
 (defn- key-down! [{:keys [app-state open-shortcuts! edit-pointed!] :as session} ^js event]
   (.stopPropagation event)
   (allow-overlap! app-state event)
   (let [key (.-key event)
         root (.-currentTarget event)
         delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)
+        section (get-in @app-state [:item-menu :section])
+        section-trigger (some-> (.-target event) .-dataset .-itemSection)
         button (shortcut-button root event)
         action (chemistry-shortcut @app-state event)
         target (get-in @app-state [:item-menu :target])
@@ -162,6 +172,8 @@
                    (or (= :nodes (first target))
                        (editor/caption-id (editor/document @app-state) target)))]
     (cond
+      (and section (#{"Escape" "ArrowLeft"} key))
+      (do (.preventDefault event) (browse-section! app-state nil))
       (= "Escape" key) (do (.preventDefault event) (close! session))
       (and (= "?" key) (not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event))) (open-shortcuts!))
       (.preventDefault event)
@@ -173,6 +185,8 @@
                  (when-not (.-repeat event)
                    (choose! session #{(get-in @app-state [:item-menu :target])}
                             #(apply swap! app-state action) false)))
+      (and section-trigger (= "ArrowRight" key))
+      (do (.preventDefault event) (.click (.-target event)))
       (or delta (#{"Home" "End"} key))
       (let [buttons (vec (array-seq (.querySelectorAll root "button")))
             index (or (first (keep-indexed #(when (identical? %2 (.-target event)) %1) buttons)) 0)
@@ -180,11 +194,18 @@
         (.preventDefault event)
         (some-> (get buttons to) .focus)))))
 
-(defn- menu-attrs [{:keys [app-state] :as session} style label context]
+(defn- menu-attrs [{:keys [app-state] :as session} style label context & [{:keys [section returned-from]}]]
   {:role "menu" :aria-label label :style style :tab-index -1 :data-shortcut-context (some-> context name)
    :ref (fn [menu]
           (when (and menu (not (.contains menu (.-activeElement (.-ownerDocument menu)))))
-            (.focus (or (.querySelector menu "button:not(:disabled)") menu) #js {:preventScroll true})))
+            (let [return-button (when returned-from
+                                  (.querySelector menu (str "[data-item-section='" (name returned-from) "']")))
+                  first-action (when section (.querySelector menu ".item-section-actions button"))]
+              (cond
+                return-button (.focus return-button)
+                first-action (do (set! (.-scrollTop menu) 0) (.focus first-action))
+                :else (.focus (or (.querySelector menu "button:not(:disabled)") menu)
+                              #js {:preventScroll true})))))
    :on-key-down #(key-down! session %)
    :on-key-up #(allow-overlap! app-state %)
    :on-mouse-down (fn [event]
@@ -201,6 +222,24 @@
                                    (and (.closest to ".shortcuts-list")
                                         (.contains (.closest root ".molsketch-editor") to))))
                   (swap! app-state dissoc :item-menu))))})
+
+(def ^:private section-labels
+  {:branch "Branch" :align "Align from here" :atom-position "Atom position"})
+
+(defn- section-button [app-state section actions]
+  (when (some some? actions)
+    [:button.item-submenu {:type "button" :role "menuitem" :aria-haspopup "menu" :data-item-section (name section)
+                           :on-click #(browse-section! app-state section)}
+     (section-labels section)
+     [:span {:aria-hidden true} "›"]]))
+
+(defn- section-panel [app-state menu-label actions]
+  [:<>
+   [:button.item-submenu-back {:type "button" :role "menuitem"
+                               :on-click #(browse-section! app-state nil)}
+    [:span {:aria-hidden true} "‹"]
+    (str "Back to " (str/lower-case menu-label))]
+   (into [:div.item-section-actions {:role "none"}] actions)])
 
 (defn atom-mark-panel [{:keys [app-state] :as session} {:keys [style atom-mark]}]
   (let [{:keys [atom symbol pos]} atom-mark
@@ -370,7 +409,56 @@
        [:button {:type "button" :role "menuitem" :on-click #(choose clean! false)}
         "Clean up molecule…"])]))
 
-(defn- atom-bond-actions [{:keys [app-state] :as session} target multiple? order-actions clean! branch-preview! stereo! cip! properties! chair!]
+(defn- branch-actions [app-state document selection bond-id choose branch-preview!]
+  (let [selected (m/selection-nodes document selection)
+        branch (or (when (= 1 (count selected)) (arrange/branch-copy-side document bond-id (first selected)))
+                   (arrange/branch-copy-side document bond-id nil))]
+    [(when (seq (arrange/branch-sides document bond-id))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit bond-id)) false)}
+        "Rotate branch…"])
+     (when (seq (arrange/branch-reflection-sides document bond-id))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (branch-preview! bond-id :reflect)) false)}
+        "Reflect branch…"])
+     (when (seq (arrange/branch-cleanup-sides document bond-id))
+       [:button {:type "button" :role "menuitem" :title "Regularise one side of the bond with both ends fixed"
+                 :on-click #(choose (fn [] (branch-preview! bond-id :clean)) false)}
+        "Clean up branch…"])
+     (when branch
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement bond-id branch false)) false)}
+        "Copy branch to atom…"])
+     (when (templates/movable-branch? document bond-id branch)
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement bond-id branch true)) false)}
+        "Move branch to atom…"])
+     (when (seq (arrange/alkene-sides document bond-id))
+       [:button {:type "button" :role "menuitem"
+                 :on-click #(choose (fn [] (branch-preview! bond-id :flip-alkene)) false)}
+        "Flip alkene geometry…"])]))
+
+(defn- bond-alignment-actions [{:keys [app-state] :as session} id]
+  (for [[mode label] [[nil "Orient by this bond…"] [:length "Match bond length…"] [:stroke-style "Match bond stroke…"]]]
+    ^{:key label}
+    [:button {:type "button" :role "menuitem"
+              :on-click #(do (swap! app-state editor/begin-bond-alignment id mode) (close! session))}
+     label]))
+
+(defn- atom-position-actions [{:keys [app-state] :as session} document selection target abbreviation choose]
+  (let [id (second target)]
+    [(when (editor/positionable-atom document #{target})
+       [:button {:type "button" :role "menuitem" :title "Enter the atom’s exact X and Y coordinates"
+                 :on-click #(choose (fn [] (swap! app-state editor/begin-transform-edit :x true)) true)}
+        "Position atom…"])
+     (when (or (seq (m/incident-bonds document id)) (and (selection target) (< 1 (count selection))))
+       [:button {:type "button" :role "menuitem" :title "Rotate or scale with this atom as the pivot"
+                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-atom-transform id)) true)}
+        "Transform around this atom…"])
+     (when-not (:ports abbreviation) [branch-sprout-action app-state id choose])]))
+
+(defn- atom-bond-actions [{:keys [app-state] :as session} {:keys [target targets section]} menu-label order-actions
+                         clean! branch-preview! stereo! cip! properties! chair!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
@@ -378,11 +466,6 @@
         abbreviation (when atom? (:abbreviation entity))
         linker (when abbreviation (abbreviations/formula-linker document (second target)))
         selection (:selection state)
-        branch (when-not atom?
-                 (let [id (second target)
-                       selected (m/selection-nodes document selection)]
-                   (or (when (= 1 (count selected)) (arrange/branch-copy-side document id (first selected)))
-                       (arrange/branch-copy-side document id nil))))
         stereocentre (when-not atom? (m/wedged-atom entity))
         center (editor/stereocentre-target document target)
         stereo-items (cond
@@ -390,115 +473,77 @@
                        stereocentre #{[:nodes stereocentre]}
                        :else #{target})
         condense? (and (selection target) (< 1 (count (m/selection-nodes document selection))))
-        choose #(choose! session #{target} %1 %2)]
-    [:<>
-     order-actions
-     (when (and atom? (not (:ports abbreviation)))
-       [branch-sprout-action app-state (second target) choose])
-     (when center
-       [:<>
-        [:button {:type "button" :role "menuitem" :title "Invert stereocentre · Shift+I" :aria-keyshortcuts "Shift+I"
-                  :on-click #(choose (fn [] (stereo! center :invert)) false)}
-         "Invert stereocentre"]
-        [:button {:type "button" :role "menuitem"
-                  :on-click #(choose (fn [] (stereo! center :unknown)) false)}
-         "Mark stereochemistry unknown"]])
-     (when (seq (m/stereo-targets document stereo-items))
-       [:button {:type "button" :role "menuitem" :title "Stereo groups · Alt+S" :aria-keyshortcuts "Alt+S"
-                 :on-click #(choose! session stereo-items (fn [] (swap! app-state editor/begin-stereo-edit)) true)}
-        "Stereo groups…"])
-     (let [cip-target (or (when center [:nodes center])
-                          (when (or (:cip-label entity) (= 2 (:order entity))) target))]
-       (when cip-target
-         (let [shown? (boolean (get-in document (conj cip-target :cip-label)))]
-           [:button {:type "button" :role "menuitem"
-                     :on-click #(choose (fn [] (cip! #{cip-target} (not shown?))) false)}
-            (if shown? "Hide stereochemistry" "Show stereochemistry")])))
-     (when condense?
-       [:button {:type "button" :role "menuitem" :title "Shift+E"
-                 :on-click #(choose! session selection (fn [] (swap! app-state editor/begin-condensation)) true)}
-        "Condense selection…"])
-     (when (and atom? (alternatives/query-site? document (second target)))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/begin-alternative-group (second target))) false)}
-        "Define R-group…"])
-     (when abbreviation
-       [:<>
-        [:button {:type "button" :role "menuitem" :title "E" :aria-keyshortcuts "E"
-                  :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
-         "Expand abbreviation"]
-        (when (and linker (not multiple?))
+        choose #(choose! session #{target} %1 %2)
+        sections (if atom?
+                   {:atom-position (atom-position-actions session document selection target abbreviation choose)}
+                   {:branch (branch-actions app-state document selection (second target) choose branch-preview!)
+                    :align (bond-alignment-actions session (second target))})]
+    (if section
+      [section-panel app-state menu-label (sections section)]
+      [:<>
+       order-actions
+       (if atom?
+         (section-button app-state :atom-position (sections :atom-position))
+         [:<>
+          (section-button app-state :branch (sections :branch))
+          (section-button app-state :align (sections :align))])
+       (when atom?
+         [:button {:type "button" :role "menuitem"
+                   :on-click #(do (swap! app-state editor/begin-atom-alignment (second target))
+                                  (close! session))}
+          "Align by this atom…"])
+       (when center
+         [:<>
+          [:button {:type "button" :role "menuitem" :title "Invert stereocentre · Shift+I" :aria-keyshortcuts "Shift+I"
+                    :on-click #(choose (fn [] (stereo! center :invert)) false)}
+           "Invert stereocentre"]
           [:button {:type "button" :role "menuitem"
-                    :on-click #(choose (fn [] (swap! app-state editor/begin-atom-edit (:pos entity) true)) true)}
-           "Rename abbreviation…"])
-        (when (abbreviations/replaceable? document (second target))
-          [:button {:type "button" :role "menuitem"
-                    :on-click #(choose (fn [] (swap! app-state editor/begin-group-replacement (second target))) true)}
-           "Replace group…"])])
-     [molecule-actions session document target clean! properties!]
-     (when (and (not atom?) (chairs/site document (second target)))
-       [:button {:type "button" :role "menuitem" :on-click #(choose! session nil (fn [] (chair! (second target))) false)}
-        "Draw as chair…"])
-     (when (and atom? (editor/positionable-atom document #{target}))
-       [:button {:type "button" :role "menuitem" :title "Enter the atom’s exact X and Y coordinates"
-                 :on-click #(choose (fn [] (swap! app-state editor/begin-transform-edit :x true)) true)}
-        "Position atom…"])
-     (when (and atom? (or (seq (m/incident-bonds document (second target)))
-                         (and (selection target) (< 1 (count selection)))))
-       [:button {:type "button" :role "menuitem" :title "Rotate or scale with this atom as the pivot"
-                 :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-atom-transform (second target))) true)}
-        "Transform around this atom…"])
-     (when atom?
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(do (swap! app-state editor/begin-atom-alignment (second target))
-                                (close! session))}
-        "Align by this atom…"])
-     (when-not atom?
-       [:<>
-        [:button {:type "button" :role "menuitem"
-                  :on-click #(do (swap! app-state editor/begin-bond-alignment (second target))
-                                 (close! session))}
-         "Orient by this bond…"]
-        [:button {:type "button" :role "menuitem"
-                  :on-click #(do (swap! app-state editor/begin-bond-alignment (second target) :length)
-                                 (close! session))}
-         "Match bond length…"]
-        [:button {:type "button" :role "menuitem"
-                  :on-click #(do (swap! app-state editor/begin-bond-alignment (second target) :stroke-style)
-                                 (close! session))}
-         "Match bond stroke…"]])
-     (when (and (not atom?) (arrange/insertion-site document (second target)))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/begin-bond-insertion (second target))) false)}
-        "Insert atom…"])
-     (when (and atom? (arrange/linker-site document (second target)))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/begin-linker-removal (second target))) false)}
-        "Remove atom and reconnect…"])
-     (when (and (not atom?) (seq (arrange/branch-sides document (second target))))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/begin-branch-edit (second target))) false)}
-        "Rotate branch…"])
-     (when (and (not atom?) (seq (arrange/branch-reflection-sides document (second target))))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (branch-preview! (second target) :reflect)) false)}
-        "Reflect branch…"])
-     (when (and (not atom?) (seq (arrange/branch-cleanup-sides document (second target))))
-       [:button {:type "button" :role "menuitem" :title "Regularise one side of the bond with both ends fixed"
-                 :on-click #(choose (fn [] (branch-preview! (second target) :clean)) false)}
-        "Clean up branch…"])
-     (when branch
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement (second target) branch false)) false)}
-        "Copy branch to atom…"])
-     (when (templates/movable-branch? document (second target) branch)
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/arm-branch-placement (second target) branch true)) false)}
-        "Move branch to atom…"])
-     (when (and (not atom?) (seq (arrange/alkene-sides document (second target))))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (branch-preview! (second target) :flip-alkene)) false)}
-        "Flip alkene geometry…"])]))
+                    :on-click #(choose (fn [] (stereo! center :unknown)) false)}
+           "Mark stereochemistry unknown"]])
+       (when (seq (m/stereo-targets document stereo-items))
+         [:button {:type "button" :role "menuitem" :title "Stereo groups · Alt+S" :aria-keyshortcuts "Alt+S"
+                   :on-click #(choose! session stereo-items (fn [] (swap! app-state editor/begin-stereo-edit)) true)}
+          "Stereo groups…"])
+       (let [cip-target (or (when center [:nodes center])
+                            (when (or (:cip-label entity) (= 2 (:order entity))) target))]
+         (when cip-target
+           (let [shown? (boolean (get-in document (conj cip-target :cip-label)))]
+             [:button {:type "button" :role "menuitem"
+                       :on-click #(choose (fn [] (cip! #{cip-target} (not shown?))) false)}
+              (if shown? "Hide stereochemistry" "Show stereochemistry")])))
+       (when condense?
+         [:button {:type "button" :role "menuitem" :title "Shift+E"
+                   :on-click #(choose! session selection (fn [] (swap! app-state editor/begin-condensation)) true)}
+          "Condense selection…"])
+       (when (and atom? (alternatives/query-site? document (second target)))
+         [:button {:type "button" :role "menuitem"
+                   :on-click #(choose (fn [] (swap! app-state editor/begin-alternative-group (second target))) false)}
+          "Define R-group…"])
+       (when abbreviation
+         [:<>
+          [:button {:type "button" :role "menuitem" :title "E" :aria-keyshortcuts "E"
+                    :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
+           "Expand abbreviation"]
+          (when (and linker (not (next targets)))
+            [:button {:type "button" :role "menuitem"
+                      :on-click #(choose (fn [] (swap! app-state editor/begin-atom-edit (:pos entity) true)) true)}
+             "Rename abbreviation…"])
+          (when (abbreviations/replaceable? document (second target))
+            [:button {:type "button" :role "menuitem"
+                      :on-click #(choose (fn [] (swap! app-state editor/begin-group-replacement (second target))) true)}
+             "Replace group…"])])
+       (when (and (not atom?) (arrange/insertion-site document (second target)))
+         [:button {:type "button" :role "menuitem"
+                   :on-click #(choose (fn [] (swap! app-state editor/begin-bond-insertion (second target))) false)}
+          "Insert atom…"])
+       (when (and atom? (arrange/linker-site document (second target)))
+         [:button {:type "button" :role "menuitem"
+                   :on-click #(choose (fn [] (swap! app-state editor/begin-linker-removal (second target))) false)}
+          "Remove atom and reconnect…"])
+       [molecule-actions session document target clean! properties!]
+       (when (and (not atom?) (chairs/site document (second target)))
+         [:button {:type "button" :role "menuitem" :on-click #(choose! session nil (fn [] (chair! (second target))) false)}
+          "Draw as chair…"])])))
 
 (defn- item-kind [document [kind :as item]]
   (case kind
@@ -619,7 +664,7 @@
          (<= degree 4) (or (nil? hydrogen-count) (= 4 (+ degree hydrogen-count)))
          (every? #(and (= 1 (:order % 1)) (not (:query-order %)) (not (m/dative-bond? %))) bonds))))
 
-(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes circle-face crossings] :as menu}
+(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes circle-face crossings section] :as menu}
              clean! branch-preview! stereo! aromatic! cip! properties! chair!]
   (let [{:keys [selection tool] :as state} @app-state
         document (editor/document state)
@@ -637,19 +682,19 @@
                     :ring "Ring options" :text "Caption options" :shape "Shape options" :math-formula "Math formula options"
                     :bracket "Bracket options" "Drawing object options")
         context (case kind (:atom :bond :arrow :text) kind :ring :bond :bracket :text nil)]
-    [:div.item-menu (menu-attrs session style label context)
-     (when multiple? [target-choices app-state document menu])
-     (when select-item?
+    [:div.item-menu (menu-attrs session style (get section-labels section label) context menu)
+     (when (and (not section) multiple?) [target-choices app-state document menu])
+     (when (and (not section) select-item?)
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state assoc :tool :select)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
                                    :math-formula "formula" "item"))])
-     (when circle-face
+     (when (and (not section) circle-face)
        [:button {:type "button" :role "menuitem" :title "Shift+Enter over the ring"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-circle-edit circle-face)) true)}
         "Edit delocalisation circle…"])
      (case kind
-       (:atom :bond) [atom-bond-actions session target multiple? (when (= :bond kind) (crossing-actions session document target crossings))
+       (:atom :bond) [atom-bond-actions session menu label (when (= :bond kind) (crossing-actions session document target crossings))
                       clean! branch-preview! stereo! cip! properties! chair!]
        :arrow [arrow-actions session target]
        :ring [:<>
@@ -683,7 +728,7 @@
         [:button {:type "button" :role "menuitem"
                   :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-plus id)) false)}
          (if (= 1 plus-link-count) "Unlink plus sign" (str "Unlink plus sign from " plus-link-count " steps"))]])
-     (when-let [items (m/artwork-layer-items document #{target})]
+     (when-let [items (when-not section (m/artwork-layer-items document #{target}))]
        (for [[label direction] [["Bring to front" :front] ["Send to back" :back]]]
          ^{:key direction}
          [:button {:type "button" :role "menuitem"

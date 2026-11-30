@@ -61,6 +61,12 @@ async function chooseArrangement(page, label, action = "click") {
   await menu.getByRole("menuitem", { name: label, exact: true })[action]();
 }
 
+async function openItemSection(page, label, action = "click") {
+  const menu = page.locator(".item-menu");
+  await menu.getByRole("menuitem", { name: label, exact: true })[action]();
+  await page.getByRole("menu", { name: label, exact: true }).waitFor();
+}
+
 async function chooseDrawingTool(tools, name, action = "click") {
   const button = label => tools.getByRole("button", { name: label, exact: true });
   if (["Vector artwork", "ChemDraw", "draw.io", "SMILES"].includes(name)) {
@@ -769,6 +775,11 @@ test("hold a touch on an atom or bond to edit a fused ring in place", async t =>
   await touch("touchStart", atom);
   await atomMenu.waitFor();
   await touch("touchEnd");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await openItemSection(page, "Atom position", "tap");
+  const atomPosition = page.getByRole("menu", { name: "Atom position", exact: true });
+  await atomPosition.getByRole("menuitem", { name: "Back to atom options", exact: true }).tap();
+  await atomMenu.waitFor();
   assert.deepEqual(await lineGeometry(canvas), original);
   await atomMenu.getByRole("menuitem", { name: "Select this atom", exact: true }).tap();
   await selectionAction(page, "Atom label").tap();
@@ -6040,6 +6051,7 @@ test("preview and flip one alkene while preserving a neighbouring stereocentre",
     const from = await lineEnd(canvas, 0, 1);
     const to = await lineEnd(canvas, 0, 2);
     await page.mouse.click(...from.map((value, i) => (value + to[i]) / 2), { button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
     await canvas.locator('[data-branch-moving="2"]').waitFor();
   };
@@ -6133,6 +6145,7 @@ test("flip an alkene toward clear space and preview why its other end is blocked
   const blockedPreview = canvas.locator("[data-branch-blocked-preview]");
   const open = async () => {
     await page.mouse.click(...double, { button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
     await moving.waitFor();
   };
@@ -6282,12 +6295,14 @@ test("show R/S and E/Z at the canvas and update the labels while editing", async
   const opposite = configuration === "(R)" ? "(S)" : "(R)";
   assert.ok(["(R)", "(S)"].includes(configuration));
   await moveToBond();
+  await openItemSection(page, "Branch");
   await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
   await label(bondLabel, "(Z)");
   await label(atomLabel, configuration);
   await canvas.press("Escape");
   await label(bondLabel, "(E)");
   await moveToBond();
+  await openItemSection(page, "Branch");
   await page.getByRole("menuitem", { name: "Flip alkene geometry…", exact: true }).click();
   await label(bondLabel, "(Z)");
   await canvas.press("Enter");
@@ -9301,10 +9316,10 @@ test("reflect a branch across a wedge without changing either stereocentre or th
   const start = await ink();
   const controls = page.getByRole("toolbar", { name: "Reflect branch", exact: true });
   const axis = canvas.locator("[data-branch-reflection-axis]");
-  const menu = page.getByRole("menu", { name: "Bond options" });
   const begin = async () => {
     await canvas.click({ button: "right", position: { x: 454, y: 330 } });
-    await menu.getByRole("menuitem", { name: "Reflect branch…", exact: true }).click();
+    await openItemSection(page, "Branch");
+    await page.getByRole("menuitem", { name: "Reflect branch…", exact: true }).click();
     await axis.waitFor({ state: "attached" });
     await controls.getByRole("button", { name: "Switch end", exact: true }).waitFor();
   };
@@ -9380,12 +9395,12 @@ test("preview branch rotation clear of a neighbouring atom label", async t => {
   await drag([437, 250], [468, 232]);
   await countBonds(8);
   await tool("Select");
-  const options = page.getByRole("menu", { name: "Bond options" });
   const controls = page.getByRole("toolbar", { name: "Rotate branch" });
   const status = page.getByRole("status");
   const open = async () => {
     await canvas.click({ button: "right", position: { x: 419, y: 250 } });
-    await options.getByRole("menuitem", { name: "Rotate branch…" }).click();
+    await openItemSection(page, "Branch");
+    await page.getByRole("menuitem", { name: "Rotate branch…" }).click();
     await controls.waitFor();
   };
   const waitForAngle = (angle, tolerance = 0.002) => page.waitForFunction(([angle, tolerance]) => {
@@ -9490,6 +9505,7 @@ test("keep a rotating branch's terminal label clear of a stationary bond", async
   const save = (format, name = "terminal-label-branch-rotation") => saveChainFixture(page, tools, name, format);
   const rotate = async () => {
     await page.mouse.click(...await point([419, 250]), { button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Rotate branch…" }).click();
     await controls.waitFor();
   };
@@ -9579,11 +9595,11 @@ test("rotate a branch through clear space in a foreground figure", async t => {
   await countBonds(8);
   await tool("Select");
   const before = await lineGeometry(canvas);
-  const options = page.getByRole("menu", { name: "Bond options" });
   const controls = page.getByRole("toolbar", { name: "Rotate branch" });
   const open = async () => {
     await canvas.click({ button: "right", position: { x: 419, y: 250 } });
-    await options.getByRole("menuitem", { name: "Rotate branch…" }).click();
+    await openItemSection(page, "Branch");
+    await page.getByRole("menuitem", { name: "Rotate branch…" }).click();
     await controls.waitFor();
   };
   const atAngle = angle => page.waitForFunction(angle => {
@@ -9709,7 +9725,7 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   await tool("Select");
   const before = await lineGeometry(canvas);
   const options = page.getByRole("menu", { name: "Bond options" });
-  const rotate = options.getByRole("menuitem", { name: "Rotate branch…" });
+  const rotate = page.getByRole("menuitem", { name: "Rotate branch…" });
   const controls = page.getByRole("toolbar", { name: "Rotate branch" });
   const pivot = canvas.locator("[data-branch-pivot]");
   const waitForAngle = (angle, tolerance = 0.001) => page.waitForFunction(([angle, tolerance]) => {
@@ -9721,10 +9737,24 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   const open = (x, y) => canvas.click({ button: "right", position: { x, y } });
   await open(365, 281);
   await options.waitFor();
-  assert.equal(await rotate.count(), 0);
+  assert.equal(await options.getByRole("menuitem", { name: "Branch", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
   await open(419, 250);
-  await rotate.click();
+  const branch = options.getByRole("menuitem", { name: "Branch", exact: true });
+  assert.equal(await rotate.count(), 0);
+  await options.getByRole("menuitem", { name: "Insert atom…", exact: true }).waitFor();
+  await screenshot(page, "bond-context-menu.png");
+  await branch.press("ArrowRight");
+  await rotate.waitFor();
+  assert.equal(await rotate.evaluate(button => button === document.activeElement), true);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await screenshot(page, "bond-context-branch.png");
+  await page.keyboard.press("ArrowLeft");
+  await branch.waitFor();
+  assert.equal(await branch.evaluate(button => button === document.activeElement), true);
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await branch.press("Enter");
+  await rotate.press("Enter");
   await controls.waitFor();
   const initialPivot = await pivot.getAttribute("data-branch-pivot");
   const aim = await point([481, 308]);
@@ -9741,6 +9771,7 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   await controls.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), before);
   await open(419, 250);
+  await openItemSection(page, "Branch");
   await rotate.click();
   await controls.waitFor();
   await page.mouse.move(...aim);
@@ -9755,6 +9786,7 @@ test("rotate an ethyl branch without moving the ring or stretching a bond", asyn
   assert.deepEqual(await lineGeometry(canvas), before);
 
   await open(419, 250);
+  await openItemSection(page, "Branch");
   await rotate.click();
   await controls.waitFor();
   await page.mouse.move(...aim);
@@ -9815,6 +9847,7 @@ test("rotate a branch using the floating icons in a narrow canvas", async t => {
   const originalPivot = await point([160, 150]);
   async function open() {
     await page.mouse.click(...await point([178, 150]), { button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Rotate branch…", exact: true }).click();
     await bar.waitFor();
   }
@@ -9897,6 +9930,7 @@ test("keep a tightly fitted ecdysteroid visible while rotating its tail", async 
     return [p.x, p.y];
   }, midpoint);
   await page.mouse.click(...placement, { button: "right" });
+  await openItemSection(page, "Branch");
   await page.getByRole("menuitem", { name: "Rotate branch…", exact: true }).click();
   const toolbar = page.getByRole("toolbar", { name: "Rotate branch", exact: true });
   const apply = toolbar.getByRole("button", { name: "Apply", exact: true });
@@ -28900,6 +28934,7 @@ test("match a fused reactant to a stationary bond without rotating it", async t 
   const reference = canvas.locator("[data-bond-length-reference]");
   const open = async () => {
     await page.mouse.click(...anchor, { button: "right" });
+    await openItemSection(page, "Align from here");
     await page.getByRole("menuitem", { name: "Match bond length…", exact: true }).click();
     await controls.waitFor();
   };
@@ -29329,6 +29364,7 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
   assert.match(identity, /C\/C=C\/C/);
   const open = async () => {
     await page.mouse.click(...coordinate, { button: "right" });
+    await openItemSection(page, "Align from here");
     await page.getByRole("menuitem", { name: "Match bond stroke…", exact: true }).click();
     await controls.waitFor();
     await canvas.locator("[data-bond-style-target]").waitFor({ state: "attached" });
@@ -29508,6 +29544,7 @@ test("orient a chiral reactant by a bond while its product stays fixed", async t
 
   const open = async () => {
     await page.mouse.click(...await middle(moving), { button: "right" });
+    await openItemSection(page, "Align from here");
     await page.getByRole("menuitem", { name: "Orient by this bond…" }).click();
     await controls.waitFor();
     await guide.waitFor({ state: "attached" });
@@ -40872,13 +40909,14 @@ test("preview paired branches and keep the edit together when one exit is covere
   const add = page.getByRole("menuitem", { name: "Add branches", exact: true });
   const openAtomMenu = async () => {
     await page.mouse.click(...atom, { button: "right" });
+    await openItemSection(page, "Atom position");
     await add.waitFor();
   };
   await openAtomMenu();
   await add.hover();
   await blocked.locator("[data-bond-artwork]").waitFor();
   assert.equal(await blocked.locator("line").count(), 2);
-  const menuY = await page.getByRole("menu", { name: "Atom options" }).boundingBox();
+  const menuY = await page.getByRole("menu", { name: "Atom position", exact: true }).boundingBox();
   const strokesY = await blocked.locator("line").evaluateAll(lines =>
     lines.map(line => { const box = line.getBoundingClientRect(); return [box.top, box.bottom]; }));
   assert.ok(strokesY.every(([top, bottom]) => menuY.y >= bottom || menuY.y + menuY.height <= top));
@@ -40900,6 +40938,7 @@ test("preview paired branches and keep the edit together when one exit is covere
   await blocked.waitFor();
   await page.keyboard.press("Escape");
   await add.waitFor({ state: "detached" });
+  await page.getByRole("menuitem", { name: "Atom position", exact: true }).press("Escape");
   assert.deepEqual(await lineGeometry(canvas), original);
   await page.mouse.move(...atom);
   await canvas.dispatchEvent("keydown", { key: "ª", code: "Digit9", altKey: true });
@@ -43437,7 +43476,7 @@ test("position one labelled atom to exact coordinates from its floating controls
   const x = dialog.getByRole("spinbutton", { name: "X (pt)", exact: true });
   const y = dialog.getByRole("spinbutton", { name: "Y (pt)", exact: true });
   const label = canvas.getByText("OH", { exact: true });
-  const positionAtom = page.getByRole("menu", { name: "Atom options", exact: true })
+  const positionAtom = page.getByRole("menu", { name: "Atom position", exact: true })
     .getByRole("menuitem", { name: "Position atom…", exact: true });
   const save = (format, name = "positioned-phenol") => saveChainFixture(page, tools, name, format);
   const atoms = output => {
@@ -43469,6 +43508,7 @@ test("position one labelled atom to exact coordinates from its floating controls
   const originalStrokes = await lineGeometry(canvas);
   const hit = await svgGlyphPoint(label);
   await page.mouse.click(...hit, { button: "right" });
+  await openItemSection(page, "Atom position");
   await positionAtom.click();
   await x.waitFor();
   near(Number(await x.inputValue()), oxygen.pos[0], 0.00051);
@@ -43489,6 +43529,8 @@ test("position one labelled atom to exact coordinates from its floating controls
 
   await page.mouse.move(...hit);
   await canvas.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Atom position", exact: true }).press("ArrowRight");
+  assert.equal(await positionAtom.evaluate(button => button === document.activeElement), true);
   await positionAtom.press("Enter");
   await x.fill(String(exact[0]));
   await y.fill(String(exact[1]));
@@ -51392,6 +51434,7 @@ test("rotate a bond branch clear of an existing mechanism arrow", async t => {
   const clear = await point([x, y - 100]);
   const rotate = async () => {
     await page.mouse.click(...await point([x + 18, y]), { button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Rotate branch…", exact: true }).click();
     await controls.waitFor();
   };
@@ -56457,6 +56500,7 @@ test("clean a distorted branch while keeping its fused scaffold and attachment f
   const swap = controls.getByRole("button", { name: "Switch end", exact: true });
   const open = async () => {
     await page.mouse.click(...await point([332, 278]), { button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Clean up branch…", exact: true }).click();
     await page.getByRole("status").getByText("Both attachment ends stay fixed", { exact: false }).waitFor();
   };
@@ -60354,6 +60398,7 @@ test("set an exact bond angle and preview the linked reaction before applying", 
       return [p.x,p.y];
     });
     await page.mouse.click(...at, { button: "right" });
+    await openItemSection(page, "Align from here");
     await page.getByRole("menuitem", { name: "Orient by this bond…", exact: true }).click();
     await controls.waitFor();
     await canvas.press("a");
@@ -70100,6 +70145,7 @@ test("reshape and position an atom in a linked reaction without covering nearby 
 
   const openPosition = async () => {
     await page.mouse.click(...await svgGlyphPoint(hydroxyl), { button: "right" });
+    await openItemSection(page, "Atom position");
     await page.getByRole("menuitem", { name: "Position atom…", exact: true }).click();
   };
   await openPosition();
@@ -70119,8 +70165,9 @@ test("reshape and position an atom in a linked reaction without covering nearby 
   assert.equal(await apply.isDisabled(), true);
   await page.setViewportSize({ width: 320, height: 216 });
   await dialog.and(page.locator(".docked-formatting")).waitFor();
-  assert.ok((await canvas.boundingBox()).height >= 110);
   await screenshot(page, "atom-position-short-pane.png");
+  const canvasHeight = (await canvas.boundingBox()).height;
+  assert.ok(canvasHeight >= 110, `Exact atom positioning left only ${canvasHeight}px of canvas`);
   await override.click();
   await page.waitForFunction(() => document.querySelector('[aria-label="Position atom"] button[aria-label="Apply"]:enabled'));
   await override.click();
@@ -70462,6 +70509,7 @@ test("keep a labelled ring visible during scaling and bond length matching", asy
   const align = page.getByRole("toolbar", { name: "Match bond length", exact: true });
   await canvas.press("Escape");
   await page.mouse.click(...await mid(3), { button: "right" });
+  await openItemSection(page, "Align from here");
   await page.getByRole("menuitem", { name: "Match bond length…", exact: true }).click();
   await page.mouse.move(...await mid(6));
   await page.getByRole("alert").filter({ hasText: "Atom labels would cover a bond" }).waitFor();
@@ -71036,6 +71084,7 @@ test("rotate and scale a drawn reaction about an atom in its shared intermediate
   const markerPosition = () => marker.evaluate(el => ["cx", "cy"].map(axis => Number(el.getAttribute(axis))));
   const open = async () => {
     await page.mouse.click(...await point([578, 331]), { button: "right" });
+    await openItemSection(page, "Atom position");
     await page.getByRole("menuitem", { name: "Transform around this atom…", exact: true }).click();
     await marker.waitFor();
     assert.equal(await angle.evaluate(el => el === document.activeElement), true);
@@ -75250,6 +75299,7 @@ async function stampReferenceBranches(t, example) {
 
   async function copyBranch() {
     await canvas.click({ position: { x: sourceBond[0], y: sourceBond[1] }, button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Copy branch to atom…" }).click();
     await page.getByRole("button", { name: "Done copying" }).waitFor();
   }
@@ -75364,6 +75414,7 @@ test("move a formyl branch to another site on a hand-drawn benzene", async t => 
   const status = page.getByRole("status");
   async function startMove() {
     await canvas.click({ position: { x: attachment[0], y: attachment[1] }, button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Move branch to atom…", exact: true }).click();
     await page.getByRole("button", { name: "Cancel move", exact: true }).waitFor();
   }
@@ -75495,6 +75546,7 @@ test("carry a mechanism arrow when reattaching the bond it starts from", async t
   const status = page.getByRole("status");
   async function aimMove() {
     await canvas.click({ position: { x: stem[0], y: stem[1] }, button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Copy branch to atom…", exact: true }).waitFor();
     const move = page.getByRole("menuitem", { name: "Move branch to atom…", exact: true });
     assert.equal(await move.count(), 1, "A mechanism attachment should not prevent moving the branch");
@@ -78201,6 +78253,7 @@ test("transfer a branch across a two-step reaction without breaking its links", 
   const status = page.getByRole("status");
   const start = async () => {
     await canvas.click({ position: { x: stem[0], y: stem[1] }, button: "right" });
+    await openItemSection(page, "Branch");
     await page.getByRole("menuitem", { name: "Move branch to atom…", exact: true }).click();
   };
   await start();
