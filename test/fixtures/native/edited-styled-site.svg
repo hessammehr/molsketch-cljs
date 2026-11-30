@@ -1,0 +1,11 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="74px" height="16px" viewBox="0 0 74 16" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 23.8008 10.5864)" style="font:italic normal normal 200px 'Helvetica'" >
+Marker</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 54.9141 12.8862)" style="font:normal normal normal 150px 'Helvetica'" >
+2</text>
+<text x="0" y="0" stroke="transparent" fill="#3a7c87" transform="matrix(0.05 0 0 0.05 59.0852 10.5864)" style="font:normal normal bold 240px 'Arial'" >
+-B</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -90 -43)" d="M 2250.45,990 L 2250.45,1010 L 1840,1010 L 1840,990 L 2250.45,990 Z " />
+</svg>

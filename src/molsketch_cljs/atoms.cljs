@@ -3,6 +3,7 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.atom-query :as atom-query]
+            [molsketch-cljs.captions :as captions]
             [molsketch-cljs.generic-substituents :as generic-substituents]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.symbols :as symbols]
@@ -214,6 +215,20 @@
                   (and (nil? (:label parsed)) (= elem (:elem parsed))))
                 (catch :default _ false)))))
 
+(defn- display-label? [{:keys [label element-list generic-nickname]}]
+  (and (seq label) (not (or element-list generic-nickname
+                           (abbreviations/known-label? label) (linker-formula label)))))
+
+(defn literal-label-runs [{:keys [label label-runs] :as node}]
+  (when (and (seq label-runs) (= label (captions/text label-runs))
+             (not-any? node [:abbreviation :element-list :generic-nickname :mol-alias])
+             (not-any? :formula? label-runs)
+             (try (display-label? (parse-label label)) (catch :default _ false)))
+    label-runs))
+
+(defn- literal-label-edit? [source parsed]
+  (and (literal-label-runs source) (nil? (:radical parsed)) (display-label? parsed)))
+
 (defn editable-formula [{:keys [elem isotope hydrogen-count charge radical] :or {elem :C} :as node}]
   (let [charge (or charge 0)]
     (when (and node (element-set elem) (simple-label? node)
@@ -243,16 +258,19 @@
    :label-font "" :label-size "" :typeface ""}
     (:mol-alias node) (assoc :mol-alias (:mol-alias node))))
 
-(defn label-fields [fields text]
-  (let [parsed (parse-label text)]
-    (merge fields {:label text :charge (str (:charge parsed 0)) :isotope (str (:isotope parsed ""))
-                   :radical (str (:radical parsed 0)) :hydrogens (str (:hydrogen-count parsed ""))})))
+(defn label-fields [fields text & [source]]
+  (let [parsed (parse-label text)
+        atom (if (literal-label-edit? source parsed) source parsed)]
+    (merge fields {:label text :charge (str (:charge atom 0)) :isotope (str (:isotope atom ""))
+                   :radical (str (:radical atom 0)) :hydrogens (str (:hydrogen-count atom ""))})))
 
 (def label-alignments #{:left :center :right :above :below})
 
 (defn properties [{:keys [label charge isotope radical hydrogens visibility alignment show-hydrogens
-                          atom-number show-atom-number ring-bond-count unsaturation substitution-count hydrogen-query]}]
+                          atom-number show-atom-number ring-bond-count unsaturation substitution-count hydrogen-query]}
+                  & [source]]
   (let [parsed (parse-label label)
+        parsed (cond-> parsed (literal-label-edit? source parsed) (dissoc :elem))
         props (assoc parsed :label (:label parsed) :charge (integer charge -128 127 "Charge")
                             :radical (integer radical 0 3 "Radical type")
                             :isotope (when-not (str/blank? isotope) (integer isotope 1 65535 "Isotope mass"))
@@ -319,7 +337,7 @@
 (defn update-node
   "Apply explicit property changes and invalidate only derived label data.
   Untouched imported labels retain their original runs and placement."
-  [node properties & [inherited-font]]
+  [node properties & [inherited-font draft-runs]]
   (let [{:keys [style label-face]} properties
         properties (cond-> (dissoc properties :style :label-face) (contains? properties :elem) (update :elem #(or % :C)))
         properties (cond-> properties
@@ -327,26 +345,35 @@
                           (or (contains? properties :elem) (contains? properties :label)))
                      (assoc :mol-alias nil))
         properties (replacement-properties node properties)
-        changed (cond-> (set (filter #(not= (get node %) (get properties %)) (keys properties)))
+        changed (cond-> (into #{} (filter (fn [key]
+                                          (let [before (get node key) after (get properties key)]
+                                            (if (#{:charge :radical} key)
+                                              (not= (or before 0) (or after 0))
+                                              (not= before after)))))
+                              (keys properties))
                   (and (contains? properties :isotope) (:mass-difference node)) (conj :isotope))
         chemical? (some changed chemical-keys)
         label? (some changed (concat chemical-keys [:generic-nickname :label :mol-alias :label-visibility :hide-hydrogens?]))
-        placement? (or label? (changed :label-alignment))
         abbreviation (when (changed :label) (abbreviations/group (:label properties)))
+        edited-runs (when (and (changed :label) (not chemical?) (display-label? properties))
+                      (when-let [runs (literal-label-runs node)]
+                        (captions/change-text (or (not-empty draft-runs) runs) (:label properties))))
+        rebuild-label? (and label? (empty? edited-runs))
         run (first (or (seq (remove #(pos? (bit-and 96 (:face % 0))) (:label-runs node))) (:label-runs node)))
         run-style (when run (cond-> {} (:font run) (assoc :font (:font run))
                                              (:size run) (assoc :font-size (:size run))
                                              (:color run) (assoc :color (:color run))))
         result (cond-> node
-                 label? (-> (as-> n (apply dissoc n label-cache))
-                            (assoc :label-face (bit-and 31 (:face run (:label-face node 0))))
-                            (update :style merge run-style))
+                 rebuild-label? (-> (as-> n (apply dissoc n label-cache))
+                     (assoc :label-face (bit-and 31 (:face run (:label-face node 0))))
+                     (update :style merge run-style))
+                 (seq edited-runs) (-> (assoc :label-runs edited-runs) (dissoc :label-box))
                  (and label? (simple-label? node)) (dissoc :label)
                  (or (changed :elem) (changed :generic-nickname) (changed :element-list)
-                     (and (changed :label) (not (simple-label? node)))) (assoc :replace-source-atom? true)
+                     (and (changed :label) (not (simple-label? node)) (empty? edited-runs))) (assoc :replace-source-atom? true)
                  (or (changed :elem) (changed :label) (changed :element-list)) (dissoc :abbreviation :abbreviation-axis :generic-nickname)
                  abbreviation (assoc :abbreviation abbreviation :replace-source-atom? true)
-                 placement? (dissoc :label-pos :label-box :label-anchor :label-reverse?)
+                 (changed :label-alignment) (dissoc :label-pos :label-box :label-anchor :label-reverse?)
                  chemical? (dissoc :mass-difference)
                  (some changed (remove #{:isotope} chemical-keys)) (dissoc :valence))
         result (if (empty? changed) node

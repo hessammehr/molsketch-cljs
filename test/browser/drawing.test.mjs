@@ -43211,6 +43211,94 @@ test("transfer custom atom labels with editable doublet dots", async t => {
   assert.deepEqual(await centre(dot), before);
 });
 
+test("edit a styled imported atom label without losing its runs or element", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 640, height: 460 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const source = `<CDXML LabelFont="3" LabelSize="10" LabelFace="96">
+    <fonttable><font id="3" name="Helvetica" charset="utf-8"/><font id="4" name="Arial" charset="utf-8"/></fonttable>
+    <colortable><color r="1" g="1" b="1"/><color r="0" g="0" b="0"/><color r="0.23" g="0.49" b="0.53"/></colortable>
+    <page id="1"><fragment id="2"><n id="3" p="92 50"/><n id="4" p="118 50" Element="7" NumHydrogens="2" LabelDisplay="Left">
+      <t p="115 53.6" LabelJustification="Left"><s font="3" size="10" face="2">Probe</s><s font="3" size="10" face="32">2</s><s font="4" size="12" face="1" color="4">-A</s></t>
+    </n><b id="5" B="3" E="4" Order="1"/></fragment></page></CDXML>`;
+  async function open(input) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(1);
+  }
+  await open({ name: "styled-site.cdxml", mimeType: "application/xml", buffer: Buffer.from(source) });
+  const label = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^(Probe|Marker)/ });
+  const styles = () => label.locator("tspan").evaluateAll(spans => spans.map(span => ({
+    text: span.textContent,
+    type: ["font-family", "font-size", "font-style", "font-weight", "fill"].map(key => span.getAttribute(key)),
+    y: Number(span.getAttribute("y")),
+  })));
+  await label.waitFor();
+  const original = await styles();
+  assert.deepEqual(original.map(run => run.text), ["Probe", "2", "-A"]);
+  assert.ok(original[1].y > original[0].y, "The imported 2 is a subscript");
+  assert.notDeepEqual(original[0].type, original[2].type);
+  const save = format => saveChainFixture(page, tools, "edited-styled-site", format);
+  const chemdrawNotice = status.getByText(/ChemDraw can discard an atom's identity behind a custom label/);
+  const checkNitrogen = async () => {
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const atom = [...xml.getElementsByTagName("n")].find(node => /^(Probe|Marker)/.test(node.textContent.trim()));
+    assert.ok(atom, "The atom still has its custom label");
+    assert.deepEqual([atom.getAttribute("Element"), atom.getAttribute("NumHydrogens")], ["7", "2"]);
+    assert.deepEqual(atom.getAttribute("p").split(/\s+/).map(Number), [118, 50]);
+    const origin = atom.getElementsByTagName("t")[0].getAttribute("p").split(/\s+/).map(Number);
+    near(origin[0], 115, 0.001);
+    near(origin[1], 53.6, 0.001);
+  };
+  await checkNitrogen();
+
+  async function begin() {
+    const glyph = await label.locator("tspan").first().boundingBox();
+    await page.mouse.move(glyph.x + glyph.width / 2, glyph.y + glyph.height / 2);
+    await canvas.press("t");
+    const input = page.getByRole("textbox", { name: "Atom or label", exact: true });
+    await input.waitFor();
+    return input;
+  }
+  const input = await begin();
+  assert.equal(await input.inputValue(), "Probe2-A");
+  await input.fill("Probe2-B");
+  await input.fill("Marker2-B");
+  const expected = original.map((run, index) => ({ ...run, text: ["Marker", "2", "-B"][index] }));
+  const check = async () => {
+    await label.filter({ hasText: /^Marker2-B$/ }).waitFor();
+    const runs = await styles();
+    assert.deepEqual(runs.map(({ text, type }) => [text, type]), expected.map(({ text, type }) => [text, type]));
+    near(runs[1].y - runs[0].y, expected[1].y - expected[0].y, 0.001);
+  };
+  await check();
+  await input.press("Enter");
+  await input.waitFor({ state: "detached" });
+  await check();
+  await checkNitrogen();
+  await canvas.press("ControlOrMeta+z");
+  await label.filter({ hasText: /^Probe2-A$/ }).waitFor();
+  assert.deepEqual(await styles(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await check();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const exported = await save(format);
+    if (format !== "svg") await chemdrawNotice.waitFor();
+    await open(exported);
+    await check();
+    await checkNitrogen();
+  }
+  await screenshot(page, "edited-styled-atom-label.png");
+
+  const typed = await begin();
+  await typed.fill("¹⁸OH");
+  await typed.press("Enter");
+  await typed.waitFor({ state: "detached" });
+  await canvas.getByText(/^(18OH|18HO)$/).waitFor();
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C[18OH]");
+});
+
 test("give the inline bromide minus a full-width glyph and a clear gap", async t => {
   const { page, canvas, tools } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

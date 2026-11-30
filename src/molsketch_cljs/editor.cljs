@@ -6033,7 +6033,7 @@
     (if (> (count ids) 1) (assoc state :message "Select one atom to edit its label; +/− edits selected charges")
       (assoc (cancel state) :atom-edit {:base base :id id :position position :fields fields :initial fields
                                       :preview preview :result-id result-id :abbreviation? abbreviation?
-                                      :counted-linker? (boolean counted)}))))
+                                      :counted-linker? (boolean counted) :label-runs (atoms/literal-label-runs node)}))))
 
 (defn atom-input-value [{:keys [fields abbreviation? replacement? typed-label?]} node]
   ;; Property edits display the validated formula while the typed label remains the valence input.
@@ -6087,9 +6087,10 @@
    :hydrogen-query [:hydrogen-query]
    :visibility [:label-visibility] :alignment [:label-alignment] :show-hydrogens [:hide-hydrogens?]})
 
-(defn- atom-draft-properties [{:keys [base id fields initial edited-fields]}]
-  (let [original-query (get-in base [:nodes id :element-list])
-        parsed (cond-> (atoms/properties fields)
+(defn- atom-draft-properties [{:keys [base id fields initial edited-fields replacement?]}]
+  (let [source (get-in base [:nodes id])
+        original-query (:element-list source)
+        parsed (cond-> (atoms/properties fields (when-not replacement? source))
                  (and original-query (= (:label fields) (:label initial)))
                  (assoc :element-list original-query)
                  (contains? fields :mol-alias)
@@ -6111,21 +6112,24 @@
       properties)))
 
 (defn change-atom-field [state field value]
-  (let [{:keys [base id position fields abbreviation? replacement? counted-linker? edited-fields] :as draft} (:atom-edit state)
+  (let [{:keys [base id position fields abbreviation? replacement? counted-linker? edited-fields label-runs] :as draft} (:atom-edit state)
         fields (cond-> (assoc fields field value) (= field :label) (dissoc :mol-alias))
         edited-fields (cond-> (conj (or edited-fields #{}) field)
                         (= field :label) (disj :charge :radical :hydrogens))
         draft (cond-> (assoc draft :fields fields :edited-fields edited-fields)
                 (= field :label) (assoc :typed-label? true)
+                (and (= field :label) (some? label-runs)) (update :label-runs captions/change-text value)
                 (#{:isotope :charge :radical :hydrogens} field) (dissoc :typed-label?))
         state (assoc state :atom-edit draft)]
     (try
-      (let [fields (if (and (= field :label) (not abbreviation?)) (atoms/label-fields fields value) fields)
+      (let [current (get-in base [:nodes id] {})
+            fields (if (and (= field :label) (not abbreviation?))
+                     (atoms/label-fields fields value (when-not replacement? current)) fields)
             properties (when-not abbreviation? (atom-draft-properties (assoc draft :fields fields)))
             properties (merge properties (atoms/typography-properties fields))
-            current (get-in base [:nodes id] {})
             font (get-in base [:style :font])
-            node (when-not (or replacement? counted-linker?) (atoms/update-node current properties font))
+            node (when-not (or replacement? counted-linker?)
+                   (atoms/update-node current properties font (:label-runs draft)))
             [preview id] (cond counted-linker? [(replace-group base id (assoc properties :label (:label fields))) id]
                                replacement? [(replace-group base id properties) id]
                                id [(edit-atom-label base id node properties) id]
