@@ -131,7 +131,7 @@
   :where(.molsketch-editor) :is(.toolbox, .toolbox-group) { gap: 0; }
   :where(.molsketch-editor) .toolbox-group { padding-left: 1px; }
   :where(.molsketch-editor) :is(.file-menu, .edit-menu, .tools-menu) > summary { gap: 3px; padding-inline: 3px; min-width: 28px; }
-  :where(.molsketch-editor) .selection-colour-menu > summary { gap: 3px; padding-inline: 2px; }
+  :where(.molsketch-editor) .drawing-colour-menu > summary { gap: 3px; padding-inline: 2px; }
 }
 @container (575px < width <= 825px) {
   :where(.molsketch-editor) .toolbox-split:has(.icon-drawer) { position: static; }
@@ -156,7 +156,7 @@
 @container (max-width: 400px) {
   :where(.molsketch-editor) .toolbox { padding-inline: 3px; }
   :where(.molsketch-editor) .toolbox-more { display: contents; }
-  :where(.molsketch-editor) .selection-colour-menu > summary { gap: 2px; }
+  :where(.molsketch-editor) .drawing-colour-menu > summary { gap: 2px; }
 }
 @container (max-width: 460px) {
   :where(.molsketch-editor) .toolbox { padding-inline: 0; }
@@ -166,8 +166,8 @@
   :where(.molsketch-editor) .toolbox-row :is(.toolbox-group > button, .toolbox-split > button) { width: 24px; min-width: 24px; padding-inline: 1px; }
   :where(.molsketch-editor) .toolbox-row .toolbox-split > button .arrow-preview { width: 20px; height: 15px; }
   :where(.molsketch-editor) .toolbox-row .tool-variants > summary { min-width: 18px; padding-inline: 4px; }
-  :where(.molsketch-editor) .selection-colour-menu > summary { justify-content: center; width: 24px; }
-  :where(.molsketch-editor) .selection-colour-menu > summary::after { content: none; }
+  :where(.molsketch-editor) .drawing-colour-menu > summary { justify-content: center; width: 24px; }
+  :where(.molsketch-editor) .drawing-colour-menu > summary::after { content: none; }
 }
 @container (max-width: 359px) {
   :where(.molsketch-editor) .file-menu > summary { width: 24px; min-width: 24px; justify-content: center; padding-inline: 1px; }
@@ -418,8 +418,20 @@
 :where(.molsketch-editor[data-short-pane]) .editor-status { flex-basis: 24px; font-size: 12px; }
 :where(.molsketch-editor[data-short-pane]) .editor-fit-drawing { height: 22px; }
 :where(.molsketch-editor) .canvas-options { top: 6px; left: 6px; }
+:where(.molsketch-editor) .selection-toolbar:has(.selection-colour-menu[open]) { overflow: visible; }
+:where(.molsketch-editor) .selection-toolbar .selection-colour-menu { position: static; }
+:where(.molsketch-editor) .selection-toolbar .selection-colour-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }
+:where(.molsketch-editor) .selection-toolbar .selection-colour-menu > summary::after { content: none; }
 :where(.molsketch-editor) .selection-toolbar > .caption-controls > button { display: inline-flex; align-items: center; gap: 4px; }
 :where(.molsketch-editor) .selection-action-label { font-size: 12px; font-weight: 550; }
+:where(.molsketch-editor) .compact-selection-toolbar .selection-action-label { display: none; }
+:where(.molsketch-editor) .compact-selection-toolbar .colour-popover { padding: 4px; }
+:where(.molsketch-editor) .compact-selection-toolbar .colour-scope { display: none; }
+:where(.molsketch-editor) .compact-selection-toolbar .colour-swatches { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+:where(.molsketch-editor) .compact-selection-toolbar .colour-swatch { min-height: 27px; padding: 2px; }
+:where(.molsketch-editor) .compact-selection-toolbar .colour-swatch .colour-chip { width: 21px; height: 21px; }
+:where(.molsketch-editor) .compact-selection-toolbar .custom-colour { grid-template-columns: 24px minmax(0, 1fr); gap: 3px; }
+:where(.molsketch-editor) .compact-selection-toolbar .custom-colour button { grid-column: 1 / -1; text-align: center; }
 :where(.molsketch-editor) .canvas-options .reaction-controls :is(.tool-label, button > kbd) { display: none; }
 :where(.molsketch-editor) .canvas-options .reaction-controls .tool-compact { display: block; }
 :where(.molsketch-editor) .chemistry-findings { top: 6px; right: 6px; }

@@ -444,6 +444,11 @@ async function openColours(tools, label) {
   return tools.getByRole("group", { name: label, exact: true });
 }
 
+async function openSelectionColours(page) {
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  return openColours(actions, "Selection colour");
+}
+
 async function fillColour(tools, value) {
   const palette = await openColours(tools, "Ring fill colours");
   await palette.getByRole("button", { name: value, exact: true }).click();
@@ -7435,7 +7440,7 @@ test("find repeated fragments on the canvas and edit the selected occurrences", 
     .map(element => element.getAttribute("data-bond")).sort((a,b) => Number(a) - Number(b)), colour);
   const paintedStroke = canvas.locator(`[data-bond] [stroke="${colour}" i]`).first();
   const paint = async () => {
-    await (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+    await (await openSelectionColours(page)).getByRole("button", { name: colour, exact: true }).click();
     await paintedStroke.waitFor({ state: "attached" });
   };
   const transform = () => canvas.locator('[data-canvas-layer]').getAttribute("transform");
@@ -7617,7 +7622,7 @@ test("keep the canvas still while searching and selecting a repeated carbonyl in
   await search.waitFor({ state: "detached" });
   assert.ok(await canvas.evaluate(svg => svg === document.activeElement));
   const colour = "#3B7E88";
-  await (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+  await (await openSelectionColours(page)).getByRole("button", { name: colour, exact: true }).click();
   const coloured = canvas.locator(`[data-bond]:has([stroke="${colour}" i])`);
   await coloured.waitFor();
   assert.equal(await coloured.getAttribute("data-bond"), await canvas.locator("[data-bond]").last().getAttribute("data-bond"));
@@ -7706,7 +7711,7 @@ test("pick the closer carbonyl when structure search highlights overlap", async 
   await search.waitFor({ state: "detached" });
   await canvas.locator(`[data-bond-highlight="${lower}"]`).waitFor({ state: "detached" });
   const colour = "#3B7E88";
-  await (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+  await (await openSelectionColours(page)).getByRole("button", { name: colour, exact: true }).click();
   const coloured = canvas.locator(`[data-bond] [stroke="${colour}" i]`);
   await coloured.first().waitFor({ state: "attached" });
   const carbonylColours = () => canvas.locator("[data-bond]").evaluateAll((groups, colour) => groups
@@ -11860,7 +11865,7 @@ test("sample the stroke of a drawn arrow for both arrows in a route", async t =>
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
   await page.mouse.click(...await onShaft(2, 0.02));
-  const ink = await openColours(tools, "Selection colour");
+  const ink = await openSelectionColours(page);
   await ink.getByRole("button", { name: "#3B7E88", exact: true }).click();
   await click(895, 480);
   const original = await stroke();
@@ -17229,7 +17234,7 @@ test("import, drag, and recolour ChemDraw frames without changing the molecule",
   await waitForOutline(draggedInk, true);
   const rotatedInk = await outline();
 
-  await (await openColours(tools, "Selection colour")).getByRole("button", { name: "#3B7E88", exact: true }).click();
+  await (await openSelectionColours(page)).getByRole("button", { name: "#3B7E88", exact: true }).click();
   await canvas.locator('[data-shape="502"][stroke="#3B7E88" i]').waitFor();
   const selected = await save("cdxml", true);
   await canvas.press("Control+z");
@@ -22555,7 +22560,7 @@ test("make a stereocentre's hydrogen explicit and collapse it without changing c
   assert.equal(await smiles(), identity);
 });
 
-test("an empty selection sets the colour for new strokes", async t => {
+test("set drawing ink and recolour existing strokes independently", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const preset = "#E54438", selectionColour = "#21773F", custom = "#873D91", customSelection = "#19486F";
   const openDrawingColour = () => openColours(tools, "Drawing colour");
@@ -22617,16 +22622,26 @@ test("an empty selection sets the colour for new strokes", async t => {
   const a = await lineEnd(canvas, 0, 1), b = await lineEnd(canvas, 0, 2);
   const selectFirstBond = () => page.mouse.click((a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
   await selectFirstBond();
-  const selectionPalette = await openColours(tools, "Selection colour");
+  const selectionPalette = await openSelectionColours(page);
   await selectionPalette.getByText("Selected artwork", { exact: true }).waitFor();
   await swatch(selectionPalette, selectionColour).click();
   await inColour(selectionColour).waitFor({ state: "attached" });
   assert.equal(await inColour(preset).count(), 11);
-  await click(890, 490);
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  await actions.locator('summary[aria-label="Selection colour"]').press("ArrowDown");
+  await selectionPalette.getByRole("button", { name: selectionColour, exact: true }).waitFor();
+  const previewHex = selectionPalette.getByRole("textbox", { name: "Hex colour", exact: true });
+  await previewHex.fill("#912186");
+  await inColour("#912186").waitFor({ state: "attached" });
   const drawingPalette = await openDrawingColour();
   await drawingPalette.getByText("New artwork", { exact: true }).waitFor();
+  await inColour("#912186").waitFor({ state: "detached" });
   assert.equal(await swatch(drawingPalette, preset).getAttribute("aria-pressed"), "true");
+  assert.equal(await tools.locator('summary[aria-label="Selection colour"]').count(), 0);
   await chooseCustom(drawingPalette, custom);
+  await inColour(selectionColour).waitFor({ state: "attached" });
+  await actions.waitFor();
+  assert.equal(await inColour(custom).count(), 0);
 
   await tool("Arrow");
   await drag([430, 340], [535, 340]);
@@ -22651,7 +22666,7 @@ test("an empty selection sets the colour for new strokes", async t => {
   assert.equal(await shaft.count(), 1);
   await tool("Select");
   await selectFirstBond();
-  await chooseCustom(await openColours(tools, "Selection colour"), customSelection);
+  await chooseCustom(await openSelectionColours(page), customSelection);
   await inColour(customSelection).waitFor({ state: "attached" });
   await click(890, 490);
   const reset = await openDrawingColour();
@@ -22668,12 +22683,47 @@ test("an empty selection sets the colour for new strokes", async t => {
   await screenshot(page, "drawing-colour-workflow.png");
 });
 
+test("use the selection colour palette by touch in a short editor pane", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: true, isMobile: true,
+  });
+  await tools.getByRole("button", { name: "Ring", exact: true }).tap();
+  await canvas.tap({ position: { x: 135, y: 42 } });
+  await countBonds(6);
+  await tools.getByRole("button", { name: "Select", exact: true }).tap();
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const trigger = actions.locator('summary[aria-label="Selection colour"]');
+  await trigger.waitFor();
+  await canvas.tap({ position: { x: 135, y: 42 } });
+  await trigger.tap();
+  const palette = actions.getByRole("group", { name: "Selection colour", exact: true });
+  const [box, area] = await Promise.all([palette.boundingBox(), canvas.boundingBox()]);
+  assert.ok(box && box.x >= area.x && box.x + box.width <= area.x + area.width, JSON.stringify(box));
+  assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height, JSON.stringify(box));
+  assert.ok(await canvas.evaluate(svg => {
+    const area = svg.getBoundingClientRect();
+    return svg.contains(document.elementFromPoint(area.x + 135, area.y + 42));
+  }), "the ring remains reachable while the palette is open");
+  await screenshot(page, "short-pane-selection-colour.png");
+  await palette.getByRole("button", { name: "#E54438", exact: true }).tap();
+  await palette.waitFor({ state: "hidden" });
+  await canvas.locator('[data-bond] line[stroke="#E54438"]').nth(5).waitFor();
+  await trigger.tap();
+  await palette.getByRole("textbox", { name: "Hex colour", exact: true }).fill("#19486F");
+  await palette.getByRole("button", { name: "Apply", exact: true }).tap();
+  await palette.waitFor({ state: "hidden" });
+  await canvas.locator('[data-bond] line[stroke="#19486F"]').nth(5).waitFor();
+  await tools.locator('summary[aria-label="Drawing colour"]').tap();
+  const drawingPalette = tools.getByRole("group", { name: "Drawing colour", exact: true });
+  assert.equal(await drawingPalette.getByRole("button", { name: "#000000", exact: true }).getAttribute("aria-pressed"), "true");
+});
+
 test("colour a whole molecule, one bond, and a ring interior from the two palettes", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const stroke = canvas.locator("[data-bond] :is(line,[data-joined-bond])");
   const colourOf = index => stroke.nth(index).evaluate(node => node.getAttribute("stroke") ?? node.getAttribute("fill"));
   const paint = async (palette, value) => palette.getByRole("button", { name: value, exact: true }).click();
-  const selectionPalette = () => openColours(tools, "Selection colour");
+  const selectionPalette = () => openSelectionColours(page);
   const fillPalette = () => openColours(tools, "Ring fill colours");
   const hex = palette => palette.getByRole("textbox", { name: "Hex colour", exact: true });
   const bondsAt = async index => {
@@ -22713,7 +22763,7 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
   await paint(palette, "#E54438");
   await colourCount("#E54438", 6);
   await colourCount("#000000", 6);
-  const strokeChip = tools.locator(".selection-colour-menu > summary .colour-chip:visible");
+  const strokeChip = page.locator(".selection-colour-menu > summary .colour-chip:visible");
   assert.equal(await strokeChip.evaluate(node => getComputedStyle(node).backgroundColor), rgb("#E54438"));
   await canvas.press("Control+z");
   await colourCount("#E54438", 0);
@@ -22804,7 +22854,7 @@ test("preview palette colours on a selected route before applying an edit", asyn
   await page.mouse.click(...await midpoint(0), { button: "right" });
   await page.getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
 
-  const palette = () => openColours(tools, "Selection colour");
+  const palette = () => openSelectionColours(page);
   const colourCount = (colour, count) => page.waitForFunction(([colour, count]) => {
     return [...document.querySelectorAll("svg.canvas [data-bond] :is(line,[data-joined-bond])")]
       .filter(node => (node.getAttribute("stroke") ?? node.getAttribute("fill"))?.toUpperCase() === colour).length === count;
@@ -22915,7 +22965,7 @@ test("recolour a bond without opening a notch at the carbon junction", async t =
     }
   };
   await click(385, 359);
-  await (await openColours(tools, "Selection colour")).getByRole("button", { name: green, exact: true }).click();
+  await (await openSelectionColours(page)).getByRole("button", { name: green, exact: true }).click();
   await check(0.0002);
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
@@ -22970,7 +23020,7 @@ test("recolour four bonds with clean seams at their shared carbon", async t => {
   const colours = ["#21773F", "#E54438", "#355CAB", "#000000"];
   async function recolour(index) {
     await page.mouse.click(...hits[index]);
-    await (await openColours(tools, "Selection colour")).getByRole("button", {
+    await (await openSelectionColours(page)).getByRole("button", {
       name: colours[index], exact: true,
     }).click();
   }
@@ -23053,7 +23103,7 @@ test("keep an offset double bond connected to a differently coloured bond", asyn
   const joined = canvas.locator("[data-bond] [data-joined-bond]");
   const selectColour = async () => {
     await click(385, 359);
-    await (await openColours(tools, "Selection colour")).getByRole("button", { name: green, exact: true }).click();
+    await (await openSelectionColours(page)).getByRole("button", { name: green, exact: true }).click();
   };
   async function sharedJoin(tolerance) {
     await joined.nth(1).waitFor({ state: "attached" });
@@ -23138,7 +23188,7 @@ test("share coloured bond corners at a branched alkene", async t => {
 
   for (const [index, colour] of colours.entries()) {
     await click(...hit[index]);
-    await (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+    await (await openSelectionColours(page)).getByRole("button", { name: colour, exact: true }).click();
   }
   await canvas.press("Escape");
 
@@ -24185,7 +24235,7 @@ test("pick just one painted face of a hand-drawn fused ring from its menu", asyn
   const painted = () => canvas.evaluate((svg, colour) =>
     [...new Set([...svg.querySelectorAll(`[data-bond] ${colour}`)].flatMap(stroke =>
       stroke.dataset.stereoJunction?.split(" ") ?? [stroke.closest("[data-bond]").dataset.bond]))].sort(), blue);
-  const palette = await openColours(tools, "Selection colour");
+  const palette = await openSelectionColours(page);
   await palette.getByRole("button", { name: "#355CAB", exact: true }).click();
   await status.getByText("Colour applied to selection", { exact: true }).waitFor();
   assert.deepEqual(await painted(), previewedBonds);
@@ -24292,7 +24342,7 @@ test("select a fused steroid scaffold without its branches", async t => {
   assert.deepEqual(bondIds(separated), scaffold);
   const baseline = (await save("steroid-unchanged", "cdx")).buffer;
   const identity = (await save("steroid-identity", "smiles")).buffer.toString().trim();
-  const palette = await openColours(tools, "Selection colour");
+  const palette = await openSelectionColours(page);
   await palette.getByRole("button", { name: "#355CAB", exact: true }).click();
   await status.getByText("Colour applied to selection", { exact: true }).waitFor();
   const colouredBonds = async () => {
@@ -29265,7 +29315,7 @@ test("sample another bond's stroke settings and keep the drawn alkene editable",
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
   const sampleColour = "#355CAB";
   await page.mouse.click(...await middle(sample));
-  const colour = await openColours(tools, "Selection colour");
+  const colour = await openSelectionColours(page);
   await colour.getByRole("button", { name: sampleColour, exact: true }).click();
   await click(910, 520);
   const initial = await measure();
@@ -31053,7 +31103,7 @@ test("paste and place a copied ring onto a drawn seam", async t => {
   await tool("Select");
   await page.mouse.dblclick(...await centre(8));
   const swatch = "#21773F";
-  const colours = await openColours(tools, "Selection colour");
+  const colours = await openSelectionColours(page);
   await colours.getByRole("button", { name: swatch, exact: true }).click();
   await canvas.press("ControlOrMeta+c");
   await status.getByText(/SVG (artwork|link) copied/).waitFor();
@@ -38854,7 +38904,7 @@ test("retain native aromatic circles when recolouring and thickening imported ri
   assert.deepEqual(await appearance(), [{ ...original[0], width: 1.25 }, original[1], original[2]]);
 
   await canvas.press("ControlOrMeta+a");
-  await (await openColours(tools, "Selection colour")).getByRole("button", { name: "#E54438", exact: true }).click();
+  await (await openSelectionColours(page)).getByRole("button", { name: "#E54438", exact: true }).click();
   await canvas.locator('circle[data-delocalized][stroke="#E54438" i]').nth(2).waitFor();
   const styled = await appearance();
   assert.deepEqual(styled.map(mark => mark.colour), ["#E54438", "#E54438", "#E54438"]);
@@ -41064,7 +41114,7 @@ test("preserve the circle colour of pasted aromatic artwork and recolour it with
     const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(shape.getScreenCTM());
     return [p.x, p.y];
   });
-  const paint = async colour => (await openColours(tools, "Selection colour")).getByRole("button", { name: colour, exact: true }).click();
+  const paint = async colour => (await openSelectionColours(page)).getByRole("button", { name: colour, exact: true }).click();
   const open = async input => {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(input);
@@ -72834,10 +72884,11 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
   const preview = canvas.locator("[data-reaction-placement=ready]");
   const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
   const arrow = page.getByRole("dialog", { name: "Edit arrow", exact: true });
-  const selectShaft = () => shaft.evaluate(path => {
+  const shaftPoint = () => shaft.evaluate(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
     return [p.x, p.y];
-  }).then(point => page.mouse.click(...point));
+  });
+  const selectShaft = async () => page.mouse.click(...await shaftPoint());
   const start = async () => {
     await selectShaft();
     await page.getByRole("button", { name: "Extend reaction…", exact: true }).click();
@@ -72862,13 +72913,13 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
   await status.getByText("Reaction step linked", { exact: true }).waitFor();
   await tool("Select");
   await selectShaft();
-  await (await openColours(tools, "Selection colour")).getByRole("button", { name: originalInk, exact: true }).click();
+  await (await openSelectionColours(page)).getByRole("button", { name: originalInk, exact: true }).click();
   await canvas.press("Enter");
   await selectFormatOption(arrow, "Shaft style", "Shaft styles", "Bold");
   await selectFormatOption(arrow, "Arrowhead options", "Arrowhead fills", "Hollow");
   await page.keyboard.press("Enter");
   await arrow.waitFor({ state: "detached" });
-  await click(340, 400);
+  await canvas.press("Escape");
   const original = await paint(paths);
   assert.deepEqual(original.map(([ink, , fill]) => [ink, fill]), [[originalInk, "none"], [originalInk, "white"]]);
   assert.deepEqual(original.map(([, width]) => width), ["2", "2"]);
@@ -72882,7 +72933,6 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
   assert.deepEqual(await lineGeometry(canvas), geometry);
   assert.deepEqual(await paint(paths), original);
 
-  await click(340, 400);
   await (await openColours(tools, "Drawing colour")).getByRole("button", { name: newInk, exact: true }).click();
   await start();
   const newPaint = original.map(([, width, fill]) => [newInk, width, fill]);
@@ -72891,7 +72941,7 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
   await screenshot(page, "matching-reaction-extension-preview.png");
   await extension.getByRole("button", { name: "Place step", exact: true }).click();
   await countBonds(26);
-  await click(338, 400);
+  await canvas.press("Escape");
   assert.deepEqual(await paint(paths), [...original, ...newPaint]);
   assert.deepEqual((await lineGeometry(canvas)).slice(0, geometry.length), geometry);
 
@@ -72900,7 +72950,7 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
   assert.deepEqual(await paint(paths), original);
   await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(26);
-  await click(338, 400);
+  await canvas.press("Escape");
   assert.deepEqual(await paint(paths), [...original, ...newPaint]);
   await screenshot(page, "matching-reaction-extension.png");
 
@@ -72908,7 +72958,7 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
     const file = await save(format);
     await tools.getByLabel("File", { exact: true }).click();
     await tools.locator('input[type="file"]').setInputFiles(file);
-    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor({ timeout: 10000 });
     await countBonds(26);
     const reopened = await paint(paths);
     assert.equal(reopened.length, 4);
@@ -72920,12 +72970,17 @@ test("extend a fused-ring reaction with matching arrow styling and the active in
       assert.equal(fill, wantedFill);
     });
     await selectShaft();
-    await page.getByRole("button", { name: "Reaction steps…", exact: true }).click();
+    const steps = page.getByRole("button", { name: "Reaction steps…", exact: true });
+    await steps.waitFor({ timeout: 10000 });
+    assert.ok(await canvas.evaluate((svg, [x, y]) => svg.contains(document.elementFromPoint(x, y)), await shaftPoint()),
+      "the selection toolbar leaves the arrow shaft reachable");
+    await steps.click({ timeout: 10000 });
     const scheme = page.getByRole("region", { name: "Reaction scheme editor", exact: true });
     await scheme.waitFor();
     assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).locator("option").count(), 2);
     await scheme.getByRole("button", { name: "Cancel", exact: true }).click();
-    await click(338, 400);
+    await scheme.waitFor({ state: "detached" });
+    await canvas.press("Escape");
   }
 });
 

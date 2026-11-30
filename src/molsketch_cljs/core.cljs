@@ -1159,7 +1159,8 @@
           item (if comparison? :structure-preview (editor/item-edit-key state))
           apply-edit (if comparison? editor/dismiss-structure-preview (editor/item-edit-appliers item))
           open-edit? (or apply-edit (:reaction-edit state))
-          toolbox-menu? (some-> (.-target event) (.closest "nav.toolbox details.toolbox-menu[open]"))]
+          toolbox-menu? (some-> (.-target event)
+                                (.closest "nav.toolbox details.toolbox-menu[open], .selection-colour-menu[open]"))]
       ;; Toolbar menus keep drawing shortcuts from reaching the canvas.
       (when (or open-edit? toolbox-menu?)
         (.preventDefault event)
@@ -3018,7 +3019,8 @@
   (when-let [step ({"ArrowLeft" -1 "ArrowRight" 1} (.-key event))]
     (let [target (.-target event)]
       (when-let [toolbar (.closest target "[role=toolbar], [data-format-options]")]
-        (let [buttons (vec (array-seq (.querySelectorAll toolbar "button:not([disabled])")))
+        (let [buttons (into [] (filter #(pos? (.. % getClientRects -length)))
+                            (array-seq (.querySelectorAll toolbar "button:not([disabled]), summary")))
               index (first (keep-indexed #(when (identical? %2 target) %1) buttons))]
           (when (some? index)
             (.preventDefault event)
@@ -3589,7 +3591,7 @@
         :settings [arrow-editor-settings session arrow-type fields]
         nil)]]))
 
-(defn selection-colour-items [document selection]
+(defn- selection-colour-items [document selection]
   (let [items (m/expand-selection document selection)
         atoms (into #{} (keep (fn [[kind id]] (when (= kind :nodes) id))) items)]
     (if (seq atoms) (into items (m/molecular-items document atoms)) items)))
@@ -3610,16 +3612,16 @@
              (= selection (:selection selection-colour-preview)))
     (:document selection-colour-preview)))
 
-(defn apply-colour! [{:keys [app-state]} colour custom?]
-  (swap! app-state
-         (fn [state]
-           (let [document (editor/document state)
-                 selection (selection-colour-items document (:selection state))]
-             (cond-> (if (seq selection)
-                       (-> state (editor/commit (m/style-items document selection {:color colour}))
-                           (assoc :message "Colour applied to selection"))
-                       (editor/set-drawing-colour state colour))
-               custom? (assoc :custom-drawing-colour colour))))))
+(defn- apply-selection-colour [state selected colour]
+  (if (= selected (:selection state))
+    (let [document (editor/document state)
+          items (selection-colour-items document selected)]
+      (-> state (editor/commit (m/style-items document items {:color colour}))
+          (assoc :message "Colour applied to selection")))
+    state))
+
+(defn- remember-colour [state colour custom?]
+  (cond-> state custom? (assoc :custom-drawing-colour colour)))
 
 (defn toolbox-menu [label class content & [summary-attrs details-attrs]]
   [:details.toolbox-menu (merge {:class class
@@ -3730,7 +3732,7 @@
          (when error [:small.atom-error {:role "alert"} error])])]]))
 
 (defn colour-menu [{:keys [svg-element]}
-                   {:keys [label trigger class colours current recent clear? scope apply! preview!]}]
+                   {:keys [label trigger class colours current recent clear? scope apply! preview! panel-style]}]
   (r/with-let [draft (r/atom nil)]
     (let [value (or @draft (when (ring-fills/colour? current) current) recent (first colours))
           hex (ring-fills/hex-colour value)
@@ -3756,7 +3758,8 @@
                     (when-let [colour (ring-fills/hex-colour (or @draft value))]
                       (choose! event colour true)))]
       [toolbox-menu trigger class
-       [:div.toolbox-popover.colour-popover {:role "group" :aria-label label}
+       [:div.toolbox-popover.colour-popover {:role "group" :aria-label label :style panel-style
+                                             :on-key-down #(when-not (= "Escape" (.-key %)) (.stopPropagation %))}
         (when scope [:div.colour-scope scope])
         [:div.colour-swatches
          (for [colour swatches]
@@ -3779,24 +3782,51 @@
                   :on-change #(change! (.-value (.-currentTarget %)))
                   :on-key-down #(when (= "Enter" (.-key %)) (submit! %))}]
          [:button {:type "submit" :disabled (nil? hex)} "Apply"]]]
-       {:aria-label label :title label}
+       {:aria-label label :title label
+        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
        {:on-key-down-capture #(when (= "Escape" (.-key %)) (clear!))
         :on-toggle #(when-not (.-open (.-currentTarget %)) (clear!))}])
     (finally (when preview! (preview! nil)))))
 
-(defn selection-colour-menu [session state document]
-  (let [items (selection-colour-items document (:selection state))
-        foreground (str/upper-case (:color (drawing/style document {})))
+(defn- artwork-colours [document]
+  (cons (str/upper-case (:color (drawing/style document {}))) (map second m/drawing-colours)))
+
+(defn- drawing-colour-menu [{:keys [app-state] :as session} state document]
+  (let [ink (str/upper-case (editor/drawing-colour state))]
+    [colour-menu session {:label "Drawing colour" :class "drawing-colour-menu" :scope "New artwork"
+                          :trigger (colour-chip ink nil) :colours (artwork-colours document) :current ink
+                          :recent (:custom-drawing-colour state)
+                          :apply! (fn [colour custom?]
+                                    (swap! app-state #(-> % (editor/set-drawing-colour colour)
+                                                          (remember-colour colour custom?))))}]))
+
+(defn- selection-colour-menu [{:keys [app-state] :as session} state document
+                              {:keys [left top]} toolbar-height compact?]
+  (let [selected (:selection state)
+        items (selection-colour-items document selected)
+        palette (artwork-colours document)
+        foreground (first palette)
         colours (into #{} (map #(str/upper-case (or (get-in document (into % [:style :color])) foreground))) items)
-        ink (str/upper-case (editor/drawing-colour state))
-        current (if (empty? items) ink (when (= 1 (count colours)) (first colours)))
-        chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))]
-    [colour-menu session {:label (if (seq items) "Selection colour" "Drawing colour") :class "selection-colour-menu"
-                          :scope (if (seq items) "Selected artwork" "New artwork")
-                          :trigger chip
-                          :colours (cons foreground (map second m/drawing-colours)) :current current
+        current (when (= 1 (count colours)) (first colours))
+        chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))
+        [canvas-width canvas-height] (:size state)
+        width (min (if compact? 100 224) (- canvas-width 12))
+        room-below (- canvas-height top toolbar-height 11)
+        room-above (- top 11)
+        panel-style (merge {:width width :left (min 0 (- canvas-width left width 6)) :right "auto"}
+                           (cond
+                             (or compact? (< (max room-above room-below) 85))
+                             {:top (- 6 top) :max-height (- canvas-height 12)}
+                             (or (>= room-below 173) (>= room-below room-above)) {:max-height room-below}
+                             :else {:top "auto" :bottom "calc(100% + 5px)" :max-height room-above}))]
+    [colour-menu session {:label "Selection colour" :class "selection-colour-menu" :scope "Selected artwork"
+                          :trigger [:<> chip [:span.selection-action-label "Colour"]]
+                          :colours palette :current current :panel-style panel-style
                           :preview! #(preview-selection-colour! session %)
-                          :recent (:custom-drawing-colour state) :apply! #(apply-colour! session %1 %2)}]))
+                          :recent (:custom-drawing-colour state)
+                          :apply! (fn [colour custom?]
+                                    (swap! app-state #(-> % (apply-selection-colour selected colour)
+                                                          (remember-colour colour custom?))))}]))
 
 (defn ring-fill-tool [{:keys [app-state] :as session} state]
   (let [current (editor/ring-fill-colour state)
@@ -4680,7 +4710,7 @@
             pane-height (second pane-size)]
         [:div.toolbox-group.toolbox-more
          (when-not compact? ^{:key "edit"} [edit-menu session state document])
-         ^{:key "colour"} [selection-colour-menu session state document]
+         ^{:key "colour"} [drawing-colour-menu session state document]
          (when-not narrow-toolbar? ^{:key "clean"} [clean-geometry-button session state document])
          ^{:key "tools"} [tools-menu session state document compact? narrow-toolbar?]
          ^{:key "shortcuts"} [shortcuts-menu session (when (and pane-height (< (second size) 180))
@@ -5021,7 +5051,7 @@
                :top (max 6 (min y (- canvas-height height 6)))}]
     (if (seq obstacles)
       (clear-inline-controls size (assoc style :max-height height) [width height] target
-                             (mapv to-screen obstacles) {:minimum-height height})
+                             (mapv to-screen obstacles) {:minimum-height height :top-positioned? true})
       style)))
 
 (defn bridge-controls [{:keys [app-state svg-element]} state docked?]
@@ -5135,6 +5165,7 @@
         formula (editor/math-id document target)
         graphic? (artwork/graphic? (get-in document target))
         repeat? (seq (:bracket-members (get-in document target)))
+        colour? (and selecting? (seq selected))
         edits (cond-> []
                 (seq atoms)
                 (conj ["Atom label" (if (next atoms) (str (count atoms) " atoms") "Atom label") :edit
@@ -5165,14 +5196,22 @@
                 repeat? (conj ["Edit repeat unit" "Repeat unit" :repeat-unit #(editor/begin-repeat % #{target})]))]
     (when (or symbol (and selecting? (seq selected)) (seq reaction-arrows) extend?)
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
-            width (min 326 (+ 26 (* 82 (count edits)) (cond symbol 36 (seq reaction-arrows) 200 :else 0)))
-            height (if (< (first (:size state)) (+ width 12)) 68 38)]
+            [canvas-width canvas-height] (:size state)
+            compact? (and (< canvas-width 400) (< canvas-height 132))
+            estimated-width (+ 26 (* 82 (count edits)) (if colour? 76 0)
+                               (cond symbol 36 (seq reaction-arrows) 200 :else 0))
+            width (min (if compact? 88 326) estimated-width (- canvas-width 12))
+            height (if (> estimated-width width) 68 38)
+            position (floating-tools-style state bounds width height compact? (inline-control-boxes document nil))]
         [:div.inline-text-tools.canvas-options.selection-toolbar
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
-          :style (floating-tools-style state bounds width height false (inline-control-boxes document nil))}
+          :class (when compact? "compact-selection-toolbar")
+          :style (cond-> position compact? (assoc :max-width width :max-height height))}
          [:div.caption-controls
           (for [[label text icon action] edits]
             ^{:key label} [selection-edit session label text icon action])
+          (when colour?
+            ^{:key (pr-str (sort selected))} [selection-colour-menu session state document position height compact?])
           [charge-notation-control session document charge-ids]
           (when symbol
             [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
