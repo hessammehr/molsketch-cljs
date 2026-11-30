@@ -24045,6 +24045,128 @@ test("pick just one painted face of a hand-drawn fused ring from its menu", asyn
   await screenshot(page, "select-fused-face-compact.png");
 });
 
+test("select a fused steroid scaffold without its branches", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
+  const placed = ([x, y]) => [225 + 2.5 * x, 195 + 2.5 * y];
+  const first = placed([24.94, 95.38]), last = placed([87, 73.78]);
+  await tool("Ring");
+  await drag(first, placed([35.33, 89.38]));
+  await countBonds(6);
+  await drag(placed([37.41, 95.38]), placed([48, 95.38]));
+  await countBonds(11);
+  await drag(placed([56.115, 84.58]), placed([62.35, 73.78]));
+  await countBonds(16);
+  await tool("5-ring");
+  await drag(placed([74.82, 73.78]), last);
+  await countBonds(20);
+  const scaffold = (await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.dataset.bond))).sort();
+
+  await tool("Bond");
+  await drag(placed([49.88, 109.78]), placed([49.88, 124.18]));
+  await countBonds(21);
+  await drag(placed([88.51, 62.14]), placed([92.96, 48.44]));
+  await countBonds(22);
+  await tool("Select");
+  await click(880, 470);
+
+  const status = page.getByRole("status");
+  const menu = page.getByRole("menu", { name: "Ring options", exact: true });
+  const rightClick = async at => page.mouse.click(...await point(at), { button: "right" });
+  const action = label => menu.getByRole("menuitem", { name: label, exact: true });
+  const preview = canvas.locator("[data-selection-preview] [data-bond-highlight]");
+  const previewBonds = async amount => {
+    await preview.nth(amount - 1).waitFor({ state: "attached" });
+    const ids = await preview.evaluateAll(bonds => bonds.map(bond => bond.dataset.bondHighlight).sort());
+    assert.equal(ids.length, amount);
+    return ids;
+  };
+  await rightClick(last);
+  const system = action("Select ring system");
+  await system.hover();
+  assert.deepEqual(await previewBonds(20), scaffold);
+  await screenshot(page, "steroid-ring-system-preview.png");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
+
+  await rightClick(first);
+  await action("Select ring").click();
+  await status.getByText("Ring selected", { exact: true }).waitFor();
+  await rightClick(last);
+  const add = action("Add ring to selection");
+  await add.focus();
+  const separateFaces = await previewBonds(11);
+  await add.press("Enter");
+  await status.getByText("Ring added to selection", { exact: true }).waitFor();
+  const save = (name, format, selection = false) => saveChainFixture(page, tools, name, format, selection);
+  const parse = downloaded => new DOMParser().parseFromString(downloaded.buffer.toString(), "application/xml");
+  const bondIds = xml => Array.from(xml.getElementsByTagName("b"), bond => bond.getAttribute("id")).sort();
+  assert.deepEqual(bondIds(parse(await save("separate-steroid-faces", "cdxml", true))), separateFaces);
+
+  await rightClick(last);
+  await system.click();
+  await status.getByText("Ring system selected", { exact: true }).waitFor();
+  const separated = parse(await save("selected-steroid-scaffold", "cdxml", true));
+  assert.equal(separated.getElementsByTagName("n").length, 17);
+  assert.deepEqual(bondIds(separated), scaffold);
+  const baseline = (await save("steroid-unchanged", "cdx")).buffer;
+  const identity = (await save("steroid-identity", "smiles")).buffer.toString().trim();
+  const palette = await openColours(tools, "Selection colour");
+  await palette.getByRole("button", { name: "#355CAB", exact: true }).click();
+  await status.getByText("Colour applied to selection", { exact: true }).waitFor();
+  const colouredBonds = async () => {
+    const xml = parse(await save("coloured-steroid", "cdxml"));
+    const colours = Array.from(xml.getElementsByTagName("colortable")[0].getElementsByTagName("color"));
+    const blue = colours.findIndex(color => ["r", "g", "b"].map(channel =>
+      Math.round(Number(color.getAttribute(channel)) * 255)).join() === "53,92,171") + 2;
+    return Array.from(xml.getElementsByTagName("b"))
+      .filter(bond => Number(bond.getAttribute("color")) === blue)
+      .map(bond => bond.getAttribute("id")).sort();
+  };
+  assert.deepEqual(await colouredBonds(), scaffold);
+  await screenshot(page, "steroid-ring-system-colour.png");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("steroid-restored", "cdx")).buffer, baseline);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  const pointerOutput = (await save("steroid-pointer-colour", "cdx")).buffer;
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+
+  const at = await canvas.locator("[data-canvas-layer]").evaluate((layer, [x, y]) => {
+    const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM().inverse());
+    return [p.x, p.y];
+  }, await point(last));
+  await canvas.press("ControlOrMeta+Shift+k");
+  const commands = page.getByRole("dialog", { name: "Drawing commands" });
+  const { revision } = JSON.parse(await commands.getByLabel("Drawing snapshot").inputValue());
+  await commands.getByLabel("Command plan").fill(JSON.stringify({
+    version: 1, base: revision, commands: [
+      { op: "select-ring", at, scope: "system" },
+      { op: "style", properties: { color: "#355CAB" } },
+    ],
+  }));
+  await commands.getByRole("button", { name: "Preview commands" }).click();
+  await commands.getByRole("img", { name: "After commands" }).waitFor();
+  await commands.getByText("Preview snapshot", { exact: true }).click();
+  const after = JSON.parse(await commands.getByRole("textbox", { name: "Preview snapshot" }).inputValue());
+  assert.deepEqual(after.selection.filter(([kind]) => kind === "bonds").map(([, id]) => String(id)).sort(), scaffold);
+  await commands.getByRole("button", { name: "Apply commands" }).click();
+  await commands.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual((await save("steroid-command-colour", "cdx")).buffer, pointerOutput);
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await save("steroid-ring-system", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(22);
+    assert.deepEqual(await colouredBonds(), scaffold);
+    assert.equal((await save("steroid-identity", "smiles")).buffer.toString().trim(), identity);
+  }
+});
+
 test("drag only the selected lactone from inside its purple fill", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

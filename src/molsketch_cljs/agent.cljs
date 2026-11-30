@@ -371,6 +371,7 @@
 
 (def command-keys
   {"select" [:items] "invert-selection" [] "select-matching" [:item :scope]
+   "select-ring" [:at :atom :scope :add]
    "select-reaction" [:arrow :scope] "find-structure" [:smiles :items :match]
    "add-atom" [:id :pos :properties] "add-bond" [:id :ends :properties]
    "add-branches" [:atom :atoms :bonds :allow-overlap]
@@ -463,6 +464,18 @@
                                                                     (when (= scope :selection) (:selection context)))]
                           (require! (some? matches) "Choose an atom with an element or a bond")
                           (assoc context :selection matches))
+      "select-ring" (let [by-atom? (contains? command :atom)
+                          _ (require! (not= by-atom? (contains? command :at)) "Supply either an interior point or an atom")
+                          scope (choice (:scope command (if by-atom? "system" "face")) #{:face :system} "ring scope")
+                          _ (require! (or (not by-atom?) (= scope :system)) "Use an interior point to select one face")
+                          add? (:add command false)
+                          _ (require! (boolean? add?) "add must be true or false")
+                          face (when-not by-atom? (ring-fills/at document (point (:at command))))
+                          seed (if by-atom? (reference context :nodes (:atom command)) (first face))
+                          atoms (if (= scope :system) (when seed (ring-fills/ring-system document seed)) face)
+                          picked (selection/ring-items document atoms)]
+                      (require! (seq picked) (if by-atom? "The atom must belong to a ring" "The point must be inside a bounded ring"))
+                      (assoc context :selection (cond-> picked add? (into (items context nil)))))
       "set-sdf-data" (let [atom (reference context :nodes (:atom command))]
                        (assoc context :document (sdf-data/set-record document atom (:title command) (:fields command))))
       "select-reaction" (let [arrow (reference context :objects (:arrow command))

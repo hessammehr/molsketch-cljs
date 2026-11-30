@@ -25,6 +25,30 @@
          :nodes {1 {:pos [0 0]} 2 {:pos [12 0]} 3 {:pos [12 12]} 4 {:pos [0 12]} 5 {:pos [4 4]}}
          :bonds {6 {:nodes #{1 2}} 7 {:nodes #{2 3}} 8 {:nodes #{3 4}} 9 {:nodes #{4 1}} 10 {:nodes #{1 5}}}))
 
+(deftest ring-systems-include-fused-spiro-and-bridged-rings-and-exclude-links
+  (let [edges [[1 2] [2 3] [3 4] [4 1] [2 5] [5 3]
+               [5 6] [6 7] [7 5] [7 8] [8 3]
+               [4 9] [9 10] [10 11] [11 9] [1 12]]
+        doc (assoc m/blank
+                   :nodes (into {} (for [id (range 1 13)] [id {:pos [id 0]}]))
+                   :bonds (into {} (map-indexed #(vector (+ 20 %1) {:nodes (set %2)}) edges)))
+        {:keys [ring system partial-ring?]} (editor/ring-selection-scopes doc [1 2 3 4])
+        linked (editor/ring-selection-scopes doc [9 10 11])
+        context {:document doc :selection #{[:nodes 12]} :ids {"junction" [:nodes 5]}}
+        command {:op "select-ring" :atom "junction" :scope "system"}]
+    (is partial-ring?)
+    (is (= #{1 2 3 4} (m/selection-nodes doc ring)))
+    (is (= (set (range 1 9)) (ring-fills/ring-system doc 6) (m/selection-nodes doc system)))
+    (is (= (set (range 20 31)) (m/bonds-in-selection doc system)))
+    (is (= #{9 10 11} (ring-fills/ring-system doc 9)))
+    (is (nil? (ring-fills/ring-system doc 12)))
+    (is (:partial-ring? linked))
+    (is (nil? (:system linked)))
+    (is (= system (:selection (agent/execute context command))))
+    (is (= (conj system [:nodes 12]) (:selection (agent/execute context (assoc command :add true)))))
+    (is (thrown-with-msg? js/Error #"must belong to a ring"
+                          (agent/execute context (assoc command :atom 12))))))
+
 (deftest ring-fill-follows-editor-history-and-geometry
   (let [face [1 2 3 4]
         blank (editor/create square-with-branch)

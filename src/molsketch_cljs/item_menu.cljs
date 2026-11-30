@@ -72,6 +72,7 @@
           (when (or target ring)
             (when-let [anchor (or point (target-position document target))]
               (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring :circle-face circle-face
+                                            :ring-scopes (when ring (editor/ring-selection-scopes document ring))
                                             :allow-overlap? allow-overlap?
                                             :crossings (when target (nearby-crossings document targets point (:view snapshot)))
                                             :anchor anchor :branch-preview-box (branch-preview-box document target)})
@@ -355,6 +356,25 @@
                    (swap! app-state #(cond-> % (:item-menu %) (assoc-in [:item-menu :selection-preview] items))))]
     {:on-pointer-enter #(preview! items) :on-focus #(preview! items)
      :on-pointer-leave #(preview! nil) :on-blur #(preview! nil)}))
+
+(defn- ring-selection-actions [{:keys [app-state] :as session} document
+                               {:keys [ring partial-ring? system]} selection]
+  (let [selection (m/expand-selection document selection)
+        add? (and (seq selection) (not-every? #(editor/in-selection? document selection %) ring))]
+    [:<>
+     (for [[label title items message]
+           [["Select ring" "Select the atoms and bonds of this ring" (when partial-ring? ring) "Ring selected"]
+            ["Add ring to selection" "Keep the existing selection and add this ring"
+             (when add? (into selection ring)) "Ring added to selection"]
+            ["Select ring system" "Select fused, spiro and bridged rings without their branches"
+             system "Ring system selected"]]
+           :when items]
+       ^{:key label}
+       [:button (assoc (selection-preview-attrs app-state items)
+                       :type "button" :role "menuitem" :title title
+                       :on-click #(choose! session nil
+                                           (fn [] (swap! app-state editor/select-ring-items items message)) false))
+        label])]))
 
 (defn- chemical-match-actions [{:keys [app-state] :as session} document target selected]
   (when-let [matches (selection/chemical-matches document target)]
@@ -701,7 +721,7 @@
          (<= degree 4) (or (nil? hydrogen-count) (= 4 (+ degree hydrogen-count)))
          (every? #(and (= 1 (:order % 1)) (not (:query-order %)) (not (m/dative-bond? %))) bonds))))
 
-(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring circle-face crossings] :as menu}
+(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes circle-face crossings] :as menu}
              options previews edit! clean! branch-preview! stereo! aromatic! cip! properties! chair!]
   (let [document (editor/document @app-state)
         selection (:selection @app-state)
@@ -743,11 +763,7 @@
               [:button {:type "button" :role "menuitem" :title "Enter over the ring"
                         :on-click #(choose! session nil (fn [] (swap! app-state editor/begin-ring-fill-edit ring)) true)}
                "Edit ring fill…"]
-              (when-let [items (editor/ring-selection document ring)]
-                [:button (assoc (selection-preview-attrs app-state items)
-                                :type "button" :role "menuitem" :title "Select the atoms and bonds of this ring"
-                                :on-click #(choose! session nil (fn [] (swap! app-state editor/select-ring items)) false))
-                 "Select ring"])
+              [ring-selection-actions session document ring-scopes selection]
               [molecule-actions session document [:nodes (first ring)] clean! properties!
                (not (or chair-bond aromatic-option?))]]
        :bracket [bracket-actions session target repeat? (not multiple?)]

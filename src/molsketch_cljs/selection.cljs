@@ -17,6 +17,10 @@
 (defn inside-box? [[left top right bottom] [x y]]
   (and (<= left x right) (<= top y bottom)))
 
+(defn ring-items [document atoms]
+  (when (seq atoms)
+    (m/expand-selection document (m/molecular-items document (set atoms)))))
+
 (defn- chemical-type [kind item]
   (when item
     (case kind

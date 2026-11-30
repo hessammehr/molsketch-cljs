@@ -32,16 +32,24 @@
         (seen id) (recur (pop pending) seen)
         :else (recur (into (pop pending) (adjacent id)) (conj seen id))))))
 
-(defn faces [document]
+(defn- cyclic-components [document]
   (let [edges (bond-edges document)
         adjacent (aromatic/adjacency edges)
-        cyclic-edges (filter (fn [edge]
-                               (let [[a b] (seq edge)]
-                                 (and (> (count (adjacent a)) 1) (> (count (adjacent b)) 1)
-                                      (cycle-edge? adjacent a b)))) edges)
-        position #(get-in document [:nodes % :pos])]
+        cyclic-edge? (fn [edge]
+                       (let [[a b] (seq edge)]
+                         (and (> (count (adjacent a)) 1) (> (count (adjacent b)) 1)
+                              (cycle-edge? adjacent a b))))]
+    (aromatic/joined-by-vertex (filter cyclic-edge? edges))))
+
+(defn ring-system [document atom]
+  (some (fn [edges]
+          (when (some #(contains? % atom) edges) (into #{} cat edges)))
+        (cyclic-components document)))
+
+(defn faces [document]
+  (let [position #(get-in document [:nodes % :pos])]
     (into [] (comp (mapcat #(aromatic/enclosed-faces (set %) position)) (keep boundary))
-          (aromatic/joined-by-vertex cyclic-edges))))
+          (cyclic-components document))))
 
 (defn points [document face]
   (mapv #(get-in document [:nodes % :pos]) face))
