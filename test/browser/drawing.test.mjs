@@ -113,6 +113,15 @@ async function chooseDrawingTool(tools, name, action = "click") {
   await button(name)[action]();
 }
 
+async function wheelZoom(page, deltaY) {
+  await page.keyboard.down("Control");
+  try {
+    await page.mouse.wheel(0, deltaY);
+  } finally {
+    await page.keyboard.up("Control");
+  }
+}
+
 async function drawing(t, contextOptions = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 850 }, acceptDownloads: true, ...contextOptions });
   t.after(() => context.close());
@@ -2902,7 +2911,7 @@ test("save a wide and tall reaction on one ChemDraw canvas", async t => {
   const positions = [[160, 152], [488, 311], [926, 649]];
   const [initialZoom] = await canvasMatrix(canvas);
   await page.mouse.move(...await point([125, 100]));
-  await page.mouse.wheel(0, 1050);
+  await wheelZoom(page, 1050);
   await page.waitForFunction(zoom => document.querySelector("[data-canvas-layer]").getScreenCTM().a < zoom * 0.4, initialZoom);
   for (const [i, name] of ["Benzene", "Ring", "5-ring"].entries()) {
     await tool(name);
@@ -3364,7 +3373,7 @@ test("extend an imported ChemDraw page grid when drawing a new row", async t => 
 
   const [zoom] = await canvasMatrix(canvas);
   await page.mouse.move(160, 140);
-  await page.mouse.wheel(0, 1000 * Math.log(zoom / 0.6));
+  await wheelZoom(page, 1000 * Math.log(zoom / 0.6));
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.8);
   const [a, b, c, d, e, f] = await canvasMatrix(canvas);
   const centre = [a * 130 + c * 850 + e, b * 130 + d * 850 + f];
@@ -3438,7 +3447,7 @@ test("export visible ChemDraw artwork drawn above and left of an imported page",
   const original = printed(initial).atoms;
   const [zoom] = await canvasMatrix(canvas);
   await page.mouse.move(490, 360);
-  await page.mouse.wheel(0, 1000 * Math.log(zoom / 0.9));
+  await wheelZoom(page, 1000 * Math.log(zoom / 0.9));
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
   const [a, b, c, d, e, f] = await canvasMatrix(canvas);
   await tool("Benzene");
@@ -4494,7 +4503,7 @@ test("drag an amine onto a chain vertex or a manually drawn branch tip", async t
   const length = Math.hypot(tip[0] - root[0], tip[1] - root[1]);
   const [zoom] = await canvasMatrix(canvas);
   await page.mouse.move(...await screen(root));
-  await page.mouse.wheel(0, 1000 * Math.log(zoom * length / 12));
+  await wheelZoom(page, 1000 * Math.log(zoom * length / 12));
   await page.waitForFunction(length => {
     const width = document.querySelector("[data-canvas-layer]").getScreenCTM().a * length;
     return width > 11 && width < 13;
@@ -7559,7 +7568,7 @@ test("pick the closer carbonyl when structure search highlights overlap", async 
   const layer = canvas.locator("[data-canvas-layer]");
   const beforeZoom = await layer.getAttribute("transform");
   await page.mouse.move(...await point([360, 255]));
-  await page.mouse.wheel(0, 2150);
+  await wheelZoom(page, 2150);
   await page.waitForFunction(before =>
     document.querySelector("[data-canvas-layer]").getAttribute("transform") !== before, beforeZoom);
 
@@ -11214,7 +11223,7 @@ test("keep the floating bond toolbar usable in a 280 by 184 pane", async t => {
   await checkDrawer();
   const tray = await panel.boundingBox();
   await page.mouse.move(tray.x + tray.width - 20, tray.y + tray.height - 12);
-  await page.mouse.wheel(0, 80);
+  await wheelZoom(page, 80);
   await page.waitForFunction(() => document.querySelector(".bond-tools")?.scrollTop > 0);
   await strokes.getByRole("button", { name: "Hollow wedge from 2", exact: true }).click();
   await bond.locator('polygon[fill="none"]').waitFor();
@@ -15538,7 +15547,8 @@ test("undo and redo an Open or New drawing with the view of each drawing", async
     const layer = canvas.locator("[data-canvas-layer]");
     const previous = await layer.getAttribute("transform");
     await page.mouse.move(...await point([540, 340]));
-    await page.mouse.wheel(deltaX, deltaY);
+    if (deltaY) await wheelZoom(page, deltaY);
+    else await page.mouse.wheel(deltaX, 0);
     await page.waitForFunction(previous => document.querySelector("[data-canvas-layer]")
       .getAttribute("transform") !== previous, previous);
   };
@@ -18417,30 +18427,37 @@ test("wheel navigation stays in the canvas and leaves a bond drag stable", async
   const endpoint = await lineEnd(canvas, 0, 2);
   await page.mouse.move(...endpoint.map(Math.round));
   await wheel(0, 160);
-  await waitForScale(initialScale, -1);
-  const beforePinch = await scale();
+  await page.waitForFunction(y => {
+    const line = document.querySelector("svg.canvas [data-bond] line");
+    return line.getPointAtLength(line.getTotalLength()).matrixTransform(line.getScreenCTM()).y < y - 158;
+  }, endpoint[1]);
+  const scrolled = await lineEnd(canvas, 0, 2);
+  near(scrolled[0], endpoint[0], 0.01);
+  near(scrolled[1], endpoint[1] - 160, 0.01);
+  near(await scale(), initialScale, 0.01);
+  await page.mouse.move(...scrolled.map(Math.round));
   const pageScale = await page.evaluate(() => visualViewport.scale);
   await page.keyboard.down("Control");
   try {
     await wheel(0, -60);
-    await waitForScale(beforePinch, 1);
+    await waitForScale(initialScale, 1);
   } finally {
     await page.keyboard.up("Control");
   }
   const zoomed = await lineEnd(canvas, 0, 2);
-  zoomed.forEach((coordinate, i) => near(coordinate, endpoint[i], 0.05));
+  zoomed.forEach((coordinate, i) => near(coordinate, scrolled[i], 0.05));
   assert.equal(await page.evaluate(() => visualViewport.scale), pageScale);
   assert.deepEqual(await lineGeometry(canvas), original);
 
   const zoom = await scale();
-  await wheel(42, 0);
+  await wheel(42, -32);
   await page.waitForFunction(x => {
     const line = document.querySelector("svg.canvas [data-bond] line");
     return new DOMPoint(line.x2.baseVal.value, line.y2.baseVal.value).matrixTransform(line.getScreenCTM()).x < x - 40;
   }, zoomed[0]);
   const panned = await lineEnd(canvas, 0, 2);
   near(panned[0], zoomed[0] - 42, 0.01);
-  near(panned[1], zoomed[1], 0.01);
+  near(panned[1], zoomed[1] + 32, 0.01);
   near(await scale(), zoom);
   assert.equal(await page.evaluate(() => scrollY), 0);
   assert.deepEqual(await lineGeometry(canvas), original);
@@ -20839,7 +20856,7 @@ test("reach reaction drawing tools and selection exports inside a short embedded
   await formats.waitFor();
   await inside(panel);
   const lastFormat = formats.getByRole("button", { name: "Save selection as SMILES", exact: true });
-  await page.mouse.wheel(0, 600);
+  await wheelZoom(page, 600);
   await page.waitForFunction(() => {
     const menu = document.querySelector(".file-popover");
     return menu.scrollTop + menu.clientHeight >= menu.scrollHeight - 1;
@@ -21093,7 +21110,7 @@ test("open, draw and map a reaction in a 280 by 184 editor pane", async t => {
 
   const oldScale = (await geometry())[0];
   await page.mouse.move(...await point([140, 45]));
-  await page.mouse.wheel(0, 510);
+  await wheelZoom(page, 510);
   await page.waitForFunction(scale => document.querySelector("[data-canvas-layer]").getScreenCTM().a < scale * 0.65, oldScale);
   await tool("Benzene");
   await click(54, 57);
@@ -22843,7 +22860,7 @@ test("recolour a bond without opening a notch at the carbon junction", async t =
 
   const screenApex = await point([400, 350]);
   await page.mouse.move(...screenApex);
-  await page.mouse.wheel(0, -1800);
+  await wheelZoom(page, -1800);
   await screenshot(page, "split-colour-bond-join.png");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const fileData = await save(format);
@@ -22930,7 +22947,7 @@ test("recolour four bonds with clean seams at their shared carbon", async t => {
   assert.deepEqual((await save("cdx")).buffer, after.buffer);
   await click(625, 470);
   await page.mouse.move(...await point(centre));
-  await page.mouse.wheel(0, -1450);
+  await wheelZoom(page, -1450);
   await screenshot(page, "four-colour-carbon-junction.png");
   for (const format of ["svg", "cdx", "cdxml"]) {
     const file = await save(format);
@@ -24360,12 +24377,12 @@ test("select and move a filled fused molecule from its painted interior", async 
   assert.equal(await hover.getAttribute("points"),
     await canvas.locator(`[data-ring-fill][fill="${blue}" i]`).getAttribute("points"));
   await screenshot(page, "ring-interior-hover.png");
-  await page.mouse.wheel(0, 1600);
+  await wheelZoom(page, 1600);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.6);
   await hover.waitFor();
   await click(...benzene);
   await frame.waitFor();
-  await page.mouse.wheel(0, -1600);
+  await wheelZoom(page, -1600);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a > 2);
   await canvas.click({ position: { x: pentagon[0], y: pentagon[1] }, modifiers: ["Shift"] });
   await frame.waitFor({ state: "detached" });
@@ -25267,6 +25284,76 @@ test("a rotated terminal bond snaps to the local zigzag and joins the snapped at
     await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream", buffer });
     await countBonds(12);
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+});
+
+test("centre acetone oxygen ink between the two carbonyl strokes", async t => {
+  const { page, canvas, tools, tool, drag, point, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const save = format => saveChainFixture(page, tools, "centred-acetone", format);
+  const sites = [[310, 279], [746, 315]];
+  await tool("Double bond");
+  await drag([310, 315], sites[0]);
+  await drag([710, 315], sites[1]);
+  await tool("Bond");
+  for (const [centre, left, right] of [
+    [[310, 315], [279, 333], [341, 333]],
+    [[710, 315], [679, 297], [679, 333]],
+  ]) {
+    await drag(centre, left);
+    await drag(centre, right);
+  }
+  await countBonds(6);
+  await tool("Select");
+  for (const site of sites) {
+    await page.mouse.move(...await point(site));
+    await page.keyboard.press("o");
+  }
+  const label = canvas.getByText("O", { exact: true });
+  await label.nth(1).waitFor();
+  await canvas.press("Escape");
+
+  async function checkInk() {
+    const offsets = await label.evaluateAll(labels => {
+      const context = document.createElement("canvas").getContext("2d");
+      const lines = Array.from(labels[0].ownerSVGElement.querySelectorAll("[data-bond]"))
+        .map(bond => [...bond.querySelectorAll("line")]).filter(strokes => strokes.length === 2);
+      return labels.map(run => {
+        const style = getComputedStyle(run);
+        context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const ink = context.measureText(run.textContent);
+        const x = Number(run.getAttribute("x")) + (ink.actualBoundingBoxRight - ink.actualBoundingBoxLeft) / 2;
+        const y = Number(run.getAttribute("y")) + (ink.actualBoundingBoxDescent - ink.actualBoundingBoxAscent) / 2;
+        const near = ([first, second]) => Math.min(
+          Math.hypot(first.x1.baseVal.value - x, first.y1.baseVal.value - y),
+          Math.hypot(second.x2.baseVal.value - x, second.y2.baseVal.value - y));
+        const [a, b] = [...lines].sort((a, b) => near(a) - near(b))[0];
+        const dx = a.x2.baseVal.value - a.x1.baseVal.value;
+        const dy = a.y2.baseVal.value - a.y1.baseVal.value;
+        const mx = (a.x1.baseVal.value + b.x1.baseVal.value) / 2;
+        const my = (a.y1.baseVal.value + b.y1.baseVal.value) / 2;
+        return ((x - mx) * dy - (y - my) * dx) / Math.hypot(dx, dy);
+      });
+    });
+    assert.equal(offsets.length, 2);
+    for (const value of offsets) near(value, 0, 0.12);
+  }
+
+  await checkInk();
+  await screenshot(page, "centred-acetone.png");
+  assert.equal((await save("smiles")).buffer.toString().trim(), "CC(C)=O.CC(C)=O");
+  const files = [await save("svg"), await save("cdx"), await save("cdxml")];
+  for (const format of ["cdx", "cdxml"]) {
+    const buffer = await readFile(new URL(`../fixtures/native/centred-acetone.${format}`, import.meta.url));
+    files.push({ name: `acetone-chemdraw-resave.${format}`, mimeType: "application/octet-stream", buffer });
+  }
+  for (const source of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    await checkInk();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC(C)=O.CC(C)=O");
   }
 });
 
@@ -32270,7 +32357,7 @@ test("browse template search results by arrow key and attach a heterocycle", asy
   const results = library.locator(".template-library-results");
   const panel = await results.boundingBox();
   await page.mouse.move(panel.x + panel.width / 2, panel.y + panel.height - 18);
-  await page.mouse.wheel(0, 430);
+  await wheelZoom(page, 430);
   await page.waitForFunction(el => el.scrollTop > 0, await results.elementHandle());
   assert.ok(await search.evaluate(input => {
     const box = input.getBoundingClientRect();
@@ -37426,7 +37513,7 @@ test("edit a label-clipped bond by pointing at the visible shaft at fit scale", 
     return [point.x, point.y];
   }, fraction);
   await page.mouse.move(...await contact(0.5));
-  await page.mouse.wheel(0, 1400);
+  await wheelZoom(page, 1400);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 0.7);
   const [junction, midpoint] = await Promise.all([contact(0), contact(0.5)]);
   const highlight = canvas.locator(`[data-bond-highlight="${id}"]`);
@@ -37482,7 +37569,7 @@ test("pick and edit the shared double bond of a zoomed-out fused ring", async t 
   }, fraction);
   let [x, y] = await contact(0);
   await page.mouse.move(x, y);
-  await page.mouse.wheel(0, 1400);
+  await wheelZoom(page, 1400);
   await page.waitForFunction(() => document.querySelector('[data-canvas-layer]')?.getScreenCTM().a < 0.7);
   const [junctionX, junctionY] = await contact(0, 0);
   await page.mouse.move(junctionX, junctionY);
@@ -38336,7 +38423,7 @@ test("adjust one aromatic circle with a floating toolbar", async t => {
   await waitCircle(5.7, 1.25);
 
   await page.mouse.move(...await point(centre));
-  await page.mouse.wheel(0, 1600);
+  await wheelZoom(page, 1600);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.6);
   await begin();
   await preview.getByRole("button", { name: "Cancel" }).click();
@@ -44057,7 +44144,7 @@ test("new caption sizes follow the drawing's atom labels", async t => {
   const nitrogen = canvas.locator("text").filter({ hasText: "N" }).first();
   await nitrogen.waitFor();
   await page.mouse.move(...await point([200, 180]));
-  await page.mouse.wheel(0, 1750);
+  await wheelZoom(page, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 1.1);
   const scale = await nitrogen.evaluate(node => node.getScreenCTM().a);
   const captionFont = points => Math.max(14, points * scale);
@@ -46182,7 +46269,7 @@ test("draw from a second lone pair beside a selected arrow handle at page fit", 
   }, await point(bottom));
   const exposedDot = pairs.nth(1).locator("circle").last();
   await page.mouse.move(...await center(exposedDot));
-  await page.mouse.wheel(0, 1750);
+  await wheelZoom(page, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.45);
   const tail = await center(grip);
   const source = await center(exposedDot);
@@ -47357,7 +47444,7 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
     return [x + width / 2, y + height / 2];
   };
   await page.mouse.move(...await isotopeCentre());
-  await page.mouse.wheel(0, 1750);
+  await wheelZoom(page, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
   await page.mouse.move(...await isotopeCentre());
   await canvas.press("t");
@@ -51666,7 +51753,7 @@ test("select and drag a thin arrow beside an isolated label at page fit", async 
   const originalEnds = await ends();
   const waterLabel = await label();
   await page.mouse.move(...await point([426, 343]));
-  await page.mouse.wheel(0, 1420);
+  await wheelZoom(page, 1420);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.7);
   const nearShaft = () => shaft.evaluate(path => {
     const matrix = path.getScreenCTM();
@@ -51852,7 +51939,7 @@ test("move a short selected arrow by the visible shaft beside its handle", async
   });
   await grip("bend").waitFor();
   await page.mouse.move(...await handlePoint("bend"));
-  await page.mouse.wheel(0, 950);
+  await wheelZoom(page, 950);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 1.05);
   const original = await shaft.getAttribute("d");
   const shaftContact = () => shaft.evaluate(path => {
@@ -55112,7 +55199,7 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
     document.querySelector('svg.canvas path[fill="none"][stroke-width]')?.getAttribute("d") === d, expected);
   const [x, y] = await gripPoint("bend");
   await page.mouse.move(x, y);
-  await page.mouse.wheel(0, 950);
+  await wheelZoom(page, 950);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a < 1.05);
   const tail = await gripPoint("from");
   const [gx, gy] = await gripPoint("bend");
@@ -55130,7 +55217,7 @@ test("reshape a short carbonyl arrow through overlapping grips and across the bo
   await grip("bend").waitFor();
 
   // Zoom back around the same artwork and reshape it using the centre handle.
-  await page.mouse.wheel(0, -950);
+  await wheelZoom(page, -950);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]")?.getScreenCTM().a > 2.4);
   const onShaft = await shaft.evaluate(path => {
     const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
@@ -66858,7 +66945,7 @@ test("keep a reaction condition near its baseline when its editor needs extra cl
   const guide = canvas.locator("[data-caption-placement-preview]");
   const status = page.getByRole("status");
   await page.mouse.move(...await point([500, 300]));
-  await page.mouse.wheel(0, -700);
+  await wheelZoom(page, -700);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a > 5);
   await tool("Benzene");
   await click(375, 300);
@@ -66951,7 +67038,7 @@ test("edit a linked condition at page fit without changing its drawing size", as
   const changed = canvas.locator("text").filter({ hasText: /^H2O, 20 °C$/ });
   const placement = canvas.locator("[data-caption-placement-preview]");
   await original.hover();
-  await page.mouse.wheel(0, 1750);
+  await wheelZoom(page, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
   await tool("Select");
 
@@ -75680,7 +75767,7 @@ test("show an imported shared condition once while editing at page fit", async t
   const shared = canvas.locator("text").filter({ hasText: /^Hydrogen atmosphere$/ });
   const local = canvas.locator("text").filter({ hasText: /^Workup$/ });
   await shared.hover();
-  await page.mouse.wheel(0, 1750);
+  await wheelZoom(page, 1750);
   await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 1);
   await page.addStyleTag({ content: "svg text { opacity: 1 !important; }" });
 

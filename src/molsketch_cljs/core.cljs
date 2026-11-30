@@ -239,12 +239,14 @@
       (when-not (or gesture touch)
         (let [position (point session event)
               mods (modifiers session event)
-              horizontal? (and (not (:align mods)) (> (abs dx) (abs dy)))
-              unit (case mode 1 16, 2 (if horizontal? (first size) (second size)), 1)]
-          (if horizontal?
-            (let [panned (update view :x + (/ (* unit dx) (:zoom view)))]
-              (swap! app-state #(editor/change-view (editor/track-pointer % position mods) panned size)))
-            (zoom-at! session position (js/Math.exp (* -0.001 unit dy)) mods)))))))
+              [unit-x unit-y] (case mode 1 [16 16], 2 size, [1 1])]
+          (if (:align mods)
+            (when-not (zero? dy)
+              (zoom-at! session position (js/Math.exp (* -0.001 unit-y dy)) mods))
+            (let [zoom (:zoom view)
+                  panned (-> view (update :x + (/ (* unit-x dx) zoom)) (update :y + (/ (* unit-y dy) zoom)))]
+              (swap! app-state #(editor/change-view (cond-> % position (editor/track-pointer position mods))
+                                                   panned size)))))))))
 
 (defn- finish-file-open! [{:keys [app-state svg-element] :as session} {:keys [history filename] :as request}
                           document error]

@@ -847,7 +847,11 @@
                                                    :label-anchor (get {-1 :end 1 :middle} justification :start)
                                                    :label-reverse? (= 3 alignment)
                                                    :label-alignment (cond
-                                                                      (and (= alignment 2) (= justification 1)) :center
+                                                                      ;; ChemDraw can save a centred glyph with a
+                                                                      ;; left-justified origin at its leading edge.
+                                                                      (and (= alignment 2)
+                                                                           (or (= justification 1)
+                                                                               (= 1 (count runs) (count (:text (first runs)))))) :center
                                                                       :else (get {5 :below 4 :above} alignment))
                                                    :label-pos label-pos})
                                   (when line-height {:style (assoc (:style common) :line-height line-height)})

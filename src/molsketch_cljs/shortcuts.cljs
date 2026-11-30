@@ -98,10 +98,12 @@
      ["Exact position, rotation and scale" "Shift + D / Double-click rotate or scale handle"]
      ["Clean molecular geometry" "L"]
      ["Undo / redo" "⌘/Ctrl + Z / ⌘/Ctrl + Shift + Z"]
-     ["Pan canvas before or during a drag" "Hold Space"]
+     ["Pan canvas" "Scroll / hold Space and drag / middle-button drag"]
+     ["Pan canvas during a drag" "Hold Space"]
      ["Fit drawing" "⌘/Ctrl + 0 / F when no atom is targeted" ["⌘/Ctrl + 0" "F"]]
      ["Fit selection" "Shift + F"]
-     ["Zoom around the pointer" "⌘/Ctrl + + or −" ["⌘/Ctrl + +" "⌘/Ctrl + =" "⌘/Ctrl + −"]]
+     ["Zoom around the pointer" "Pinch / ⌘/Ctrl + scroll / ⌘/Ctrl + + or −"
+      ["⌘/Ctrl + +" "⌘/Ctrl + =" "⌘/Ctrl + −"]]
      ["Cancel or return to Select" "Esc"]]]
    [:text "Text and brackets"
     [["Edit text at the pointer" "T"]

@@ -263,6 +263,16 @@
                          (< (abs (- (second cached) baseline)) 0.016))))
         [(+ x (* (if right? -1 1) side-bearing)) baseline]))))
 
+(declare double-side)
+
+(defn- symmetric-terminal-strokes? [document id]
+  (let [[bond another] (m/incident-bonds document id)]
+    (and (nil? another)
+         (case (:order bond)
+           2 (and (not (m/crossed-double? bond)) (zero? (double-side document bond)))
+           3 true
+           false))))
+
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
         s (style document node)
@@ -274,8 +284,15 @@
                                                :rise (* 0.06 (:font-size s)))
                                         %)))
         query (label-element-list document node)
+        ;; Place a bare terminal element between the parallel strokes. The
+        ;; bearing correction for outward labels offsets even a symmetric glyph.
+        centred-glyph? (and (= 1 (count canonical-runs) (count (name (:elem node :C))))
+                            (= (:text (first canonical-runs)) (name (:elem node :C)))
+                            (not-any? node [:cdx-path :label-pos :label-anchor :label-alignment :abbreviation :mol-alias :element-list])
+                            (symmetric-terminal-strokes? document id))
         centered? (and (nil? (:label-pos node))
-                       (or (= :center (:label-alignment node))
+                       (or centred-glyph?
+                           (= :center (:label-alignment node))
                            (and (= [{:text "C" :face (:label-face node 0)}] canonical-runs)
                                 (not-any? node [:label-alignment :label-anchor :label-runs :label :mol-alias])
                                 (linear-double-centre? document id))
@@ -317,11 +334,11 @@
                                       ((if right? last first) letters)))
         attachment (typography/attachment s layout (or edge (name (:elem node :C))) right?)
         [x y] (:pos node)
-        center-offset (when centered?
-                        (when-let [[[left _] [right _]] (typography/placed-bounds layout "middle" [0 0])]
-                          (* 0.5 (+ left right))))
-        default-pos [(if centered? (- x (or center-offset 0)) (+ x (- (:x attachment)) (if right? width 0)))
-                     (+ y (/ (:ascent attachment) 2) (- (:y attachment)))]
+        [center-x center-y] (when centered?
+                              (when-let [[low high] (typography/placed-bounds layout "middle" [0 0])]
+                                (v/scale (v/translate low high) 0.5)))
+        default-pos [(if centered? (- x (or center-x 0)) (+ x (- (:x attachment)) (if right? width 0)))
+                     (if centred-glyph? (- y (or center-y 0)) (+ y (/ (:ascent attachment) 2) (- (:y attachment))))]
         measured-scripts? (and (some #(= 64 (bit-and 96 (:face % 0))) runs)
                                (every? #(#{"Helvetica" "Arial"} (:family (typography/font s %))) runs))
         inline-script? (and measured-scripts? (#{:left :right} alignment) (= 1 (count (:line-widths layout)))
