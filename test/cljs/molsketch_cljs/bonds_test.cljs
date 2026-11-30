@@ -180,8 +180,14 @@
         browser (read-xml "test/fixtures/transfer/compact-coordinate-labels.cdxml")
         native-xml (read-xml "test/fixtures/native/compact-coordinate-labels.cdxml")
         native-cdx (chemdraw/read (cdx/read (fs/readFileSync "test/fixtures/native/compact-coordinate-labels.cdx")))
+        [old-head old-shaft] (native-polygons "test/fixtures/native/compact-coordinate-labels-wide.svg")
+        [head shaft] (native-polygons "test/fixtures/native/compact-coordinate-labels.svg")
         bond (fn [document] (first (vals (:bonds document))))
         positions (fn [document] (mapv (comp :pos (:nodes document)) (m/dative-ends (bond document))))]
+    (is (= old-head head))
+    (is (< 2.399 (v/distance (old-shaft 0) (old-shaft 1)) 2.402))
+    (is (< 0.589 (v/distance (shaft 0) (shaft 1)) 0.591 (v/distance (head 1) (head 3))))
+    (is (< (v/distance (midpoint (old-shaft 2) (old-shaft 3)) (midpoint (shaft 2) (shaft 3))) 0.001))
     (doseq [document [browser native-xml native-cdx]]
       (let [[donor acceptor] (mapv (:nodes document) (m/dative-ends (bond document)))]
         (is (= 1 (count (:bonds document))))
@@ -189,6 +195,35 @@
                [(:elem donor) (:isotope donor) (:hydrogen-count donor) (:elem acceptor) (:charge acceptor)]))
         (is (< (abs (- 2.4 (get-in (bond document) [:style :line-width]))) 0.00001))
         (is (every? #(< % 0.00001) (map v/distance (positions browser) (positions document))))))))
+
+(deftest compact-coordinate-exports-keep-authored-width-and-accept-native-edits
+  (let [source (fs/readFileSync "test/fixtures/transfer/compact-coordinate-labels.cdxml" "utf8")
+        imported (cdxml/read source)
+        authored (-> imported (dissoc :cdx-source) (update :bonds update-vals #(dissoc % :cdx-path)))
+        objects #(tree-seq (comp seq :children) :children %)
+        bond-object #(first (filter (fn [object] (= 0x8005 (:tag object))) (objects %)))
+        wire-width #(get-in (bond-object %) [:properties 0x807])
+        width #(get-in % [:bonds 3 :style :line-width])
+        tree (chemdraw/write-for-transfer authored)
+        binary (chemdraw/read (cdx/read (chemdraw/write-binary authored)))
+        xml (cdxml/write-for-transfer authored)
+        reopened (cdxml/read xml)
+        edit-width (fn edit-width [object]
+                     (if (= 0x8005 (:tag object))
+                       (assoc-in object [:properties 0x807] (cdx/coordinate 0.76))
+                       (update object :children #(mapv edit-width %))))
+        edited (chemdraw/read (edit-width tree))
+        plain (assoc-in reopened [:bonds 3 :display] :solid)
+        longer (update-in reopened [:nodes 1] m/transform-node #(v/translate % [60 0]))]
+    (is (= source (cdxml/write-for-transfer imported)))
+    (is (= (cdx/coordinate 0.59) (wire-width tree)))
+    (is (= (width authored) (width binary) (width reopened)))
+    (is (= xml (cdxml/write-for-transfer reopened)))
+    (is (< (abs (- (width edited) 0.76)) 0.00001))
+    (doseq [document [plain longer]]
+      (let [tree (chemdraw/write-for-transfer document)]
+        (is (= (cdx/coordinate (width authored)) (wire-width tree)))
+        (is (empty? (:children (bond-object tree))))))))
 
 (deftest compact-bonds-stop-at-both-labels
   (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [9 0] :elem :O}}

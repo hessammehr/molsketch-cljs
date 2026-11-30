@@ -10093,8 +10093,19 @@ test("keep a compact coordinate bond clear of both labelled atoms", async t => {
     }), 0, `The coordinate arrow clears ${labelText}`);
   }
   assert.equal((await save("smiles")).buffer.toString().trim(), "[15NH3]->[Cu+]");
+  const cdx = await save("cdx");
+  const cdxml = await save("cdxml");
+  const status = page.getByRole("status");
+  await status.getByText(/Compact coordinate bonds use thinner shafts/).waitFor();
+  const nativeBonds = downloaded => new DOMParser().parseFromString(downloaded.buffer.toString(), "application/xml")
+    .getElementsByTagName("b");
+  const [nativeBond] = Array.from(nativeBonds(cdxml));
+  const marker = bond => bond.getElementsByTagName("objecttag")[0]?.getAttribute("Name");
+  assert.equal(nativeBond.getAttribute("Order"), "dative");
+  near(Number(nativeBond.getAttribute("LineWidth")), 0.59, 0.00001);
+  assert.match(marker(nativeBond), /^\/molsketch\/coordinate-width\/1\//);
   const file = tools.getByLabel("File", { exact: true });
-  for (const downloaded of [svg, await save("cdx"), await save("cdxml")]) {
+  for (const downloaded of [svg, cdx, cdxml]) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(downloaded);
     await page.getByRole("status").getByText(`Opened ${downloaded.name}`, { exact: false }).waitFor();
@@ -10102,6 +10113,12 @@ test("keep a compact coordinate bond clear of both labelled atoms", async t => {
     await copper.waitFor();
     (await vertices()).flat().forEach((value, i) => near(value, preview.flat()[i], 0.0001));
   }
+  await canvas.press("ControlOrMeta+a");
+  const selected = await saveChainFixture(page, tools, "compact-coordinate-selection", "cdxml", true);
+  const [selectedBond, ...extras] = Array.from(nativeBonds(selected));
+  assert.equal(extras.length, 0);
+  assert.equal(selectedBond.getAttribute("LineWidth"), nativeBond.getAttribute("LineWidth"));
+  assert.equal(marker(selectedBond), marker(nativeBond));
   await screenshot(page, "compact-coordinate-labels.png");
 });
 

@@ -12,6 +12,7 @@
             [molsketch-cljs.formats.cdx-bold-stroke :as bold-stroke]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
+            [molsketch-cljs.formats.cdx-coordinate-width :as coordinate-width]
             [molsketch-cljs.formats.cdx-double-position :as double-position]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
             [molsketch-cljs.formats.cdx-label-margins :as label-margins]
@@ -141,6 +142,7 @@
                                                                       (bond-display/tag-name? value)
                                                                       (double-position/tag-name? value)
                                                                       (bracket-format/tag-name? value)
+                                                                      (coordinate-width/tag-name? value)
                                                                       (labels/tag-name? value)
                                                                       (literal-labels/tag-name? value)
                                                                       (label-margins/tag-name? value)
@@ -289,6 +291,7 @@
                                                          (bond-display/tag-bytes? data)
                                                          (double-position/tag-bytes? data)
                                                          (bracket-format/tag-bytes? data)
+                                                         (coordinate-width/tag-bytes? data)
                                                          (labels/tag-bytes? data)
                                                          (literal-labels/tag-bytes? data)
                                                          (label-margins/tag-bytes? data)

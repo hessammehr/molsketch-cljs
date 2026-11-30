@@ -19,6 +19,7 @@
             [molsketch-cljs.formats.cdx-bold-stroke :as bold-stroke]
             [molsketch-cljs.formats.cdx-bond-display :as bond-display]
             [molsketch-cljs.formats.cdx-brackets :as bracket-format]
+            [molsketch-cljs.formats.cdx-coordinate-width :as coordinate-width]
             [molsketch-cljs.formats.cdx-double-position :as double-position]
             [molsketch-cljs.formats.cdx-groups :as layout]
             [molsketch-cljs.formats.cdx-label-alignment :as labels]
@@ -348,10 +349,10 @@
 (defn object-style [object colors]
   (let [object (bold-stroke/restore object)]
     (not-empty
-     (spacing/restore object
-       (merge (into {} (for [[key tag] coordinate-styles :when (prop object tag)] [key (coord-prop object tag 0)]))
-              (relative-bond-spacing object)
-              (when (prop object 0x301) {:color (get colors (number-prop object 0x301 0) "#000000")}))))))
+     (let [style (merge (into {} (for [[key tag] coordinate-styles :when (prop object tag)] [key (coord-prop object tag 0)]))
+                        (relative-bond-spacing object)
+                        (when (prop object 0x301) {:color (get colors (number-prop object 0x301 0) "#000000")}))]
+       (coordinate-width/restore object (spacing/restore object style))))))
 
 (defn bond-end-ids [object]
   [(number-prop object 0x604 0) (number-prop object 0x605 0)])
@@ -1362,7 +1363,7 @@
                   (not= (= :dative-end (:display before)) (= :dative-end (:display after))) (conj 0x604 0x605)
                   (not= (get-in before [:style :color]) (get-in after [:style :color])) (conj 0x301))
         authored? (or (bold-stroke/authored? original) (not (decorative-bold? before)))
-        original (bold-stroke/detach original)
+        original (-> original bold-stroke/detach coordinate-width/detach)
         original (if (some changed [0x600 0x601 0x602]) (bond-display/detach original) original)]
     (cond-> (-> (reduce (fn [object tag]
                   (update object :properties #(if-let [value (get properties tag)] (assoc % tag value) (dissoc % tag)))) original changed)
@@ -1629,6 +1630,7 @@
                                                (seq (m/current-aromatic document)) (seq (spacing/point-bonds document))
                                                (seq (near-chemistry-ovals document))
                                                (label-margins/custom? document)
+                                               (some m/dative-bond? (vals (:bonds document)))
                                                (some #(and (= 2 (:order %)) (some #{:dash} [(:display %) (:display2 %)]))
                                                      (abbreviations/chemical-bonds document)))
                                        (write-for-transfer document))))
@@ -1654,6 +1656,8 @@
        centre-warning (conj centre-warning)
        (bond-display/projected? tree)
        (conj "Dashed double bonds use solid strokes in ChemDraw to preserve their bond orders. Molsketch restores the dashes on reopen. SVG retains the exact artwork.")
+       (coordinate-width/projected? tree)
+       (conj "Compact coordinate bonds use thinner shafts in ChemDraw, which may also change their length. Molsketch restores the authored width on reopen. Use SVG for exact artwork.")
        (:nonchemical-ovals? tree)
        (conj "Nearby circles and ovals use editable ChemDraw curves to preserve bond orders.")))))
 
@@ -1738,6 +1742,7 @@
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
                       (seq (spacing/point-bonds document)) (seq (near-chemistry-ovals document))
+                      (some m/dative-bond? (vals (:bonds document)))
                       (label-margins/custom? document)
                       (seq (literal-labels/candidates document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
@@ -2694,6 +2699,7 @@
                  (circular/write-order-review document)
                  bond-display/project
                  bold-stroke/project
+                 (coordinate-width/project document)
                  (project-arrow-curves document curves)
                  (project-reaction-chords document)
                  (label-margins/project document)

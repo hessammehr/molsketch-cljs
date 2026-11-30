@@ -128,6 +128,8 @@ Copy/paste and insertion retain ChemDraw source fragments, including hidden abbr
 
 CDX and CDXML save common Unicode subscripts and superscripts in new or edited captions as editable ChemDraw text formatting and preserve the mathematical minus sign. Editable SVG keeps the original characters.
 
+For new or edited compact coordinate bonds, CDX and CDXML use the fitted shaft width and keep the authored setting for reopening in Molsketch. ChemDraw applies its own label clearance and can draw a shorter arrow. Use editable SVG for the exact artwork.
+
 New drawings and selection exports are placed inside the ChemDraw page with a 36 pt margin. Oversized exports use one continuous canvas sized around the artwork at its authored scale. Imported ChemDraw documents keep their page settings for edits within the existing area. When the file has one drawing space, edits beyond the right or bottom edge extend the sheet grid or poster. Edits past the left or top edge shift the export as a unit. Page grids insert whole sheets on those sides, and posters use the space needed for the new margin. Editable SVG keeps the canvas coordinates. [ChemDraw page format](https://iupac.github.io/IUPAC-FAIRSpec/cdx_sdk/Page.htm)
 
 Circular arrows retain native ChemDraw arrow settings in CDX. ChemDraw 18 uses a different head profile and endpoint convention for Bézier arrows; CDX export reports that difference. SVG uses the editor's shared renderer for exact artwork.

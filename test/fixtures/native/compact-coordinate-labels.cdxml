@@ -2,7 +2,7 @@
 <!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd" >
 <CDXML
  CreationProgram="ChemDraw 18.0.0.231"
- Name="coord-gnCqE6-native-binary.cdxml"
+ Name="coord-projected-native.cdxml"
  BoundingBox="119.15 93.65 164.68 109.89"
  WindowPosition="0 0"
  WindowSize="0 0"
@@ -115,8 +115,11 @@
 ><s font="21" size="10" color="0" face="96">Cu+</s></t></n><b
  id="3"
  Z="4"
- LineWidth="2.40"
+ LineWidth="0.59"
  B="1"
  E="2"
  Order="dative"
-/></fragment></page></CDXML>
+><objecttag
+ TagType="String"
+ Name="/molsketch/coordinate-width/1/59/157286"
+/></b></fragment></page></CDXML>
