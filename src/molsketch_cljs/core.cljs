@@ -4617,7 +4617,6 @@
 
 (defn tools-menu [{:keys [app-state] :as session} state document compact? narrow-toolbar?]
   (let [selection (:selection state)
-        arrow-selected? (seq (reaction-edit/selected-arrows document selection))
         items? (some seq ((juxt :nodes :bonds :objects) document))
         aromatic-disabled? (if (seq selection)
                              (empty? (m/selection-nodes document selection))
@@ -4662,10 +4661,7 @@
          [menu-action session "Templates…" #(template-panel/open! app-state) {:title "Templates (Shift+T)" :dialog? true}])
        [:div.toolbox-rule]
        [:h3 "Reactions"]
-       [menu-action session "Reaction steps…" #(begin-reaction! session) {:title "R"}]
-       [menu-action session "Extend reaction…" #(swap! app-state editor/begin-extension) {:title "Alt-R"}]
-       (when arrow-selected?
-         [menu-action session "Link selected reaction" #(swap! app-state editor/link-reaction) {:title "Shift-R"}])]
+       [menu-action session "Reaction steps…" #(begin-reaction! session) {:title "R"}]]
       [:div.toolbox-section
        [:h3 "Appearance"]
        [:div.toolbox-pair
@@ -5188,22 +5184,9 @@
 
 (defn follow-molecules [session state]
   (when-let [{:keys [following?]} (editor/selected-following-step state)]
-    [toolbar-button session "Follow molecules" nil following? editor/toggle-following-step
-     {:icon :follow-molecules :title (if following? "Switch to manual arrow placement" "Refit the arrow and follow its molecules")}]))
-
-(defn- reaction-steps-control [session disabled? & [link?]]
-  (let [label (if link? "Link reaction step…" "Reaction steps…")]
-    [:button {:type "button" :title (if link? "Review suggested molecules and conditions (R)" "Reaction steps (R)")
-              :aria-label label :aria-keyshortcuts "R"
-              :on-click #(begin-reaction! session true) :disabled disabled?}
-     (adaptive-label label (tool-icons/icon :reaction-steps))]))
-
-(defn- connect-participant-control [session {:keys [selection] :as state}]
-  (when-let [[kind id] (when (= 1 (count selection)) (first selection))]
-    (when (= :objects kind)
-      (when-let [{:keys [side]} (reaction-edit/open-participant-end (editor/document state) id)]
-        [toolbar-button session [tool-icons/icon (if (= side :reactant) :reactants :products)] nil false
-         #(editor/begin-step-placement % id :connect-participant) {:description (str "Connect " (name side) "…")}]))))
+    [toolbar-button session [tool-icons/icon :follow-molecules] nil following? editor/toggle-following-step
+     {:description "Follow molecules"
+      :title (if following? "Switch to manual arrow placement" "Refit the arrow and follow its molecules")}]))
 
 (defn fishhook-controls [session state]
   (when (editor/selected-fishhook state)
@@ -5503,6 +5486,26 @@
       (vreset! fit [layout (fn [node] (fit-selection-toolbar! node))]))
     [:div (assoc attrs :ref (second @fit)) controls]))
 
+(defn- selected-reaction-commands [{:keys [app-state]} document selected arrows]
+  (let [linked? (some #(reactions/linked-step document %) arrows)
+        linkable (when (and (seq arrows) (not linked?))
+                   (filter #(reaction-edit/linkable-arrow? document %)
+                           (reaction-edit/step-arrows document selected)))
+        [_ steps] (reaction-edit/selected-scheme document selected)
+        edit! #(swap! app-state (fn [state]
+                                  (editor/begin-reaction (dissoc state :hover :ring-interior-hover) true)))]
+    (cond-> []
+      (or linked? (seq linkable))
+      (conj [(cond linked? "Edit reaction steps…"
+                   (next linkable) "Link reaction steps…"
+                   :else "Link reaction step…")
+             edit! (if linked? "R" "Review suggested molecules and conditions")])
+      (seq steps)
+      (conj [(if (next steps) (str "Arrange " (count steps) " steps…") "Arrange reaction…")
+             #(swap! app-state editor/begin-reaction-layout) "Shift+L"])
+      (extension/linked-selection? document selected)
+      (conj ["Extend reaction…" #(swap! app-state editor/begin-extension) "Alt+R"]))))
+
 (defn- selection-actions [{:keys [app-state] :as session} state document]
   (let [selected (:selection state)
         selecting? (#{:select :lasso} (:tool state))
@@ -5520,11 +5523,16 @@
         captions (when selecting? (editor/caption-size-targets document selection))
         [arrow & more-arrows :as arrow-ids] (editor/selected-arrow-ids state)
         reaction-arrows (reaction-edit/selected-arrows document selected)
-        [reaction-arrow & others] reaction-arrows
-        extend? (extension/linked-selection? document selected)
-        condition? (and (= 1 (count selected)) (editor/condition-target document (first selected)))
-        link? (and reaction-arrow (empty? others) (not (reactions/linked-step document reaction-arrow))
-                   (reaction-edit/linkable-arrow? document reaction-arrow))
+        reaction-commands (seq (selected-reaction-commands session document selected reaction-arrows))
+        condition? (and (seq reaction-arrows) (= 1 (count selected))
+                        (editor/condition-target document (first selected)))
+        follow (when (seq reaction-arrows) (follow-molecules session state))
+        fishhook (when (seq reaction-arrows) (fishhook-controls session state))
+        reverse (when (and (seq reaction-arrows) (editor/reversible-arrow state))
+                  [toolbar-button session [tool-icons/icon :reverse-arrow] nil false editor/reverse-arrow
+                   {:description "Reverse arrow"}])
+        balance (when (seq reaction-arrows) (equilibrium-balance session state))
+        arrow-controls (count (remove nil? [reverse fishhook follow]))
         ring (when selecting? (ring-fills/selected-face document atoms))
         ring-commands (when ring (seq (selected-ring-commands session document ring)))
         charge-ids (when selecting? (editor/charge-notation-targets state))
@@ -5566,6 +5574,8 @@
                 (and selecting? arrow)
                 (conj ["Arrow formatting" (if more-arrows (str (count arrow-ids) " arrows") "Arrow") :reaction-arrow
                        (if more-arrows editor/begin-selected-arrow-edit #(editor/begin-arrow-edit % arrow))])
+                condition?
+                (conj ["Add condition…" "Add condition" :above-arrow editor/begin-selected-condition "T"])
                 ring (conj ["Ring fill" "Fill" :ring #(editor/begin-ring-fill-edit % ring)])
                 formula (conj ["Edit formula" "Formula" :math #(editor/begin-math-edit % nil formula)])
                 graphic? (conj ["Size artwork" "Size" :rectangle #(editor/begin-artwork-size % target)])
@@ -5573,25 +5583,31 @@
                 (conj [(if (= :edit repeat-mode) "Edit repeat unit" "Create repeat unit")
                        "Repeat unit" :repeat-unit editor/begin-repeat "Shift+P"])
                 condense? (conj ["Condense fragment…" "Condense" :abbreviation editor/begin-condensation "Shift+E"]))]
-    (when (or symbol (and selecting? (seq selected)) (seq reaction-arrows) extend?)
+    (when (or symbol (and selecting? (seq selected)) (seq reaction-arrows) reaction-commands)
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
             labelled-limit 326
-            estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
+            estimated-width (+ 26 (* 82 (count edits)) (if condition? 36 0)
+                               (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
                                (if (seq inspection-atoms) 54 0)
                                (if typography? (if text-control 20 86) 0)
-                               (cond (= :lone-pair symbol) 136 symbol 62 (seq reaction-arrows) 200 :else 0))
+                               (if reaction-commands 86 0) (* 29 arrow-controls) (if balance 155 0)
+                               (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
             compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
                                 (if (seq inspection-atoms) 1 0)
                                 (if (= :lone-pair symbol) 1 0)
+                                arrow-controls (if reaction-commands 1 0)
                                 (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             short? (and (< canvas-width 400) (< canvas-height 132))
             compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> compact-controls 6)))
             shared-inspection (when (and compact-pane? (seq inspection-atoms)) inspection-atoms)
-            width (min (if compact-pane? 88 labelled-limit) estimated-width (- canvas-width 12))
+            compact-width (cond balance 154
+                                (and (seq reaction-arrows) (> compact-controls 6)) 114
+                                :else 88)
+            width (min (if compact-pane? compact-width labelled-limit) estimated-width (- canvas-width 12))
             compact-height (if (and (<= (- compact-controls (if shared-inspection 1 0)) 3)
-                                    (not (or (seq reaction-arrows) extend?))) 38 68)
+                                    (nil? balance)) 38 68)
             height (if compact-pane? compact-height (if (> estimated-width width) 68 38))
             grip-radius (/ (+ editor/transform-grip-half-size 2) (get-in state [:view :zoom]))
             grip-box [(- grip-radius) (- grip-radius) grip-radius grip-radius]
@@ -5600,12 +5616,12 @@
             position (floating-tools-style state bounds width height compact-pane? obstacles)
             ;; A narrow bar can fit between molecules or beside a grip when the labelled row cannot.
             narrow-position (when (and arrange? (not compact-pane?) (nil? (:max-width position)))
-                              (floating-tools-style state bounds 88 compact-height true obstacles))
+                              (floating-tools-style state bounds compact-width compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
             compact? (or compact-pane? narrow?)
             position (if narrow? narrow-position position)
             height (if narrow? compact-height height)
-            width (if compact? (min 88 width) (:max-width position width))
+            width (if compact? (min compact-width width) (:max-width position width))
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
             menu-style (selection-popover-styles state document toolbar obstacles grips)]
@@ -5630,6 +5646,11 @@
                [selection-edit session label text icon action shortcut]
                [typography-menu session nil (menu-style 198 46 false) text-counts]]
               :else [selection-edit session label text icon action shortcut]))
+          (when reaction-commands
+            [selection-appearance-menu session "Reaction" :reaction-steps
+             (menu-style (if compact? 154 208) (+ 16 (* 31 (count reaction-commands))) compact?)
+             false reaction-commands])
+          reverse fishhook follow
           (when (and typography? (not compact?) (nil? text-control))
             [typography-menu session :text (menu-style 198 46 false) text-counts])
           (when arrange?
@@ -5653,32 +5674,14 @@
              (when (and (seq inspection-atoms) (nil? shared-inspection))
                [molecule-menu session document selection inspection-atoms (menu-style 174 80 compact?)])])
           [charge-notation-control session document charge-ids]
+          (when balance [:div.tool-controls.selection-equilibrium balance])
           (when (= :lone-pair symbol)
             [toolbar-button session [:<> (tool-icons/icon :reset) [:span.selection-action-label "Auto position"]]
              nil false editor/reset-lone-pair-position
              {:description "Restore automatic position" :title "Restore automatic position of the selected lone pair"}])
           (when symbol
             [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
-             {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}])
-          (when (or (seq reaction-arrows) extend?)
-            [:div.tool-controls.reaction-controls
-             (when (editor/reversible-arrow state)
-               [toolbar-button session "Reverse arrow" nil false editor/reverse-arrow {:icon :reverse-arrow}])
-             [fishhook-controls session state]
-             [equilibrium-balance session state]
-             [follow-molecules session state]
-             [connect-participant-control session state]
-             (when condition?
-               [:button {:type "button" :title "Add condition (T over the arrow)" :aria-label "Add condition…"
-                         :on-click #(swap! app-state editor/begin-selected-condition)}
-                (tool-icons/icon :above-arrow)])
-             (when (and reaction-arrow (reaction-edit/selected-scheme document selected))
-               [toolbar-button session [tool-icons/icon :arrange-reaction] nil false editor/begin-reaction-layout
-                {:description "Arrange reaction" :title "Preview reaction layout (Shift+L)"}])
-             (when (or link? (some #(reactions/linked-step document %) reaction-arrows))
-               [reaction-steps-control session false link?])
-             (when extend?
-               [toolbar-button session "Extend reaction…" "Alt+R" false editor/begin-extension {:icon :add-reaction-step}])])]]))))
+             {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}])]]))))
 
 (defn- hydrogen-replacement-note [replacements]
   (let [replaced (reduce + (vals replacements))]

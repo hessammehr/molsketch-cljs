@@ -430,6 +430,8 @@
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary::after { content: none; }
+:where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] { padding: 2px 4px; gap: 1px; }
+:where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] button { min-height: 24px; padding-block: 2px; }
 :where(.molsketch-editor) .selection-split-controls { display: inline-flex; align-items: center; }
 :where(.molsketch-editor) .selection-split-controls > button { display: inline-flex; align-items: center; gap: 4px; }
 :where(.molsketch-editor) .selection-split-controls .toolbox-menu > summary { min-width: 20px; padding-inline: 4px; justify-content: center; }
@@ -449,8 +451,10 @@
 :where(.molsketch-editor) .compact-selection-toolbar .colour-swatch .colour-chip { width: 21px; height: 21px; }
 :where(.molsketch-editor) .compact-selection-toolbar .custom-colour { grid-template-columns: 24px minmax(0, 1fr); gap: 3px; }
 :where(.molsketch-editor) .compact-selection-toolbar .custom-colour button { grid-column: 1 / -1; text-align: center; }
-:where(.molsketch-editor) .canvas-options .reaction-controls :is(.tool-label, button > kbd) { display: none; }
-:where(.molsketch-editor) .canvas-options .reaction-controls .tool-compact { display: block; }
+:where(.molsketch-editor) .compact-selection-toolbar .selection-equilibrium { width: 88px; max-width: 100%; }
+:where(.molsketch-editor) .compact-selection-toolbar .selection-equilibrium .toolbox-choice { min-width: 0; }
+:where(.molsketch-editor) .compact-selection-toolbar .selection-equilibrium .toolbox-choice > span { display: none; }
+:where(.molsketch-editor) .compact-selection-toolbar .selection-equilibrium select { width: 100%; }
 :where(.molsketch-editor) .chemistry-findings { top: 6px; right: 6px; }
 :where(.molsketch-editor) .chemistry-findings .caption-controls { justify-content: flex-end; }
 :where(.molsketch-editor) .chemistry-findings p { margin: 4px 6px 5px; overflow-wrap: anywhere; }
