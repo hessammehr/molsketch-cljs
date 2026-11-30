@@ -46283,8 +46283,9 @@ test("drag existing chemical symbols without moving their atoms", async t => {
   await page.mouse.up();
   await waitForCentre("electron", [dotStart[0] - 11, dotStart[1] - 25]);
   const charge = canvas.getByText("+", { exact: true });
-  const plusStart = await centre(charge);
+  const plusStart = await svgGlyphPoint(charge);
   await page.mouse.move(...plusStart);
+  await canvas.locator("[data-symbol-hover]").waitFor();
   await page.mouse.down();
   await page.mouse.move(plusStart[0] + 8, plusStart[1] - 18, { steps: 4 });
   await page.mouse.up();
@@ -46719,7 +46720,7 @@ test("keep two lone pairs independently editable in a mechanism", async t => {
   assert.equal(smiles.buffer.toString().trim(), "C=O.C[NH-]");
 });
 
-test("edit a particular lone pair or charge from its own context menu", async t => {
+test("edit the selected lone pair or charge in a mechanism", async t => {
   const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
   const oxygen = [376, 330], acceptor = [580, 225];
   await tool("Bond");
@@ -46763,6 +46764,8 @@ test("edit a particular lone pair or charge from its own context menu", async t 
   const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
   const originalPath = await shaft.getAttribute("d");
   const menu = page.getByRole("menu", { name: "Lone pair options", exact: true });
+  const reset = selectionAction(page, "Restore automatic position");
+  const remove = selectionAction(page, "Remove lone pair");
   const rightClickPair = async () => {
     await page.mouse.click(...await source(), { button: "right" });
     await menu.waitFor();
@@ -46770,21 +46773,33 @@ test("edit a particular lone pair or charge from its own context menu", async t 
   await tool("Arrow");
   await rightClickPair();
   await screenshot(page, "lone-pair-options.png");
-  await menu.getByRole("menuitem", { name: "Edit atom label…", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "Select owning atom", exact: true }).click();
+  await selectionAction(page, "Atom label").click();
   const atom = page.getByRole("textbox", { name: "Atom or label", exact: true });
   await atom.waitFor();
   assert.equal(await atom.inputValue(), "O-");
   await atom.press("Escape");
   await atom.waitFor({ state: "detached" });
 
+  await rightClickPair();
+  await page.keyboard.press("t");
+  await atom.waitFor();
+  assert.equal(await atom.inputValue(), "O-");
+  await atom.press("Escape");
+  await atom.waitFor({ state: "detached" });
+
   await page.mouse.click(...await source());
+  await reset.waitFor();
   await page.mouse.move(...await point([820, 460]));
   await canvas.press("Shift+F10");
   await menu.waitFor();
+  assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["Select owning atom"]);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
   const stationaryPair = await secondPairInk();
   assert.equal(stationaryPair.length, 2);
-  await menu.getByRole("menuitem", { name: "Restore automatic position", exact: true }).click();
-  await menu.waitFor({ state: "detached" });
+  await screenshot(page, "selected-lone-pair-controls.png");
+  await reset.click();
   const status = page.getByRole("status");
   const positioned = await readArrow();
   const positionedPath = await shaft.getAttribute("d");
@@ -46801,8 +46816,10 @@ test("edit a particular lone pair or charge from its own context menu", async t 
   await status.getByText("Redone", { exact: true }).waitFor();
   assert.deepEqual(await readArrow(), positioned);
 
+  await canvas.press("Escape");
   await rightClickPair();
-  await menu.getByRole("menuitem", { name: "Remove lone pair", exact: true }).click();
+  await menu.getByRole("menuitem", { name: "Select this lone pair", exact: true }).click();
+  await remove.click();
   await pairs.nth(1).waitFor({ state: "detached" });
   const detached = await readArrow();
   assert.equal(detached.anchors.from, undefined);
@@ -46814,7 +46831,8 @@ test("edit a particular lone pair or charge from its own context menu", async t 
 
   await page.mouse.click(...await centre(charge), { button: "right" });
   const chargeMenu = page.getByRole("menu", { name: "Charge options", exact: true });
-  await chargeMenu.getByRole("menuitem", { name: "Use plain formal charge", exact: true }).click();
+  await chargeMenu.getByRole("menuitem", { name: "Select this charge", exact: true }).click();
+  await selectionAction(page, "Circled formal charge").click();
   await charge.waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+z");
   await charge.waitFor();
@@ -46833,8 +46851,8 @@ test("edit a particular lone pair or charge from its own context menu", async t 
     const reopened = await readArrow();
     assert.ok(reopened.anchors.from["pair-id"]);
     assert.equal(reopened.anchors.to.item[0], "nodes");
-    await rightClickPair();
-    await menu.getByRole("menuitem", { name: "Restore automatic position", exact: true }).waitFor();
+    await page.mouse.click(...await source());
+    await reset.waitFor();
     await page.keyboard.press("Escape");
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }

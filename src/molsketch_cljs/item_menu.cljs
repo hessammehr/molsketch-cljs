@@ -102,6 +102,13 @@
   (change!)
   (when-not dialog? (some-> @svg-element .focus)))
 
+(defn- choose-mark! [{:keys [app-state] :as session} mark action dialog?]
+  (choose! session nil
+           #(swap! app-state (fn [state]
+                               (let [selected (editor/select-symbol state mark)]
+                                 (or (action selected) selected))))
+           dialog?))
+
 (defn- allow-overlap! [app-state event]
   (when (= "Alt" (.-key event))
     (swap! app-state #(if (:item-menu %) (assoc-in % [:item-menu :allow-overlap?] (.-altKey event)) %))))
@@ -183,12 +190,13 @@
         section-trigger (some-> (.-target event) .-dataset .-itemSection)
         button (shortcut-button root event)
         action (chemistry-shortcut @app-state event)
+        mark (get-in @app-state [:item-menu :atom-mark])
         target (get-in @app-state [:item-menu :target])
-        edit? (and edit-pointed! (#{"t" "T"} key)
-                   (not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event) (.-shiftKey event)
-                            (some-> event .-nativeEvent .-isComposing)))
-                   (or (= :nodes (first target))
-                       (editor/caption-id (editor/document @app-state) target)))]
+        plain? (not (or (.-metaKey event) (.-ctrlKey event) (.-altKey event) (.-shiftKey event)
+                        (some-> event .-nativeEvent .-isComposing)))
+        edit? (and plain? (#{"t" "T"} key)
+                   (or mark (and edit-pointed! (or (= :nodes (first target))
+                                                  (editor/caption-id (editor/document @app-state) target)))))]
     (cond
       (and section (#{"Escape" "ArrowLeft"} key))
       (do (.preventDefault event) (browse-section! app-state nil))
@@ -197,8 +205,14 @@
       (.preventDefault event)
       button (do (.preventDefault event)
                  (when-not (.-repeat event) (.click button)))
+      (and mark plain? (#{"Delete" "Backspace"} key))
+      (do (.preventDefault event)
+          (when-not (.-repeat event) (choose-mark! session mark editor/delete-symbol false)))
       edit? (do (.preventDefault event)
-                (when-not (.-repeat event) (choose! session #{target} edit-pointed! true)))
+                (when-not (.-repeat event)
+                  (if mark
+                    (choose-mark! session mark #(editor/begin-atom-edit (assoc % :hover [:nodes (:atom mark)]) (:pos mark)) true)
+                    (choose! session #{target} edit-pointed! true))))
       (pointed-stereo-key! session event target) (.preventDefault event)
       action (do (.preventDefault event)
                  (when-not (.-repeat event)
@@ -261,30 +275,19 @@
    (into [:div.item-section-actions {:role "none"}] actions)])
 
 (defn atom-mark-panel [{:keys [app-state] :as session} {:keys [style atom-mark]}]
-  (let [{:keys [atom symbol pos]} atom-mark
-        state @app-state
-        mark-name (annotations/mark-name symbol)
-        choose (fn [edit! dialog?]
-                 (choose! session nil #(swap! app-state (fn [state]
-                                                          (let [selected (editor/select-symbol state atom-mark)]
-                                                            (or (edit! selected) selected))))
-                          dialog?))]
+  (let [{:keys [atom symbol]} atom-mark
+        mark-name (annotations/mark-name symbol)]
     [:div.item-menu (menu-attrs session style (str (str/capitalize mark-name) " options") nil)
-     [:button {:type "button" :role "menuitem" :auto-focus true :title "T" :aria-keyshortcuts "T"
-               :on-click #(choose (fn [state] (editor/begin-atom-edit (assoc state :hover [:nodes atom]) pos)) true)}
-      "Edit atom label…"]
-     (when (= :lone-pair symbol)
+     (when (not= atom-mark (editor/selected-symbol @app-state))
        [:button {:type "button" :role "menuitem"
-                 :on-click #(choose editor/reset-lone-pair-position false)}
-        "Restore automatic position"])
-     (when (and (= "charge" mark-name) (seq (editor/charge-notation-targets (editor/select-symbol state atom-mark))))
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose editor/toggle-charge-notation false)}
-        (if (annotations/circled-charge? (get-in (editor/document state) [:nodes atom]))
-          "Use plain formal charge" "Use circled formal charge")])
-     [:button {:type "button" :role "menuitem" :title "Delete" :aria-keyshortcuts "Delete"
-               :on-click #(choose editor/delete-symbol false)}
-      (str "Remove " mark-name)]]))
+                 :on-click #(choose-mark! session atom-mark identity false)}
+        (str "Select this " mark-name)])
+     [:button {:type "button" :role "menuitem" :title "T edits the owning atom label"
+               :on-click #(choose-mark! session atom-mark
+                                        (fn [state] (-> state (dissoc :symbol-selection :symbol-hover)
+                                                        (assoc :selection #{[:nodes atom]})))
+                                        false)}
+      "Select owning atom"]]))
 
 (defn- reaction-selection-actions [{:keys [app-state] :as session} document target]
   (let [{:keys [step route]} (reactions/artwork-scopes document target)

@@ -2985,7 +2985,7 @@
   (let [[canvas-width canvas-height] size
         gap 4
         width (max 0 (min 238 (- canvas-width (* 2 gap))))
-        height (max 0 (min (cond reaction-caption 45 atom-mark 116 :else 240) (- canvas-height (* 2 gap))))
+        height (max 0 (min (cond reaction-caption 45 atom-mark 76 :else 240) (- canvas-height (* 2 gap))))
         screen (partial screen-ink-box view)
         [x y] (mapv (fn [value dimension] (max gap (min (- dimension gap) value)))
                     (screen (into anchor anchor)) size)
@@ -5426,9 +5426,10 @@
             short? (and (< canvas-width 400) (< canvas-height 132))
             estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
-                               (cond symbol 36 (seq reaction-arrows) 200 :else 0))
+                               (cond (= :lone-pair symbol) 136 symbol 62 (seq reaction-arrows) 200 :else 0))
             width (min (if short? 88 326) estimated-width (- canvas-width 12))
             compact-controls (+ (count edits) (if arrange? 2 0) (if stereo 1 0) (if symbol 1 0)
+                                (if (= :lone-pair symbol) 1 0)
                                 (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             compact-height (if (and (<= compact-controls 3) (not (or (seq reaction-arrows) extend?))) 38 68)
             height (if short? compact-height (if (> estimated-width width) 68 38))
@@ -5452,7 +5453,7 @@
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
           :class (str "inline-text-tools canvas-options selection-toolbar" (when compact? " compact-selection-toolbar"))
           :style (cond-> position compact? (assoc :max-width width :max-height height))}
-         [document selected canvas-width width compact?]
+         [document selected symbol canvas-width width compact?]
          [:div.caption-controls
           (for [[label text icon action shortcut] edits]
             ^{:key label} [selection-edit session label text icon action shortcut])
@@ -5474,6 +5475,10 @@
              [arrange-menu session document selected
               (menu-style (if compact? 104 258) 310 compact?)]])
           [charge-notation-control session document charge-ids]
+          (when (= :lone-pair symbol)
+            [toolbar-button session [:<> (tool-icons/icon :reset) [:span.selection-action-label "Auto position"]]
+             nil false editor/reset-lone-pair-position
+             {:description "Restore automatic position" :title "Restore automatic position of the selected lone pair"}])
           (when symbol
             [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
              {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}])
