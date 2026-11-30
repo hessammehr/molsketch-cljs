@@ -12,6 +12,7 @@
             [molsketch-cljs.formats.cdx-arrow-curves :as arrow-curves]
             [molsketch-cljs.formats.cdx-reactions :as native-reactions]
             [molsketch-cljs.formats.cdx-source :as source]
+            [molsketch-cljs.formats.cdx-text :as text]
             [molsketch-cljs.formats.cdxml :as cdxml]
             [molsketch-cljs.formats.chemdraw :as chemdraw]
             [molsketch-cljs.formats.native :as native]
@@ -1001,6 +1002,77 @@
             expected (* 0.05 (js/Number (.getAttribute head "stroke-width")))]
         (is (< (abs (- expected (get-in outline [:attrs :stroke-width]))) 0.01)
             (str (:head-type arrow) " head on a " (:line-type arrow) " shaft"))))))
+
+(deftest bold-curve-transfers-use-the-rendered-outline-weight
+  (doseq [[type fill mark] [[:equilibrium :hollow nil] [:equilibrium :open nil] [:normal :solid :cross]]
+          :let [arrow (cond-> (assoc (editor/arrow-draft type [24 62] [83 62])
+                                     :control [52 96] :head-type fill :line-type :bold)
+                        mark (assoc :no-go mark))
+                document (assoc m/blank :objects {1 arrow})
+                style (drawing/style document arrow)
+                weight (:bold-width style)
+                thin (:line-width style)
+                tree (chemdraw/write-for-transfer document)
+                group (first (filter arrow-curves/group? (source/objects tree)))
+                curves (filter #(= 0x8008 (:tag %)) (:children group))
+                expected (case fill
+                           :hollow [weight weight 0.05 weight 0.05 weight]
+                           :open (repeat 4 weight)
+                           [weight 0.05 weight weight])
+                painted (filter #(str/starts-with? (:key %) (if mark "d" "h")) (arrows/ink-paths arrow style))]]
+    (is (seq painted))
+    (is (every? #(= weight (get-in % [:attrs :stroke-width])) painted))
+    (is (= (map cdx/coordinate expected) (map #(get-in % [:properties 0x807]) curves)))
+    (doseq [output [(-> document chemdraw/write-binary cdx/read chemdraw/read)
+                    (-> document cdxml/write-for-transfer cdxml/read)]]
+      (is (= 1 (count (:objects output))))
+      (is (= [type fill mark :bold] ((juxt :arrow-type :head-type :no-go :line-type) (get-in output [:objects 1])))))
+    (when (= fill :open)
+      (let [older-group (update group :children
+                                (fn [children]
+                                  (mapv (fn [index child]
+                                          (cond
+                                            (#{2 3} index) (assoc-in child [:properties 0x807] (cdx/coordinate thin))
+                                            (= 0x8011 (:tag child))
+                                            (update-in child [:properties 0x8]
+                                                       #(text/utf8 (str/replace (apply str (map char %)) #":bold-outlines\? true,? ?" "")))
+                                            :else child))
+                                        (range) children)))
+            independent-edit (assoc-in group [:children 2 :properties 0x807] (cdx/coordinate thin))]
+        (is (= :bold (:line-type (arrow-curves/restore older-group {} thin))))
+        (is (nil? (arrow-curves/restore independent-edit {} thin)))))))
+
+(deftest bold-hollow-equilibrium-matches-the-native-vector-render
+  (let [fixture "bold-hollow-equilibrium"
+        native (str "test/fixtures/native/" fixture)
+        authored (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" fixture ".cdxml") "utf8"))
+        document (fn [suffix] (-> (str native suffix) (fs/readFileSync "utf8") cdxml/read))
+        binary (-> (fs/readFileSync (str native ".cdx")) cdx/read chemdraw/read)
+        arrow (fn [doc] (some #(when (= :equilibrium (:arrow-type %)) %) (vals (:objects doc))))
+        visible (fn [doc] (arrows/ink-paths (arrow doc) (drawing/style doc (arrow doc))))
+        step (fn [doc] (some #(when (seq (:arrows %)) %) (mapcat val (:schemes doc))))
+        filename (str native ".svg")
+        svg (xml/parse (fs/readFileSync filename "utf8"))
+        strokes (for [[path node] (map vector (native-cubic-paths filename)
+                                        (array-seq (.getElementsByTagName svg "path")))
+                      :when (and path (= "#000000" (.getAttribute node "stroke")))]
+                  {:path path :width (* 0.05 (js/Number (.getAttribute node "stroke-width")))})
+        original-step (step authored)
+        roles [:arrows :reactants :products :above :manual-map]]
+    (is (= 4 (count strokes) (count (visible authored))))
+    (doseq [[part target] (map vector (visible authored) strokes)]
+      (is (near? 2 (get-in part [:attrs :stroke-width])))
+      (is (near? 2 (:width target)))
+      (is (< (path-difference (:path part) (take (count (:path part)) (:path target))) 0.001)))
+    (doseq [reopened [(document ".cdxml") binary]
+            :let [pair (arrow reopened)
+                  condition (get-in reopened [:objects (:object (first (:above (step reopened))))])]]
+      (is (= [:equilibrium :bold :hollow] ((juxt :arrow-type :line-type :head-type) pair)))
+      (is (= 14 (count (:bonds reopened))))
+      (is (= "EtOH" (:text condition)))
+      (is (= (select-keys original-step roles) (select-keys (step reopened) roles)))
+      (is (= 4 (count (visible reopened))))
+      (is (every? #(near? 2 (get-in % [:attrs :stroke-width])) (visible reopened))))))
 
 (deftest no-reaction-marks-match-native-straight-and-curved-arrows
   (let [name "reaction-mark-controls"

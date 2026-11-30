@@ -97,8 +97,9 @@
       (and forward (not-any? #(tagged? % forward-bytes) children))
       (update-in [:children forward :children] conj (object-tag forward-bytes)))))
 
-(defn- ink [{:keys [line-width bold-width color hash-spacing] :as style} arrow painted-dashes?]
+(defn- ink [{:keys [line-width bold-width color hash-spacing] :as style} arrow painted-dashes? bold-outlines?]
   (let [{:keys [shafts heads decoration]} (arrows/layout arrow style)
+        outline-width (if bold-outlines? (arrows/arrow-outline-width arrow style) line-width)
         color (str/lower-case color)]
     (into []
           (filter (comp seq :path))
@@ -111,11 +112,11 @@
                (and dashed? hash-spacing) (assoc :hash-spacing hash-spacing)))
            (mapcat (fn [{:keys [contour type]}]
                      (case type
-                       :open [{:path contour :color color :width line-width :flags 1}]
+                       :open [{:path contour :color color :width outline-width :flags 1}]
                        :hollow [{:path contour :color "#ffffff" :width 0.05 :flags 129}
-                                {:path contour :color color :width line-width :flags 1}]
+                                {:path contour :color color :width outline-width :flags 1}]
                        [{:path contour :color color :width 0.05 :flags 129}])) heads)
-           (for [path decoration] {:path path :color color :width line-width :flags 0})))))
+           (for [path decoration] {:path path :color color :width outline-width :flags 0})))))
 
 (defn- packed-path [path]
   (let [start (ffirst path) end (peek (peek path))
@@ -145,13 +146,17 @@
 
 (defn project [source arrow style color-id fresh-id]
   (let [painted-dashes? (= :dash (:line-type arrow))
-        parts (ink style arrow painted-dashes?)
+        bold-outlines? (and (= :bold (:line-type arrow))
+                            (or (#{:hollow :open} (:head-type arrow)) (#{:cross :hash} (:no-go arrow))))
+        parts (ink style arrow painted-dashes? bold-outlines?)
         origin (select-keys arrow arrow-fields)
         style (-> style
                   (select-keys [:color :line-width :bold-width :hash-spacing :head-length :head-center :head-width])
                   (update :color str/lower-case))
         prefix (if (curve-pair? arrow) equilibrium-prefix bezier-prefix)
-        payload (cond-> (assoc origin :style style) painted-dashes? (assoc :painted-dashes? true))
+        payload (cond-> (assoc origin :style style)
+                  painted-dashes? (assoc :painted-dashes? true)
+                  bold-outlines? (assoc :bold-outlines? true))
         tag (object-tag (text/utf8 (str prefix (pr-str payload))))]
     (if (empty? parts) source
       (cond-> {:tag 0x8002 :id (:id source)
@@ -176,8 +181,8 @@
            (nil? (:hash-spacing actual))
            (< (abs (- (:hash-spacing actual) (* scale (:hash-spacing expected)))) 0.016))))
 
-(defn- restore-ink [group colors inherited-width arrow painted-dashes?]
-  (let [expected (ink (:style arrow) arrow painted-dashes?)
+(defn- restore-ink [group colors inherited-width arrow {:keys [painted-dashes? bold-outlines?]}]
+  (let [expected (ink (:style arrow) arrow painted-dashes? bold-outlines?)
         shapes (remove #(or (= 0x8011 (:tag %)) (carrier? %)) (:children group))
         actual (mapv unpacked-path shapes)
         original-points (vec (mapcat identity (:path (first expected))))
@@ -212,12 +217,13 @@
 (defn restore [group colors inherited-width]
   (when-let [payload (marker group)]
     (try
-      (let [{:keys [painted-dashes?] :as payload} (reader/read-string (apply str (map char payload)))
-            arrow (dissoc payload :painted-dashes?)]
-        (or (restore-ink group colors inherited-width arrow painted-dashes?)
+      (let [payload (reader/read-string (apply str (map char payload)))
+            arrow (dissoc payload :painted-dashes? :bold-outlines?)]
+        ;; Earlier groups used thin outline curves even when the arrow was bold.
+        (or (restore-ink group colors inherited-width arrow payload)
             ;; Earlier straight pairs can carry different tip and shaft geometry.
             (when (and (= :equilibrium (:arrow-type arrow))
                        (not (or (:equilibrium-head-profile arrow) (:arc arrow) (bezier? arrow))))
               (restore-ink group colors inherited-width
-                           (assoc arrow :equilibrium-head-profile :legacy) painted-dashes?))))
+                           (assoc arrow :equilibrium-head-profile :legacy) payload))))
       (catch :default _ nil))))

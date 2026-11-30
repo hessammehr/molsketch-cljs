@@ -828,12 +828,15 @@
 (defn painted-shaft-path [{:keys [path dash-from-end?]}]
   (if (and dash-from-end? (seq path)) (curves/reverse-path path) path))
 
+(defn arrow-outline-width [object style]
+  (get style (if (= :bold (:line-type object)) :bold-width :line-width)))
+
 (defn ink-paths
   "Paths and paint shared by the renderer and pointer hit testing."
   [object style]
   (let [{:keys [shafts heads decoration] :as geometry} (layout object style)
         outline (straight-barb-outline object geometry style)
-        outline-width (if (= :bold (:line-type object)) (:bold-width style) (:line-width style))
+        outline-width (arrow-outline-width object style)
         attrs {:fill "none" :stroke (:color style) :stroke-width (:line-width style)
                :stroke-linecap "butt" :stroke-linejoin "miter"}]
     (concat

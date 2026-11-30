@@ -54411,6 +54411,52 @@ test("preview and preserve the two ends of a mixed equilibrium arrow", async t =
   }
 });
 
+test("keep bold hollow equilibrium heads and shafts the same weight in native files", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const open = async drawing => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(drawing);
+    await status.getByText(`Opened ${drawing.name}`, { exact: false }).waitFor();
+    await countBonds(14);
+  };
+  const name = "linked-bezier-equilibrium.cdxml";
+  await open({ name, mimeType: "application/xml",
+    buffer: await readFile(new URL("../fixtures/transfer/" + name, import.meta.url)) });
+  const shafts = canvas.locator('g[shape-rendering="geometricPrecision"] path[fill="none"][stroke-width]');
+  await page.mouse.click(...await shaftMidpoint(shafts.first()));
+  await selectionAction(page, "Arrow formatting").click();
+  const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await selectFormatOption(inspector, "Shaft style", "Shaft styles", "Bold");
+  await selectFormatOption(inspector, "Arrowhead options", "Arrowhead fills", "Hollow");
+  const heads = canvas.locator('g[shape-rendering="geometricPrecision"] path[fill="white"][stroke-width]');
+  const checkWeights = async part => {
+    await part.nth(1).waitFor({ state: "attached" });
+    const measured = await part.evaluateAll(nodes => nodes.map(node => Number(node.getAttribute("stroke-width"))));
+    assert.equal(measured.length, 2);
+    measured.forEach(width => near(width, 2, 0.002));
+  };
+  await checkWeights(heads);
+  await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  for (const format of ["cdxml", "cdx"]) {
+    const saved = await saveChainFixture(page, tools, "bold-hollow-pair", format);
+    if (format === "cdxml") {
+      const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+      const outlines = [...xml.getElementsByTagName("curve")].filter(node => node.getAttribute("CurveType") === "1");
+      assert.deepEqual(outlines.map(node => Number(node.getAttribute("LineWidth"))), [2, 2]);
+      assert.equal(xml.getElementsByTagName("step").length, 1);
+    }
+    await open(saved);
+    await checkWeights(shafts);
+    await checkWeights(heads);
+    await page.mouse.click(...await shaftMidpoint(shafts.first()));
+    await balanceHandle(canvas, "forward").waitFor();
+    await balanceHandle(canvas, "reverse").waitFor();
+  }
+});
+
 test("reopen hollow, open, and right-barbed Bézier arrows with their controls", async t => {
   const { page, canvas, tools, tool, click, drag } = await drawing(t);
   const inspector = page.getByRole("dialog", { name: "Edit arrow", exact: true });
@@ -54498,7 +54544,10 @@ test("reopen hollow, open, and right-barbed Bézier arrows with their controls",
     await handles.nth(1).waitFor();
     const previous = await shaft.getAttribute("d");
     await editHandle(1, [17, -19]);
-    assert.notEqual(await shaft.getAttribute("d"), previous);
+    await page.waitForFunction(path => {
+      const current = document.querySelector('svg.canvas path[stroke-dasharray]')?.getAttribute("d");
+      return current && current !== path;
+    }, previous);
     await canvas.press("ControlOrMeta+z");
     await page.waitForFunction(path =>
       document.querySelector('svg.canvas path[stroke-dasharray]')?.getAttribute("d") === path, previous);
