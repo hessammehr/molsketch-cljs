@@ -403,6 +403,16 @@ function selectionAction(page, name) {
     .getByRole("button", { name, exact: true });
 }
 
+async function abbreviationCommands(page, action = "click") {
+  await selectionAction(page, "Abbreviation")[action]();
+  return page.getByRole("menu", { name: "Abbreviation", exact: true });
+}
+
+async function chooseAbbreviation(page, name) {
+  const menu = await abbreviationCommands(page);
+  await menu.getByRole("menuitem", { name, exact: true }).click();
+}
+
 async function editPointedItem(page, noun, action) {
   const menu = page.locator(".item-menu");
   await menu.waitFor();
@@ -23385,8 +23395,7 @@ test("restore both painted faces after expanding a condensed fused ring", async 
   assert.equal(await smiles(), identity);
 
   await drag([339, 254], [447, 405]);
-  await tools.getByLabel("Edit", { exact: true }).click();
-  await tool("Condense fragment…");
+  await selectionAction(page, "Condense fragment…").click();
   const dialog = page.getByRole("dialog", { name: "Condense fragment", exact: true });
   await dialog.getByRole("textbox", { name: "Abbreviation", exact: true }).fill("Ind");
   await dialog.getByRole("button", { name: "Condense", exact: true }).click();
@@ -23397,8 +23406,8 @@ test("restore both painted faces after expanding a condensed fused ring", async 
   const condensed = [];
   for (const format of ["svg", "cdx", "cdxml"]) condensed.push(await save(format));
   const expand = async () => {
-    await labels.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await labels.click();
+    await chooseAbbreviation(page, "Expand abbreviation");
     await countBonds(11);
     assert.deepEqual(await colours(), [blue, straw]);
     assert.equal(await smiles(), identity);
@@ -23460,8 +23469,7 @@ test("restore individually styled aromatic circles after abbreviation expansion"
   assert.equal(await smiles(), identity);
 
   await drag([348, 300], [521, 448]);
-  await tools.getByLabel("Edit", { exact: true }).click();
-  await tool("Condense fragment…");
+  await selectionAction(page, "Condense fragment…").click();
   const condense = page.getByRole("dialog", { name: "Condense fragment", exact: true });
   await condense.getByRole("textbox", { name: "Abbreviation", exact: true }).fill("Nap");
   await condense.getByRole("button", { name: "Condense", exact: true }).click();
@@ -23485,8 +23493,8 @@ test("restore individually styled aromatic circles after abbreviation expansion"
     assert.equal(await smiles(), identity);
   };
   const expand = async () => {
-    await label.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await label.click();
+    await chooseAbbreviation(page, "Expand abbreviation");
     await checkExpanded();
   };
   await expand();
@@ -41473,7 +41481,6 @@ test("keep separate aromatic circles through CDX and CDXML", async t => {
 
 test("draw, condense and reopen a chiral linker and a terminal abbreviation", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
-  const edit = tools.getByLabel("Edit", { exact: true });
   const condensed = page.getByRole("dialog", { name: "Condense fragment" });
   const entry = condensed.getByRole("textbox", { name: "Abbreviation", exact: true });
   const accept = condensed.getByRole("button", { name: "Condense", exact: true });
@@ -41542,10 +41549,20 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   const full = "COC.FCO[C@H](Br)NCCl";
   assert.equal(await smiles(), full);
 
+  await canvas.press("ControlOrMeta+a");
+  await selectionAction(page, "Arrange selection").waitFor();
+  assert.equal(await selectionAction(page, "Condense fragment…").count(), 0);
+  await canvas.press("Escape");
   await drag([345, 241], [439, 342]);
+  await page.mouse.click(...positions[3], { button: "right" });
+  await atomMenu.waitFor();
+  assert.equal(await atomMenu.getByRole("menuitem", { name: /Condense/ }).count(), 0);
+  await page.keyboard.press("Escape");
+  await atomMenu.waitFor({ state: "detached" });
+  await selectionAction(page, "Condense fragment…").waitFor();
+  await screenshot(page, "selected-fragment-condense-action.png");
   const startCondensing = async () => {
-    await page.mouse.click(...positions[3], { button: "right" });
-    await atomMenu.getByRole("menuitem", { name: "Condense selection…", exact: true }).click();
+    await selectionAction(page, "Condense fragment…").click();
   };
   await startCondensing();
   assert.equal(await condensed.getAttribute("aria-modal"), null);
@@ -41562,8 +41579,8 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   const hostStyle = await page.addStyleTag({ content: "svg text { opacity: 1 !important; }" });
   await nameAbbreviation("Lk", 6);
   await hostStyle.evaluate(style => style.remove());
-  await label("Lk").click({ button: "right" });
-  await atomMenu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).click();
+  await label("Lk").click();
+  await chooseAbbreviation(page, "Rename abbreviation…");
   const rename = page.getByRole("dialog", { name: "Edit abbreviation", exact: true });
   const abbreviation = rename.getByRole("textbox", { name: "Abbreviation name", exact: true });
   assert.equal(await abbreviation.inputValue(), "Lk");
@@ -41579,8 +41596,7 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
   await click(850, 440);
   assert.equal(await smiles(), full);
   await drag([301, 420], [363, 476]);
-  await edit.click();
-  await tools.getByRole("button", { name: "Condense fragment…", exact: true }).click();
+  await selectionAction(page, "Condense fragment…").click();
   await nameAbbreviation("Tip", 5, true);
   await tool("Text");
   await label("Tip").click();
@@ -41618,8 +41634,8 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
     await label("Tail").waitFor();
     assert.equal(await smiles(), full);
     if (format === "cdxml") {
-      await label("Link").click({ button: "right" });
-      await atomMenu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+      await label("Link").click();
+      await chooseAbbreviation(page, "Expand abbreviation");
     } else {
       await label("Link").click();
       await canvas.press("e");
@@ -41633,7 +41649,7 @@ test("draw, condense and reopen a chiral linker and a terminal abbreviation", as
 });
 
 test("keep the abbreviation entry and actions in a shallow drawing pane", async t => {
-  const { page, canvas, tool, drag, countBonds } = await drawing(t, { viewport: { width: 360, height: 220 } });
+  const { page, canvas, tool, drag, countBonds } = await drawing(t, { hasTouch: true, viewport: { width: 360, height: 220 } });
   await tool("Chain");
   await drag([110, 50], [172, 50]);
   await countBonds(2);
@@ -41645,20 +41661,19 @@ test("keep the abbreviation entry and actions in a shallow drawing pane", async 
   const dialog = page.getByRole("dialog", { name: "Condense fragment", exact: true });
   const entry = dialog.getByRole("textbox", { name: "Abbreviation", exact: true });
   const apply = dialog.getByRole("button", { name: "Condense", exact: true });
-  async function start() {
+  async function start(action) {
     await page.waitForFunction(([x, y]) => {
       const { e, f } = document.querySelector("[data-canvas-layer]").getScreenCTM();
       return Math.abs(e - x) < 0.1 && Math.abs(f - y) < 0.1;
     }, origin);
     const atom = await lineEnd(canvas, 0, 1);
     await page.mouse.dblclick(...atom);
-    await page.mouse.click(...atom, { button: "right" });
-    await page.getByRole("menuitem", { name: "Condense selection…", exact: true }).click();
+    await action();
     await page.locator("[data-compact-inline-edit]").waitFor();
     await canvas.locator("[data-condensation-preview]").waitFor({ state: "attached" });
     await countBonds(0);
   }
-  await start();
+  await start(() => selectionAction(page, "Condense fragment…").tap());
   await entry.fill("Pr");
   await page.waitForFunction(() => !document.querySelector('[aria-label="Condense fragment"] button[type="submit"]').disabled);
   assert.ok(await entry.evaluate(input => parseFloat(getComputedStyle(input).fontSize) >= 14));
@@ -41671,10 +41686,21 @@ test("keep the abbreviation entry and actions in a shallow drawing pane", async 
   await entry.press("Escape");
   await dialog.waitFor({ state: "detached" });
   await countBonds(2);
-  await start();
+  await start(() => canvas.press("Shift+e"));
   await entry.fill("Pr");
   await entry.press("Enter");
   await dialog.waitFor({ state: "detached" });
+  await canvas.getByText("Pr", { exact: true }).waitFor();
+  const commands = await abbreviationCommands(page, "tap");
+  const expand = commands.getByRole("menuitem", { name: "Expand abbreviation", exact: true });
+  await expand.waitFor();
+  const [menu, pane] = await Promise.all([commands.boundingBox(), canvas.boundingBox()]);
+  assert.ok(menu.x >= pane.x && menu.x + menu.width <= pane.x + pane.width + 0.1);
+  assert.ok(menu.y >= pane.y && menu.y + menu.height <= pane.y + pane.height + 0.1);
+  await screenshot(page, "abbreviation-menu-shallow-pane.png");
+  await expand.tap();
+  await countBonds(2);
+  await canvas.press("ControlOrMeta+z");
   await canvas.getByText("Pr", { exact: true }).waitFor();
   await canvas.press("ControlOrMeta+z");
   await countBonds(2);
@@ -41705,8 +41731,7 @@ test("condense a positioned radical and recover the same dot in editable formats
   await page.mouse.down();
   await page.mouse.move(sites[2][0] + 39, Math.max(...sites.map(p => p[1])) + 40, {steps: 6});
   await page.mouse.up();
-  await tools.getByLabel("Edit", { exact: true }).click();
-  await tool("Condense fragment…");
+  await selectionAction(page, "Condense fragment…").click();
   const form = page.getByRole("dialog", { name: "Condense fragment" });
   await form.getByRole("textbox", { name: "Abbreviation", exact: true }).fill("Tail");
   await form.getByRole("button", { name: "Condense", exact: true }).click();
@@ -41740,8 +41765,8 @@ test("condense a positioned radical and recover the same dot in editable formats
     await tools.locator("input[type=file]").setInputFiles(input);
     await tail.waitFor();
     await dot.waitFor({ state: "detached" });
-    await tail.click({button: "right"});
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await tail.click();
+    await chooseAbbreviation(page, "Expand abbreviation");
     await countBonds(2);
     await dot.waitFor();
     (await centre()).forEach((value, axis) => near(value, authored[axis], 0.02));
@@ -41757,7 +41782,6 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
   const file = tools.getByLabel("File", { exact: true });
   const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
   const atom = page.getByRole("textbox", { name: "Atom or label", exact: true });
-  const menu = page.getByRole("menu", { name: "Atom options", exact: true });
   const replacement = page.getByRole("textbox", { name: "New group", exact: true });
   const status = page.getByRole("status");
   async function end(index, number) {
@@ -41815,8 +41839,8 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
   await deselect();
   assert.equal(await smiles(), nitrile);
 
-  await clickSvgGlyph(page, label("CN"), { button: "right" });
-  await menu.getByRole("menuitem", {name: "Rename abbreviation…", exact: true}).click();
+  await clickSvgGlyph(page, label("CN"));
+  await chooseAbbreviation(page, "Rename abbreviation…");
   const nickname = page.getByRole("textbox", {name: "Abbreviation name", exact: true});
   await nickname.fill("Tail");
   await nickname.press("Enter");
@@ -41825,8 +41849,8 @@ test("type, replace and expand terminal functional groups from a blank canvas", 
   assert.equal(await smiles(), nitrile);
 
   async function beginReplacement(text) {
-    await clickSvgGlyph(page, label(text), { button: "right" });
-    await menu.getByRole("menuitem", {name: "Replace group…", exact: true}).click();
+    await clickSvgGlyph(page, label(text));
+    await chooseAbbreviation(page, "Replace group…");
     await replacement.waitFor();
   }
   await beginReplacement("Tail");
@@ -41987,8 +42011,10 @@ test("type and expand condensed chains on either side of hand-drawn rings", asyn
     await label(site.display).waitFor();
     await input.press("Enter");
     await input.waitFor({ state: "detached" });
-    await page.mouse.click(...await svgGlyphPoint(label(site.display), !site.right), { button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
+    await tool("Select");
+    await page.mouse.click(...await svgGlyphPoint(label(site.display), !site.right));
+    const commands = await abbreviationCommands(page);
+    await commands.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
     await page.keyboard.press("Escape");
   }
 
@@ -42079,8 +42105,10 @@ test("type and expand branched formulas from either side of a bond", async t => 
     await label(group.visible).waitFor();
     await input.press("Enter");
     await input.waitFor({ state: "detached" });
-    await page.mouse.click(...await svgGlyphPoint(label(group.visible), !group.right), { button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
+    await tool("Select");
+    await page.mouse.click(...await svgGlyphPoint(label(group.visible), !group.right));
+    const commands = await abbreviationCommands(page);
+    await commands.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
     await page.keyboard.press("Escape");
   }
   await tool("Select");
@@ -42109,7 +42137,14 @@ test("type and expand branched formulas from either side of a bond", async t => 
     await checkLabels();
     assert.equal(await identity(), expected);
     await canvas.press("ControlOrMeta+a");
-    await canvas.press("e");
+    const trigger = selectionAction(page, "Abbreviation");
+    await trigger.press("ArrowDown");
+    const commands = page.getByRole("menu", { name: "Abbreviation", exact: true });
+    const expand = commands.getByRole("menuitem", { name: "Expand 3 abbreviations", exact: true });
+    assert.equal(await commands.getByRole("menuitem").count(), 1);
+    assert.equal(await expand.evaluate(button => button === document.activeElement), true);
+    await screenshot(page, "selection-expand-three-abbreviations.png");
+    await expand.press("Enter");
     await countBonds(34);
     assert.equal(await identity(), expected);
     if (payload.name.endsWith(".cdxml")) {
@@ -42155,8 +42190,10 @@ test("type and expand condensed amide, ester and sulfonamide labels", async t =>
     await input.fill(group.value);
     await input.press("Enter");
     await input.waitFor({ state: "detached" });
-    await page.mouse.click(...await svgGlyphPoint(label(group), !group.right), { button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
+    await tool("Select");
+    await page.mouse.click(...await svgGlyphPoint(label(group), !group.right));
+    const commands = await abbreviationCommands(page);
+    await commands.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
     await page.keyboard.press("Escape");
   }
   await tool("Select");
@@ -42288,7 +42325,6 @@ test("type an amide or ester linker, then expand and reflect it", async t => {
   const save = (format, name = "typed-oxo-linker") => saveChainFixture(page, tools, name, format);
   const identity = async () => (await save("smiles")).buffer.toString().trim();
   const label = text => canvas.locator("text").filter({ hasText: new RegExp(`^${text}$`) });
-  const menu = page.getByRole("menu", { name: "Atom options", exact: true });
   const open = async source => {
     await file.click();
     await tools.locator('input[type="file"]').setInputFiles(source);
@@ -42330,8 +42366,8 @@ test("type an amide or ester linker, then expand and reflect it", async t => {
   for (const source of amideFiles) {
     await open(source);
     await countBonds(3);
-    await page.mouse.click(...await svgGlyphPoint(label("CONH")), { button: "right" });
-    await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await page.mouse.click(...await svgGlyphPoint(label("CONH")));
+    await chooseAbbreviation(page, "Expand abbreviation");
     await countBonds(5);
     assert.equal(await identity(), amide);
     assert.equal(await canvas.locator("[data-bond]").filter({ has: page.locator("line:nth-child(2)") }).count(), 1);
@@ -42432,10 +42468,8 @@ test("type and expand an asymmetric counted linker between two existing bonds", 
     await countBonds(3);
     await checkLabel();
     assert.equal(await identity(), expected);
-    await page.mouse.click(...await svgGlyphPoint(label), { button: "right" });
-    const options = page.getByRole("menu", { name: "Atom options", exact: true });
-    await options.getByRole("menuitem").first().focus();
-    await options.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await page.mouse.click(...await svgGlyphPoint(label));
+    await chooseAbbreviation(page, "Expand abbreviation");
     await countBonds(6);
     await click(915, 520);
     assert.equal(await identity(), expected);
@@ -42545,8 +42579,8 @@ test("keep a counted linker's formula and chemistry attached to the correct ends
     await page.getByRole("status").getByText("Opened " + file.name, { exact: false }).waitFor();
     await reversed.waitFor();
     await canvas.press("ControlOrMeta+0");
-    await clickSvgGlyph(page, reversed, { button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await clickSvgGlyph(page, reversed);
+    await chooseAbbreviation(page, "Expand abbreviation");
     await countBonds(5);
     const expanded = await snapshot();
     const node = id => expanded.nodes.find(atom => atom.id === id);
@@ -42598,7 +42632,8 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
   assert.equal(await identity(), "CCNCCOC");
 
   await page.mouse.click(...await svgGlyphPoint(before), { button: "right" });
-  await menu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).waitFor();
+  await menu.waitFor();
+  assert.equal(await menu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).count(), 0);
   await editPointedItem(page, "atom", "Atom label");
   assert.equal(await input.inputValue(), "HN[CH2]2O");
   await input.fill("HN[CH2]");
@@ -42653,8 +42688,8 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
       near(run.y, original[index].y, 0.02);
     }
     assert.equal(await identity(), expected);
-    await page.mouse.click(...await svgGlyphPoint(after), { button: "right" });
-    await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await page.mouse.click(...await svgGlyphPoint(after));
+    await chooseAbbreviation(page, "Expand abbreviation");
     await countBonds(7);
     await click(925, 520);
     assert.equal(await identity(), expected);
@@ -42662,8 +42697,8 @@ test("edit the chemistry of a reflected counted linker and rename its label sepa
     await after.waitFor();
   }
 
-  await page.mouse.click(...await svgGlyphPoint(after), { button: "right" });
-  await menu.getByRole("menuitem", { name: "Rename abbreviation…", exact: true }).click();
+  await page.mouse.click(...await svgGlyphPoint(after));
+  await chooseAbbreviation(page, "Rename abbreviation…");
   await name.fill("Spacer");
   await name.press("Enter");
   await click(925, 520);
@@ -42738,7 +42773,8 @@ test("expand a pointed abbreviation while protecting nearby artwork", async t =>
 
   await label.click({ button: "right" });
   const menu = page.getByRole("menu", { name: "Atom options", exact: true });
-  await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).waitFor();
+  await menu.waitFor();
+  assert.equal(await menu.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).count(), 0);
   await page.mouse.move(...obstaclePoint);
   await page.keyboard.press("e");
   await preview.waitFor();
@@ -49268,10 +49304,9 @@ test("keep a mechanism connected when abbreviating its donor and carbonyl", asyn
   const initial = (await save("cdx", "before-abbreviated-mechanism")).buffer;
   const smiles = async () => (await save("smiles")).buffer.toString().trim();
   assert.equal(await smiles(), "CC=O.CO");
-  const condense = async (from, to, name) => {
+  const condense = async (from, to, name, action) => {
     await drag(from, to);
-    await tools.getByLabel("Edit", { exact: true }).click();
-    await tool("Condense fragment…");
+    await action();
     const dialog = page.getByRole("dialog", { name: "Condense fragment", exact: true });
     await dialog.getByRole("textbox", { name: "Abbreviation", exact: true }).fill(name);
     await dialog.getByRole("button", { name: "Condense", exact: true }).click();
@@ -49294,8 +49329,8 @@ test("keep a mechanism connected when abbreviating its donor and carbonyl", asyn
       assert.equal(hiddenSite?.parentNode.tagName, hidden ? end === "from" ? "graphic" : "b" : undefined);
     }
   };
-  await condense([361, 254], [388, 288], "Don");
-  await condense([562, 226], [600, 295], "Acc");
+  await condense([361, 254], [388, 288], "Don", () => canvas.press("Shift+e"));
+  await condense([562, 226], [600, 295], "Acc", () => selectionAction(page, "Condense fragment…").click());
   await countBonds(2);
   assert.notEqual(await path(), initialPath);
   await checkAnchors(true);
@@ -49328,8 +49363,8 @@ test("keep a mechanism connected when abbreviating its donor and carbonyl", asyn
   for (const format of ["svg", "cdx", "cdxml"]) copies.push(await save(format));
 
   const expand = async name => {
-    await canvas.getByText(name, { exact: true }).click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await canvas.getByText(name, { exact: true }).click();
+    await chooseAbbreviation(page, "Expand abbreviation");
     await canvas.getByText(name, { exact: true }).waitFor({ state: "detached" });
   };
   await expand("Acc");
@@ -49455,8 +49490,8 @@ test("expand a restyled ChemDraw label after recovering the other end of a mecha
     return source;
   };
   const expand = async () => {
-    await label.click({ button: "right" });
-    await page.getByRole("menuitem", { name: "Expand abbreviation", exact: true }).click();
+    await label.click();
+    await chooseAbbreviation(page, "Expand abbreviation");
     await label.waitFor({ state: "detached" });
     await pair.waitFor();
     await checkChemistry(true);

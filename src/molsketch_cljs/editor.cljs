@@ -6118,12 +6118,23 @@
                                    error (assoc :error error))))
       state)))
 
-(defn condense-selection [document selection label root]
+(defn- check-condensable-labels [document selection]
   (let [nodes (map #(get-in document [:nodes %]) (m/selection-nodes document selection))]
     (when (some #(not (or (:abbreviation %) (abbreviations/r-group? %) (atoms/simple-label? %))) nodes)
-      (throw (ex-info "Assign chemical identities to display-only labels before condensing" {})))
-    (let [[result id] (abbreviations/condense document selection label root)]
-      [(drawing/space-abbreviation (check-abbreviation-clearance result id) id) id])))
+      (throw (ex-info "Assign chemical identities to display-only labels before condensing" {})))))
+
+(defn condensation-available? [document items]
+  (when (and (every? (fn [[kind]] (#{:nodes :bonds} kind)) items)
+             (next (filter (fn [[kind]] (= :nodes kind)) items)))
+    (try
+      (check-condensable-labels document items)
+      (boolean (abbreviations/fragment-selection document items nil))
+      (catch :default _ false))))
+
+(defn condense-selection [document selection label root]
+  (check-condensable-labels document selection)
+  (let [[result id] (abbreviations/condense document selection label root)]
+    [(drawing/space-abbreviation (check-abbreviation-clearance result id) id) id]))
 
 (defn preview-condensation [state label]
   (let [{:keys [base selection] :as draft} (:condense-edit state)

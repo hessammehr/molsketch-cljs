@@ -2,7 +2,6 @@
   (:require [clojure.string :as str]
             [molsketch-cljs.annotations :as annotations]
             [molsketch-cljs.arrange :as arrange]
-            [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.atoms :as atoms]
             [molsketch-cljs.chairs :as chairs]
@@ -126,7 +125,9 @@
                        (= "0" key) [editor/sprout-bond id nil alt?]
                        (= "9" key) [editor/add-branches id alt?]
                        charge [editor/adjust-charge charge true]
-                       (= "." key) [editor/cycle-radical])
+                       (= "." key) [editor/cycle-radical]
+                       (and (= "e" (str/lower-case key)) (not shift?) (:abbreviation item))
+                       [editor/expand-abbreviations])
           :bonds (cond properties [editor/set-bond-at id (get-in state [:item-menu :anchor]) properties]
                        (and (some? side) (m/positionable-double? item)) [editor/set-bond {:double-side side} [id]]
                        (= "9" key) [editor/graft-ring 6 false alt? target])
@@ -140,7 +141,6 @@
           alt? (.-altKey event)
           shortcut (cond
                      (and (not shift?) (not alt?) (#{"delete" "backspace"} key)) "Delete"
-                     (and (not shift?) (not alt?) (= key "e")) "E"
                      (and (not shift?) (not alt?) (= key "t")) "T"
                      (and alt? (not shift?) (or (= key "s") (= "KeyS" (.-code event)))) "Alt+S"
                      (and shift? (not alt?) (= key "i")) "Shift+I")]
@@ -457,14 +457,13 @@
         "Transform around this atom…"])
      (when-not (:ports abbreviation) [branch-sprout-action app-state id choose])]))
 
-(defn- atom-bond-actions [{:keys [app-state] :as session} {:keys [target targets section]} menu-label order-actions
+(defn- atom-bond-actions [{:keys [app-state] :as session} {:keys [target section]} menu-label order-actions
                          clean! branch-preview! stereo! cip! properties! chair!]
   (let [state @app-state
         document (editor/document state)
         atom? (= :nodes (first target))
         entity (get-in document target)
         abbreviation (when atom? (:abbreviation entity))
-        linker (when abbreviation (abbreviations/formula-linker document (second target)))
         selection (:selection state)
         stereocentre (when-not atom? (m/wedged-atom entity))
         center (editor/stereocentre-target document target)
@@ -472,7 +471,6 @@
                        (and (selection target) (< 1 (count selection))) selection
                        stereocentre #{[:nodes stereocentre]}
                        :else #{target})
-        condense? (and (selection target) (< 1 (count (m/selection-nodes document selection))))
         choose #(choose! session #{target} %1 %2)
         sections (if atom?
                    {:atom-position (atom-position-actions session document selection target abbreviation choose)}
@@ -511,27 +509,10 @@
              [:button {:type "button" :role "menuitem"
                        :on-click #(choose (fn [] (cip! #{cip-target} (not shown?))) false)}
               (if shown? "Hide stereochemistry" "Show stereochemistry")])))
-       (when condense?
-         [:button {:type "button" :role "menuitem" :title "Shift+E"
-                   :on-click #(choose! session selection (fn [] (swap! app-state editor/begin-condensation)) true)}
-          "Condense selection…"])
        (when (and atom? (alternatives/query-site? document (second target)))
          [:button {:type "button" :role "menuitem"
                    :on-click #(choose (fn [] (swap! app-state editor/begin-alternative-group (second target))) false)}
           "Define R-group…"])
-       (when abbreviation
-         [:<>
-          [:button {:type "button" :role "menuitem" :title "E" :aria-keyshortcuts "E"
-                    :on-click #(choose (fn [] (swap! app-state editor/expand-abbreviations)) false)}
-           "Expand abbreviation"]
-          (when (and linker (not (next targets)))
-            [:button {:type "button" :role "menuitem"
-                      :on-click #(choose (fn [] (swap! app-state editor/begin-atom-edit (:pos entity) true)) true)}
-             "Rename abbreviation…"])
-          (when (abbreviations/replaceable? document (second target))
-            [:button {:type "button" :role "menuitem"
-                      :on-click #(choose (fn [] (swap! app-state editor/begin-group-replacement (second target))) true)}
-             "Replace group…"])])
        (when (and (not atom?) (arrange/insertion-site document (second target)))
          [:button {:type "button" :role "menuitem"
                    :on-click #(choose (fn [] (swap! app-state editor/begin-bond-insertion (second target))) false)}

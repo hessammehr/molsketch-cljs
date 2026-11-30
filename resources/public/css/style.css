@@ -420,9 +420,9 @@
 :where(.molsketch-editor[data-short-pane]) .editor-fit-drawing { height: 22px; }
 :where(.molsketch-editor) .canvas-options { top: 6px; left: 6px; }
 :where(.molsketch-editor) .selection-toolbar:has(details[open]) { overflow: visible; }
-:where(.molsketch-editor) .selection-toolbar :is(.selection-colour-menu, .selection-arrange-menu) { position: static; }
-:where(.molsketch-editor) .selection-toolbar :is(.selection-colour-menu, .selection-arrange-menu) > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }
-:where(.molsketch-editor) .selection-toolbar :is(.selection-colour-menu, .selection-arrange-menu) > summary::after { content: none; }
+:where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
+:where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; }
+:where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary::after { content: none; }
 :where(.molsketch-editor) .compact-selection-toolbar .arrange-command-group { grid-template-columns: minmax(0, 1fr); }
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > button,
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > details > summary { min-width: 24px; width: 24px; justify-content: center; padding-inline: 2px; }

@@ -4094,8 +4094,7 @@
 (defn- edit-actions [{:keys [app-state] :as session} state document]
   (let [selected? (seq (:selection state))
         selected-atoms (editor/selected-label-atoms state)
-        atoms? (seq selected-atoms)
-        expandable? (seq (abbreviations/expandable-ids document (:selection state)))]
+        atoms? (seq selected-atoms)]
     [:<>
       [menu-action session "Undo" #(history! session editor/undo) {:disabled (not (editor/undo-available? state)) :title "⌘/Ctrl-Z"}]
       [menu-action session "Redo" #(history! session editor/redo) {:disabled (empty? (get-in state [:history :future])) :title "⌘/Ctrl-Shift-Z"}]
@@ -4115,13 +4114,10 @@
            [menu-action session (if marked "Hide stereochemistry" "Show stereochemistry")
             #(set-cip-visibility! session items (not marked))])
          [menu-action session "Repeat unit…" #(swap! app-state editor/begin-repeat) {:dialog? true :title "Shift-P"}]
-         [menu-action session "Condense fragment…" #(swap! app-state editor/begin-condensation) {:dialog? true :title "Shift-E"}]
          (when (seq (m/inversion-targets document (:selection state)))
            [menu-action session "Invert selected stereocentres…" #(invert-stereocentres! session) {:title "Shift-I"}])
          (when (seq (editor/stereo-selection state))
-           [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Alt+S"}])
-         (when expandable?
-           [menu-action session "Expand abbreviations" #(swap! app-state editor/expand-abbreviations) {:title "E"}])])]))
+           [menu-action session "Stereo groups…" #(swap! app-state editor/begin-stereo-edit) {:dialog? true :title "Alt+S"}])])]))
 
 (defn- open-edit-menu! [event]
   (when (= "ArrowDown" (.-key event))
@@ -5213,10 +5209,36 @@
                [toolbar-button session "Share atom" nil share-atom?
                 editor/toggle-template-sharing {:title "Share matching terminal atoms at the join"}])]))]])))
 
-(defn- selection-edit [{:keys [app-state]} label text icon action]
-  [:button {:type "button" :aria-label label :title (str label " · " text)
-            :aria-description text :on-click #(swap! app-state action)}
+(defn- selection-edit [{:keys [app-state]} label text icon action & [shortcut]]
+  [:button {:type "button" :aria-label label :title (str label " · " (or shortcut text))
+            :aria-keyshortcuts shortcut :aria-description text :on-click #(swap! app-state action)}
    (tool-icons/icon icon) [:span.selection-action-label text]])
+
+(defn- abbreviation-menu [{:keys [app-state svg-element]} document ids target style]
+  (let [atom (when (= :nodes (first target)) (second target))
+        node (get-in document [:nodes atom])
+        expand-label (if (next ids) (str "Expand " (count ids) " abbreviations") "Expand abbreviation")
+        actions (cond-> [[expand-label #(editor/expand-abbreviations %) "E"]]
+                  (:abbreviation node)
+                  (conj ["Rename abbreviation…"
+                         #(editor/begin-atom-edit (assoc % :hover target) (:pos node) true)])
+                  (abbreviations/replaceable? document atom)
+                  (conj ["Replace group…" #(editor/begin-group-replacement % atom)]))]
+    [command-menu/menu
+     {:class "toolbox-menu selection-abbreviation-menu"
+      :label "Abbreviation"
+      :trigger [:<> (tool-icons/icon :abbreviation) [:span.selection-action-label "Abbreviation"]]
+      :nested? true
+      :panel {:class "toolbox-popover" :style style :on-mouse-down focus-pressed-button!}}
+     (for [[label action shortcut] actions]
+       ^{:key label}
+       [:button {:type "button" :role "menuitem" :tab-index -1
+                 :title (when shortcut (str label " · " shortcut)) :aria-keyshortcuts shortcut
+                 :on-click (fn [event]
+                             (command-menu/close! (.closest (.-currentTarget event) "details"))
+                             (swap! app-state action)
+                             (when-not (:atom-edit @app-state) (some-> @svg-element .focus)))}
+        label])]))
 
 (defn- selection-actions [{:keys [app-state] :as session} state document]
   (let [selected (:selection state)
@@ -5237,6 +5259,9 @@
         circle? (when ring (circle-style/site document ring))
         charge-ids (when selecting? (editor/charge-notation-targets state))
         target (when (and selecting? (= 1 (count selection))) (first selection))
+        abbreviation-ids (when selecting? (seq (abbreviations/expandable-ids document selected)))
+        abbreviation-target (when (= 1 (count selected)) (first selected))
+        condense? (and selecting? (not abbreviation-ids) (editor/condensation-available? document selected))
         caption (or (first captions) (editor/caption-id document target))
         formula (editor/math-id document target)
         graphic? (artwork/graphic? (get-in document target))
@@ -5269,12 +5294,13 @@
                 circle? (conj ["Circle settings" "Circle" :circle-radius #(editor/begin-circle-edit % ring)])
                 formula (conj ["Edit formula" "Formula" :math #(editor/begin-math-edit % nil formula)])
                 graphic? (conj ["Size artwork" "Size" :rectangle #(editor/begin-artwork-size % target)])
-                repeat? (conj ["Edit repeat unit" "Repeat unit" :repeat-unit #(editor/begin-repeat % #{target})]))]
+                repeat? (conj ["Edit repeat unit" "Repeat unit" :repeat-unit #(editor/begin-repeat % #{target})])
+                condense? (conj ["Condense fragment…" "Condense" :abbreviation editor/begin-condensation "Shift+E"]))]
     (when (or symbol (and selecting? (seq selected)) (seq reaction-arrows) extend?)
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
             short? (and (< canvas-width 400) (< canvas-height 132))
-            estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0)
+            estimated-width (+ 26 (* 82 (count edits)) (if arrange? 148 0) (if abbreviation-ids 112 0)
                                (cond symbol 36 (seq reaction-arrows) 200 :else 0))
             width (min (if short? 88 326) estimated-width (- canvas-width 12))
             height (if (> estimated-width width) 68 38)
@@ -5296,11 +5322,14 @@
           :class (when compact? "compact-selection-toolbar")
           :style (cond-> position compact? (assoc :max-width (min 88 width) :max-height height))}
          [:div.caption-controls
-          (for [[label text icon action] edits]
-            ^{:key label} [selection-edit session label text icon action])
+          (for [[label text icon action shortcut] edits]
+            ^{:key label} [selection-edit session label text icon action shortcut])
           (when arrange?
             ^{:key (pr-str (sort selected))}
             [:<>
+             (when abbreviation-ids
+               [abbreviation-menu session document abbreviation-ids abbreviation-target
+                (selection-popover-style (:size state) position height 178 110 short?)])
              [selection-colour-menu session state document position height compact?]
              [arrange-menu session document selected
               (update (selection-popover-style (:size state) position height (if compact? 104 258) 310 compact?)

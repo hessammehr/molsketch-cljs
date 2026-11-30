@@ -37,6 +37,7 @@
    :reset "M3 7a5 5 0 1 1 .5 4M3 3v4h4"
    :circle-charge "M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM5 8h6"
    :text "M3.5 3.6h9M8 3.6v9"
+   :abbreviation "M1.5 8h2.8m7.4 0h2.8M6.5 11V5h1.7a1.5 1.5 0 0 1 0 3H6.5m1.3 0 2 3"
    :edit "M9.4 3.3 12.7 6.6M3 13l.8-4.1 6.9-6.8L14 5.4l-6.9 6.8Z"
    :keyboard "M2 4h12v8H2ZM4.5 6.8h.5m2.7 0h.5m2.8 0h.5M5.5 9.5h5"
    :math "M13 2.5H3L8 8l-5 5.5h10"
