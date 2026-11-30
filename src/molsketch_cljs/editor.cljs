@@ -2308,8 +2308,10 @@
 
 (defn place-bridge [state]
   (let [{:keys [document error] :as result} (get-in state [:bridge :result])]
-    (if (and document (not (:gesture state))) (commit-bridge state result)
-      (assoc state :message (or error "Choose two atoms to connect")))))
+    (cond
+      (and document (not (:gesture state))) (commit-bridge state result)
+      error state
+      :else (assoc state :message "Choose two atoms to connect"))))
 
 (defn cancel-bridge [state]
   (-> state cancel (dissoc :bridge) (assoc :tool :select :hover nil :message "Bridge cancelled")))
@@ -4725,17 +4727,16 @@
         [start end] (get-in bridge-result [:options :ends])]
     (cond
       (and moved? (:document bridge-result)) (commit-bridge state bridge-result)
-      dragged? (assoc (cancel state) :bridge (select-keys (:bridge state) [:start :end]) :hover nil
-                      :message (or (:error bridge-result)
-                                   (cond (not bridge-start) "Start on an atom"
-                                         moved? "Drop on another atom"
-                                         :else "Bridge drag cancelled")))
-      (:document bridge-result)
+      (and bridge-result (or moved? (not dragged?)))
       (assoc (cancel state) :bridge {:start start :end end :point point :modifiers modifiers :result bridge-result}
              :message nil :hover nil)
+      dragged? (assoc (cancel state) :bridge (select-keys (:bridge state) [:start :end]) :hover nil
+                      :message (cond (not bridge-start) "Start on an atom"
+                                     moved? "Drop on another atom"
+                                     :else "Bridge drag cancelled"))
       bridge-start (-> state cancel (assoc :bridge {:start bridge-start})
                        (preview-bridge point modifiers)
-                       (assoc :message (:error bridge-result)))
+                       (assoc :message nil))
       :else (assoc (cancel state) :message "Start on an atom"))))
 
 (defn- commit-reaction-arrow [state proposal id link]

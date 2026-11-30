@@ -32875,6 +32875,47 @@ test("fit a bridge on the clear side of an imported foreground panel", async t =
   await canvas.press("ControlOrMeta+z");
   await countBonds(6);
   assert.deepEqual(await lineGeometry(canvas), original);
+
+  // A blocked destination can be pinned before changing its path.
+  const options = page.getByRole("group", { name: "Bridge options" });
+  const flip = options.getByRole("button", { name: "Flip bridge", exact: true });
+  const place = options.getByRole("button", { name: "Place bridge", exact: true });
+  const endMarker = canvas.locator('[data-bridgehead="end"]');
+  for (const gesture of ["click", "drag"]) {
+    await arm();
+    await flip.click();
+    if (gesture === "click") {
+      await page.mouse.click(...start);
+      await page.mouse.move(...end);
+      await blocked.waitFor();
+      await page.mouse.click(...end);
+    } else {
+      await begin();
+      await blocked.waitFor();
+      await page.mouse.up();
+    }
+    await place.hover();
+    await blocked.waitFor();
+    await endMarker.waitFor();
+    assert.equal(await place.isDisabled(), true);
+    await canvas.press("Enter");
+    await blocked.waitFor();
+    assert.deepEqual(await lineGeometry(canvas), original);
+    await screenshot(page, `bridge-pinned-blocked-${gesture}.png`);
+
+    await flip.click();
+    await bridgeSide(1);
+    assert.equal(await place.isEnabled(), true);
+    assert.deepEqual(await lineGeometry(canvas), clear);
+    await status.getByText(/Enter places/).waitFor();
+    if (gesture === "click") await place.click();
+    else await canvas.press("Enter");
+    await preview.waitFor({ state: "detached" });
+    assert.deepEqual(await lineGeometry(canvas), clear);
+    await canvas.press("ControlOrMeta+z");
+    await countBonds(6);
+    assert.deepEqual(await lineGeometry(canvas), original);
+  }
   await canvas.press("ControlOrMeta+Shift+z");
   await countBonds(8);
   assert.deepEqual(await lineGeometry(canvas), clear);
