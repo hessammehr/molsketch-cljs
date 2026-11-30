@@ -27306,13 +27306,21 @@ test("keep the leading element glyph centred when replacing acetone oxygen or ad
     await label(name).waitFor();
     await countBonds(bondCount);
     const offset = await label(name).evaluate((text, element) => {
-      const run = [...text.querySelectorAll("tspan")].find(run => run.textContent.includes(element));
-      const start = run.getStartPositionOfChar(run.textContent.indexOf(element));
-      const style = getComputedStyle(run);
       const context = document.createElement("canvas").getContext("2d");
-      context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-      const ink = context.measureText(element);
-      const symbolX = start.x + (ink.actualBoundingBoxRight - ink.actualBoundingBoxLeft) / 2;
+      const first = text.textContent.indexOf(element);
+      let cursor = 0;
+      const extents = [...text.querySelectorAll("tspan")].flatMap(run => {
+        const start = Math.max(0, first - cursor);
+        const end = Math.min(run.textContent.length, first + element.length - cursor);
+        cursor += run.textContent.length;
+        if (start >= end) return [];
+        const style = getComputedStyle(run);
+        context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        const ink = context.measureText(run.textContent.slice(start, end));
+        const { x } = run.getStartPositionOfChar(start);
+        return [[x - ink.actualBoundingBoxLeft, x + ink.actualBoundingBoxRight]];
+      });
+      const symbolX = (Math.min(...extents.map(([left]) => left)) + Math.max(...extents.map(([, right]) => right))) / 2;
       const [a, b] = [...text.ownerSVGElement.querySelectorAll("[data-bond]")]
         .map(group => [...group.querySelectorAll("line")]).find(lines => lines.length === 2);
       const axisX = (a.x1.baseVal.value + b.x1.baseVal.value) / 2;
@@ -27332,11 +27340,33 @@ test("keep the leading element glyph centred when replacing acetone oxygen or ad
     if (testCase.identity) assert.equal((await save("smiles", filename)).buffer.toString().trim(), testCase.identity);
   }
   await capture(cases[0], "centred-imine");
+  await pointToAtom();
+  await canvas.press("t");
+  const editor = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  await editor.getByRole("button", { name: "Atom properties", exact: true }).click();
+  await editor.getByRole("combobox", { name: "Label position", exact: true }).selectOption("center");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  await assertCentred("NH", "NH", 3);
+  await screenshot(page, "centred-entire-imine-label.png");
+  const wholeLabel = { name: "NH", element: "NH", count: 3, identity: "CC(C)=N", files: [] };
+  await capture(wholeLabel, "centred-entire-imine-label");
+  cases.push(wholeLabel);
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await assertCentred("NH", "N", 3);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await assertCentred("NH", "NH", 3);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await assertCentred("NH", "N", 3);
   await tool("Bond");
   await drag(site, [499, 296]);
   await assertCentred("N", "N", 4);
   cases.push({ name: "N", element: "N", count: 4, identity: "CN=C(C)C", files: [] });
-  await capture(cases[1], "centred-n-methyl-imine");
+  await capture(cases.at(-1), "centred-n-methyl-imine");
   await canvas.press("ControlOrMeta+z");
   await assertCentred("NH", "N", 3);
   await tool("Select");
@@ -27360,7 +27390,7 @@ test("keep the leading element glyph centred when replacing acetone oxygen or ad
       await page.getByRole("status").getByText(`Opened ${source.name}`, { exact: false }).waitFor();
       await assertCentred(name, element, count);
     }
-    await screenshot(page, `centred-attachment-${name}.png`);
+    if (name !== "NH" || element === "N") await screenshot(page, `centred-attachment-${name}.png`);
   }
 });
 

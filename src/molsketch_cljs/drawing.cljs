@@ -339,7 +339,10 @@
         center-x (when centered?
                    (when-let [[[left _] [right _]] (typography/placed-bounds layout "middle" [0 0])]
                      (/ (+ left right) 2)))
-        attachment-origin (when (and symmetric? (= 1 (count (:line-widths layout))))
+        ;; An explicit centre aligns the entire label. Automatic placement
+        ;; on symmetric strokes aligns the leading glyph of the element.
+        attachment-origin (when (and symmetric? (not= :center (:label-alignment node))
+                                     (= 1 (count (:line-widths layout))))
                             (when-let [[gx gy] (:ink-centre attachment)]
                               [(- x (+ gx (typography/anchor-offset layout anchor (:line attachment)))) (- y gy)]))
         ;; Rounded native coordinates near the measured origin already position the glyph.
