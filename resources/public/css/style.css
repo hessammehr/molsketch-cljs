@@ -257,6 +257,7 @@
 :where(.molsketch-editor) .floating-formatting-toolbar button[aria-pressed=mixed] { color: #23544e; background: linear-gradient(135deg, #e1ece6 50%, #fff 50%); }
 :where(.molsketch-editor) :is(.floating-formatting-toolbar, .bond-strokes, .format-drawer-options) button { display: grid; place-items: center; flex: 0 0 30px; min-height: 30px; padding: 3px; }
 :where(.molsketch-editor) .bond-toolbar button { flex-basis: 27px; min-height: 27px; padding-block: 2px; }
+:where(.molsketch-editor) .bond-tools[data-stacked] > .bond-toolbar button { flex-basis: 26px; min-width: 26px; min-height: 26px; padding-inline: 2px; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[aria-expanded=true] { color: #23544e; background: #e1ece6; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[data-format-drawer] { position: relative; }
 :where(.molsketch-editor) .floating-formatting-toolbar button[data-format-drawer]::after { content: ""; position: absolute; inset-inline-end: 2px; bottom: 6px; width: 4px; height: 4px; border: solid currentColor; border-width: 0 1px 1px 0; transform: rotate(45deg); }
@@ -292,16 +293,15 @@
 :where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .brush-preview { width: 21px; height: 14px; }
 :where(.molsketch-editor) :is(.bond-toolbar, .bond-strokes) .second-stroke-icon { width: 24px; height: 21px; }
 :where(.molsketch-editor) :is(.bond-strokes, .format-drawer-options) { padding: 4px 0 0; margin-top: 3px; border-top: 1px solid #e1e8e5; }
-:where(.molsketch-editor) .bond-tools[data-settings-open] { display: flex; flex-direction: column; overflow: hidden; }
+:where(.molsketch-editor) .bond-tools:has(> :is(.bond-strokes, .bond-settings-drawer)) { display: flex; flex-direction: column; overflow: hidden; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] { display: flex; flex-direction: column-reverse; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] > * { flex-shrink: 0; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] > .floating-formatting-toolbar { top: auto; bottom: 0; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] [data-format-drawer]::after { top: 6px; bottom: auto; transform: rotate(225deg); }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] :is(.bond-strokes, .circle-colour-drawer) { padding: 0 0 4px; margin: 0 0 3px; border-top: 0; border-bottom: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .inline-text-tools[data-drawer-above] .circle-colour-drawer .format-drawer-options { padding-top: 0; margin-top: 0; border-top: 0; }
-:where(.molsketch-editor) .bond-tools[data-settings-open] > .bond-toolbar { position: static; flex: none; }
-:where(.molsketch-editor) .bond-tools[data-settings-open] > .bond-error { flex: none; }
-:where(.molsketch-editor) .bond-tools[data-settings-open] > .bond-settings-drawer { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+:where(.molsketch-editor) .bond-tools:has(> :is(.bond-strokes, .bond-settings-drawer)) > :is(.bond-toolbar, .bond-error) { position: static; flex: none; }
+:where(.molsketch-editor) .bond-tools > :is(.bond-strokes, .bond-settings-drawer) { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
 :where(.molsketch-editor) .bond-tools[data-drawer-above] .bond-settings { margin: 0 0 3px; padding: 3px 5px 7px; border-top: 0; border-bottom: 1px solid #e1e8e5; }
 :where(.molsketch-editor) :is(.bond-settings, .arrow-settings) { margin-top: 3px; }
 :where(.molsketch-editor) :is(.bond-tools, .arrow-edit-tools) .atom-error { margin: 5px 4px; }

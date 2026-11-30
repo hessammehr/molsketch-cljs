@@ -3236,15 +3236,21 @@
         toolbar-height (+ 8 (* button-pitch (js/Math.ceil (/ button-count buttons-per-row))))
         ;; Let any drawer use the clear space behind the same action row.
         panel-height (+ toolbar-height 78)
-        minimum-height (+ toolbar-height (if shallow? 22 38))
+        minimum-height (+ toolbar-height 38)
         options (when shallow?
                   {:avoid (when bond (some->> (drawing/bond base bond) drawing/bond-ink-box
                                               (screen-ink-box view)))
                    :ink (delay (formatting-ink base))})
         layout (artwork-formatting-style state base targets toolbar-width panel-height minimum-height options)]
-    (if (:max-width layout)
-      layout
-      (artwork-formatting-style state base targets toolbar-width panel-height toolbar-height options))))
+    (or (when (:max-width layout) layout)
+        (when shallow?
+          ;; Three 26 px controls per row let the panel fit beside a ring
+          ;; when the full-width row would leave the drawer no room.
+          (let [stacked-height (+ 6 (* 28 (js/Math.ceil (/ button-count 3))))
+                stacked (artwork-formatting-style state base targets 90 (+ stacked-height 78)
+                                                   (+ stacked-height 38) options)]
+            (when (:max-width stacked) (assoc stacked :stacked? true))))
+        (artwork-formatting-style state base targets toolbar-width panel-height toolbar-height options))))
 
 (defn- toggle-format-drawer! [app-state edit-key drawer & [focus?]]
   (swap! app-state update edit-key
@@ -3407,8 +3413,8 @@
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
       :on-key-down #(bond-editor-keys! session change! choose-order! side? toggle! %)}
      [:div.inline-text-tools.bond-tools
-      {:style style :data-drawer-above (when (number? (:bottom style)) true)
-       :data-settings-open (when (= panel :settings) true)
+      {:style (dissoc style :stacked?) :data-drawer-above (when (number? (:bottom style)) true)
+       :data-stacked (:stacked? style)
        :on-click #(focus-inline-button! app-state :bond-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.bond-toolbar {:role "toolbar" :aria-label "Bond formatting"}
        (for [[n label] [[1 "Single bond"] [2 "Double bond"] [3 "Triple bond"]]]

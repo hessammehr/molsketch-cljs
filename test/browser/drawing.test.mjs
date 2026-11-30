@@ -12037,10 +12037,11 @@ test("keep the floating bond toolbar usable in a 280 by 184 pane", async t => {
   const strokes = dialog.getByRole("group", { name: "Stroke styles", exact: true });
   await strokes.waitFor();
   await checkDrawer();
-  const tray = await panel.boundingBox();
-  await page.mouse.move(tray.x + tray.width - 20, tray.y + tray.height - 12);
+  const tray = await strokes.boundingBox();
+  assert.ok(tray.height >= 30, "The style drawer exposes a full row of controls");
+  await page.mouse.move(tray.x + tray.width / 2, tray.y + tray.height / 2);
   await wheelZoom(page, 80);
-  await page.waitForFunction(() => document.querySelector(".bond-tools")?.scrollTop > 0);
+  await page.waitForFunction(() => document.querySelector(".bond-strokes")?.scrollTop > 0);
   await strokes.getByRole("button", { name: "Hollow wedge from 2", exact: true }).click();
   await bond.locator('polygon[fill="none"]').waitFor();
   await checkDrawer();
