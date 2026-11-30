@@ -331,6 +331,65 @@ test("fit the filled-ring toolbar to its controls at desktop and narrow widths",
   assert.equal(await canvas.locator("[data-ring-fill]").getAttribute("fill"), "#F5E7DE");
 });
 
+test("keep neighbouring ring interiors selectable in compact panes", async t => {
+  for (const [width, height] of [[320, 280], [280, 184]]) {
+    const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, { viewport: { width, height } });
+    const pane = await canvas.boundingBox();
+    const left = [width / 4, Math.round(pane.height * 0.48)];
+    const right = [width * 0.76, left[1]];
+    await tool("Benzene");
+    await click(...left);
+    await tool("Ring");
+    await click(...right);
+    await countBonds(12);
+    await tool("Select");
+    const fill = selectionAction(page, "Ring fill");
+    const exposed = async position => {
+      const screen = await point(position);
+      return canvas.evaluate((element, [x, y]) => element.contains(document.elementFromPoint(x, y)), screen);
+    };
+    await click(...right);
+    await fill.waitFor();
+    assert.ok(await exposed(left), "the toolbar leaves the other ring's centre reachable");
+    assert.ok(await exposed(right), "the toolbar leaves the selected ring's centre reachable");
+    assert.ok(await canvas.evaluate(element => {
+      const view = element.getBoundingClientRect();
+      return [...element.querySelectorAll("[data-transform-handle]")].every(handle => {
+        const box = handle.getBoundingClientRect();
+        const x = box.x + box.width / 2;
+        const y = box.y + box.height / 2;
+        return y <= view.top || y >= view.bottom || element.contains(document.elementFromPoint(x, y));
+      });
+    }), "the toolbar leaves the grips inside the canvas reachable");
+    if (width === 320) {
+      const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+      const bar = await actions.boundingBox();
+      const clear = await canvas.locator("[data-canvas-layer] [data-bond]").evaluateAll((bonds, box) =>
+        bonds.every(bond => {
+          const { top, bottom, left, right } = bond.getBoundingClientRect();
+          return box.y + box.height <= top || bottom <= box.y || box.x + box.width <= left || right <= box.x;
+        }), bar);
+      assert.ok(bar.height < 40 && clear, "a single row clears the ring strokes when there is enough height");
+    }
+    await screenshot(page, `selection-ring-neighbours-${width}x${height}.png`);
+    await click(...left);
+    await fill.waitFor();
+    assert.ok(await exposed(right), "both rings remain reachable after switching the selection");
+    await fill.click();
+    const palette = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+    await palette.getByRole("button", { name: "#F5E7DE", exact: true }).click();
+    await palette.getByRole("button", { name: "Apply", exact: true }).click();
+    const saved = await saveChainFixture(page, tools, "compact-selected-benzene", "svg", true);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+    assert.equal(await canvas.locator("[data-ring-fill]").getAttribute("fill"), "#F5E7DE");
+    assert.equal((await saveChainFixture(page, tools, "compact-selected-benzene", "smiles")).buffer.toString().trim(),
+      "c1ccccc1");
+  }
+});
+
 test("start a blank drawing with Bond and save the first reaction", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   const footer = page.locator("footer");

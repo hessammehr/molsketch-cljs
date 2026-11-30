@@ -5683,7 +5683,8 @@
             equilibrium-boxes (mapv (fn [{:keys [key point]}]
                                       (let [r (/ (arrows/handle-radius key) zoom)]
                                         (v/offset-box [(- r) (- r) r r] point))) equilibrium-grips)
-            grips (into equilibrium-boxes (map #(v/offset-box grip-box (:point %))) (:handles (editor/selection-frame state)))
+            frame-handles (:handles (editor/selection-frame state))
+            grips (into equilibrium-boxes (map #(v/offset-box grip-box (:point %))) frame-handles)
             obstacles (into (inline-control-boxes document nil) grips)
             face-centre (when ring
                           (let [centre (v/box-center (v/points-box (ring-fills/points document ring)))
@@ -5705,17 +5706,33 @@
             narrow-position (when (and arrange? (not compact-pane?) (nil? (:max-width position)))
                               (floating-tools-style state bounds compact-width compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
-            ;; If the full labels need another row, prefer one row of icons to covering the drawing.
-            icon-row? (and measured-height (not compact-pane?) (not narrow?) (nil? (:max-width position)))
             icon-width (min (- canvas-width 12)
                             (+ 10 (* 28 (- compact-controls (if (seq inspection-atoms) 1 0)))
                                (if ring-commands 20 0)))
-            icon-position (when icon-row? (floating-tools-style state bounds icon-width 38 true obstacles))
+            ;; A single row can fit above a crowded drawing when two rows can only overlap it.
+            icon-height (if face-centre 36 38)
+            icon-candidate (when (and (not narrow?) (nil? (:max-width position)))
+                             (floating-tools-style state bounds icon-width icon-height true obstacles (if face-centre 2 6)))
+            icon-position (when (or (:max-width icon-candidate) (and measured-height (not compact-pane?)))
+                            icon-candidate)
+            ;; When the ink cannot all be cleared, keep the adjacent ring faces
+            ;; and the visible parts of the frame handles available to the pointer.
+            face-height 64
+            face-position (when (and compact-pane? face-centre (nil? (:max-width position)) (nil? icon-position))
+                            (let [r (/ 4 zoom)
+                                  centre-box [(- r) (- r) r r]
+                                  targets (into equilibrium-boxes
+                                                (map #(v/offset-box centre-box %))
+                                                (concat (ring-fills/face-centres document) (map :point frame-handles)))
+                                  candidate (floating-tools-style state face-centre width face-height true targets 2)]
+                              (when (:max-width candidate) candidate)))
+            icon-row? (some? icon-position)
             compact? (or compact-pane? narrow? icon-row?)
             shared-inspection (when (and (or compact-pane? icon-row?) (seq inspection-atoms)) inspection-atoms)
-            position (or stacked-position icon-position (if narrow? narrow-position position))
-            height (cond stacked-position stack-height icon-row? 38 narrow? compact-height :else height)
-            width (cond stacked-position stack-width icon-row? icon-width compact? (min compact-width width)
+            stacked? (and stacked-position (not icon-row?))
+            position (or icon-position stacked-position face-position (if narrow? narrow-position position))
+            height (cond stacked? stack-height icon-row? icon-height face-position face-height narrow? compact-height :else height)
+            width (cond stacked? stack-width icon-row? icon-width compact? (min compact-width width)
                         :else (:max-width position width))
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
@@ -5724,7 +5741,7 @@
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
           :class (str "inline-text-tools canvas-options selection-toolbar"
                       (when compact? " compact-selection-toolbar")
-                      (when stacked-position " stacked-selection-toolbar"))
+                      (when stacked? " stacked-selection-toolbar"))
           :style (cond-> position compact? (assoc :max-width width :max-height height))}
          [layout width compact?]
          (when-not compact?

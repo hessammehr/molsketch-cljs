@@ -82,6 +82,9 @@
                                  (hit-shapes document))]
       (when-not other face))))
 
+(defn face-centres [document]
+  (map (comp v/box-center :box) (hit-shapes document)))
+
 (def ^:private edge-tolerance 1e-8)
 
 (defn- containing-shape [shapes [x y :as point]]
