@@ -33,29 +33,34 @@
 (defn candidates [document selection]
   (let [marked (warned-bonds document)]
     (when (seq marked)
-      (let [bonds (select-keys (:bonds document) marked)
+      (let [bonds (:bonds document)
             edge-id (into {} (keep (fn [[id {:keys [order display display2] :or {order 1 display :solid} :as bond}]]
                                      (when (and (#{1 1.5} order) (= :solid display)
                                                 (not= :dash display2) (not (m/dative-bond? bond)))
                                        [(:nodes bond) id]))) bonds)
             circles (keep (partial circle-ink document) (:objects document))
-            faces (into {} (for [face (ring-fills/faces (assoc document :bonds bonds))
-                                 :let [ids (set (map edge-id (aromatic/edges face)))
-                                       points (:points (ring-fills/face-shape document face))]
-                                 :when (and points (not (contains? ids nil)))
-                                 :let [[ink & others] (filter #(match-ink points %) circles)]
-                                 :when (and ink (empty? others))]
-                             [face {:bonds ids :circle (:id ink)
-                                    :style (-> (select-keys ink [:color :line-width])
-                                               (assoc :radius-ratio (/ (:radius ink) (aromatic/mean-edge-length points))))}]))
+            faces (for [face (ring-fills/faces document)
+                        :let [ids (set (map edge-id (aromatic/edges face)))
+                              warned? (every? marked ids)]
+                        :when (and (not (contains? ids nil))
+                                   (or warned? (every? #(= 1.5 (:order (bonds %))) ids)))
+                        :let [points (:points (ring-fills/face-shape document face))]
+                        :when points
+                        :let [[ink & others] (filter #(match-ink points %) circles)]
+                        :when (and ink (empty? others))]
+                    {:face face :bonds ids :warned? warned? :circle (:id ink)
+                     :style (-> (select-keys ink [:color :line-width])
+                                (assoc :radius-ratio (/ (:radius ink) (aromatic/mean-edge-length points))))})
+            by-bonds (into {} (map (juxt :bonds identity)) faces)
             picked (m/expand-selection document selection)
-            selected (m/selection-nodes document picked)]
+            selected (m/selection-nodes document picked)
+            picked-face? (fn [{:keys [face circle]}] (or (some selected face) (picked [:objects circle])))]
+        ;; A second face with intact orders can belong to the same repair when it
+        ;; shares a bond with the flagged circuit and still carries its own oval.
         (into []
-              (comp (filter #(or (empty? selection)
-                                 (some (fn [face] (or (some selected face)
-                                                      (picked [:objects (:circle (faces face))]))) %)))
-                    (mapcat #(map faces %)))
-              (aromatic/joined-by-vertex (sort (keys faces))))))))
+              (comp (map #(mapv by-bonds %)) (filter #(some :warned? %))
+                    (filter #(or (empty? selection) (some picked-face? %))) cat)
+              (aromatic/joined-by-vertex (mapv :bonds faces)))))))
 
 (defn clear-reviewed [document bonds]
   (let [items (into #{} (map #(vector :bonds %)) bonds)]
@@ -67,10 +72,9 @@
                                    (assoc warning :items remaining))
                                  warning))) warnings)))))
 
-(defn circle-style [candidates system]
-  (let [styles (map :style (filter #(set/subset? (:bonds %) (:bonds system)) candidates))
-        {:keys [radius-ratio color line-width] :as first-style} (first styles)]
-    (when (and first-style
-               (every? #(and (= color (:color %)) (< (abs (- line-width (:line-width %))) 0.01)
-                             (< (abs (- radius-ratio (:radius-ratio %))) 0.002)) styles))
-      first-style)))
+(defn apply-circle-styles [document styles {:keys [bonds fused?] :as system}]
+  (if fused?
+    (let [face-styles (into {} (keep (fn [{:keys [bonds]}] (find styles bonds)))
+                            (drawing/aromatic-face-bonds document system))]
+      (cond-> system (seq face-styles) (assoc :face-styles face-styles)))
+    (cond-> system (styles bonds) (assoc :circle-style (styles bonds)))))

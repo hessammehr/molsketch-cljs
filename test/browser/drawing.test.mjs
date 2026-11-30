@@ -36839,6 +36839,73 @@ test("review and restore both rings of a ChemDraw aromatic system", async t => {
   }
 });
 
+test("repair the partially aromatic fusion and retain each circle's ink", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const review = page.getByRole("button", { name: "Review aromatic bonds…", exact: true });
+  const panel = page.getByRole("region", { name: "Review aromatic bonds preview" });
+  const nativeInk = canvas.locator("path[data-shape]");
+  const circles = canvas.locator("[data-delocalized] circle");
+  const load = async payload => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(payload);
+    await countBonds(11);
+  };
+  const readInk = locator => locator.evaluateAll(marks => marks.map(mark => {
+    const { x, y, width, height } = mark.getBBox();
+    return { x: x + width / 2, y: y + height / 2, radius: width / 2,
+      color: mark.getAttribute("stroke")?.toUpperCase(), width: Number(mark.getAttribute("stroke-width")) };
+  }).sort((a, b) => a.x - b.x));
+  const sameInk = async (locator, expected) => {
+    const actual = await readInk(locator);
+    assert.equal(actual.length, expected.length);
+    for (let i = 0; i < actual.length; i++) {
+      assert.equal(actual[i].color, expected[i].color);
+      for (const key of ["x", "y", "radius", "width"]) near(actual[i][key], expected[i][key], 0.02);
+    }
+  };
+  const source = new URL("../fixtures/native/fused-aromatic-partial-review.cdxml", import.meta.url);
+  await load({ name: "fused-aromatic-partial-review.cdxml", mimeType: "application/xml", buffer: await readFile(source) });
+  await review.waitFor();
+  await nativeInk.nth(1).waitFor();
+  const original = await readInk(nativeInk);
+  assert.deepEqual(original.map(({ color }) => color), ["#367D80", "#D44B3B"]);
+  near(original[0].width, 0.83, 0.001);
+  near(original[1].width, 1.24, 0.001);
+  await review.click();
+  await panel.getByRole("button", { name: "Restore aromatic bonds", exact: true }).waitFor();
+  await page.getByRole("status").getByText("Proposed aromatic bond orders for 2 rings", { exact: true }).waitFor();
+  await circles.nth(1).waitFor();
+  await nativeInk.first().waitFor({ state: "detached" });
+  await sameInk(circles, original);
+  await screenshot(page, "partial-fusion-repair-preview.png");
+  await panel.getByRole("button", { name: "Restore aromatic bonds", exact: true }).click();
+  await review.waitFor({ state: "hidden" });
+  const exportName = "repaired-fusion-ink";
+  const save = format => saveChainFixture(page, tools, exportName, format);
+  assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccc2ccccc2c1");
+  await canvas.press("ControlOrMeta+z");
+  await review.waitFor();
+  await nativeInk.nth(1).waitFor();
+  await sameInk(nativeInk, original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await review.waitFor({ state: "hidden" });
+  await circles.nth(1).waitFor();
+
+  const nativeSave = await readFile(new URL("../fixtures/native/repaired-fusion-ink.cdx", import.meta.url));
+  const exports = [await save("cdx"), await save("cdxml"), await save("svg"),
+    { name: "repaired-fusion-native.cdx", mimeType: "application/octet-stream", buffer: nativeSave }];
+  for (const payload of exports) {
+    await file.click();
+    await tool("New drawing");
+    await countBonds(0);
+    await load(payload);
+    await circles.nth(1).waitFor();
+    assert.equal(await nativeInk.count(), 0);
+    await sameInk(circles, original);
+  }
+});
+
 test("retain both aromatic circles when reshaping one face of a fused ring", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const centre = [480, 300];

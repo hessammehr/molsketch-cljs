@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML CreationProgram="ChemDraw 18.0.0.231" FractionalWidths="yes" LabelFont="21" LabelFace="96" LabelSize="10" CaptionFont="21" CaptionSize="12" HashSpacing="1.93" MarginWidth="1.60" LineWidth="0.91" BoldWidth="2" BondLength="14.40" BondSpacing="18">
+ <colortable>
+  <color r="1" g="1" b="1" />
+  <color r="0" g="0" b="0" />
+  <color r="0.21176" g="0.49020" b="0.50196" />
+  <color r="0.83137" g="0.29412" b="0.23137" />
+ </colortable>
+ <fonttable>
+  <font id="21" charset="x-mac-roman" name="Helvetica" />
+ </fonttable>
+ <page id="999" BoundingBox="0 0 180 120">
+  <fragment id="25000" BoundingBox="26.85 45.25 77.64 75.11" Z="2">
+   <n id="25001" p="39.78 45.78" Z="3" AS="N" />
+   <n id="25002" p="52.25 52.98" Z="4" AS="N" />
+   <n id="25003" p="52.25 67.38" Z="5" AS="N" />
+   <n id="25004" p="39.78 74.58" Z="6" AS="N" />
+   <n id="25005" p="27.31 67.38" Z="7" AS="N" />
+   <n id="25006" p="27.31 52.98" Z="8" AS="N" />
+   <n id="25007" p="64.72 45.78" Z="9" AS="N" />
+   <n id="25008" p="77.19 52.98" Z="10" AS="N" />
+   <n id="25009" p="77.19 67.38" Z="11" AS="N" />
+   <n id="25010" p="64.72 74.58" Z="12" AS="N" />
+   <b id="25020" Z="13" B="25001" E="25002" Order="1.5" BS="N" />
+   <b id="25021" Z="14" B="25002" E="25003" Order="1.5" BS="N" />
+   <b id="25022" Z="15" B="25003" E="25004" Order="1.5" BS="N" />
+   <b id="25023" Z="16" B="25004" E="25005" Order="1.5" BS="N" />
+   <b id="25024" Z="17" B="25005" E="25006" Order="1.5" BS="N" />
+   <b id="25025" Z="18" B="25006" E="25001" Order="1.5" BS="N" />
+   <b id="25026" Z="19" B="25007" E="25008" Order="1.5" BS="N" />
+   <b id="25027" Z="20" B="25008" E="25009" BS="N" />
+   <b id="25028" Z="21" B="25009" E="25010" Order="1.5" BS="N" />
+   <b id="25029" Z="22" B="25010" E="25003" Order="1.5" BS="N" />
+   <b id="25030" Z="23" B="25002" E="25007" Order="1.5" BS="N" />
+   <graphic id="25070" BoundingBox="32.38 60.18 39.78 60.18" Z="24" GraphicType="Oval" OvalType="Circle" Center3D="39.78 60.18 0" MajorAxisEnd3D="32.38 60.18 0" MinorAxisEnd3D="39.78 52.78 0" color="4" LineWidth="0.83" />
+   <graphic id="25071" BoundingBox="57.57 60.18 64.72 60.18" Z="25" GraphicType="Oval" OvalType="Circle" Center3D="64.72 60.18 0" MajorAxisEnd3D="57.57 60.18 0" MinorAxisEnd3D="64.72 53.03 0" color="5" LineWidth="1.24" />
+  </fragment>
+ </page>
+</CDXML>

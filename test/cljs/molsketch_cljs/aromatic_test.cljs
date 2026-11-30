@@ -4,6 +4,7 @@
             [clojure.walk :as walk]
             [molsketch-cljs.abbreviations :as abbreviations]
             [molsketch-cljs.aromatic :as aromatic]
+            [molsketch-cljs.aromatic-review :as review]
             [molsketch-cljs.chemistry :as chemistry]
             [molsketch-cljs.circle-style :as circle-style]
             [molsketch-cljs.drawing :as drawing]
@@ -556,6 +557,22 @@
                    (is (= "C1CCCCC1.c1ccc2ccccc2c1" smiles))
                    (done)))
           (.catch (fn [error] (is false (str error)) (done)))))))
+
+(deftest review-includes-the-intact-fused-face-when-selected
+  (let [text (fs/readFileSync "test/fixtures/native/fused-aromatic-partial-review.cdxml" "utf8")
+        imported (cdxml/read text)
+        left-circle [:objects 25070]
+        right-circle [:objects 25071]
+        left-nodes (into #{left-circle} (map (fn [id] [:nodes id])) (range 25001 25007))
+        detached (dissoc (m/selected-document imported left-nodes) :warnings)
+        [sheet _ ids] (m/append-document imported detached [90 0])]
+    (is (= 6 (count (:bonds detached))))
+    (is (= #{1.5} (into #{} (map :order) (vals (:bonds detached)))))
+    (doseq [selection [#{} #{left-circle} #{right-circle}]]
+      (let [candidates (review/candidates sheet selection)]
+        (is (= #{25070 25071} (set (map :circle candidates))))
+        (is (= #{25071} (into #{} (comp (filter :warned?) (map :circle)) candidates)))))
+    (is (empty? (review/candidates sheet #{[:objects (ids left-circle)]})))))
 
 (deftest review-keeps-written-hydrogen-and-needs-a-centred-circle
   (async done

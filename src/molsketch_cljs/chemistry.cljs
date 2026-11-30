@@ -857,14 +857,15 @@
 
 (defn- finish-aromatic-repair [before updated candidates bonds entries]
   (let [recovered (select-aromatic-systems entries #(some bonds (:bonds %)))
-        drawn (into #{} (mapcat :bonds) (mapcat :systems recovered))
+        systems (mapcat :systems recovered)
+        drawn (into #{} (mapcat :bonds) systems)
+        faces (into #{} (comp (mapcat (partial drawing/aromatic-face-bonds updated)) (map :bonds)) systems)
         kept (select-aromatic-systems (m/aromatic-entries before) #(not-any? drawn (:bonds %)))
         existing (mapv #(assoc % :signature (m/aromatic-signature updated (:atoms %))) kept)
-        style-system (fn [system]
-                       (if-let [style (aromatic-review/circle-style candidates system)]
-                         (assoc system :circle-style style) system))
+        styles (into {} (map (juxt :bonds :style)) candidates)
+        style-system (partial aromatic-review/apply-circle-styles updated styles)
         styled (map #(update % :systems (partial mapv style-system)) recovered)]
-    (when-not (set/subset? bonds drawn)
+    (when-not (and (set/subset? bonds drawn) (every? faces (keys styles)))
       (throw (ex-info "The marked rings do not form a supported aromatic depiction" {})))
     {:count (count candidates) :inspection-aromatic existing
      :document (-> updated
