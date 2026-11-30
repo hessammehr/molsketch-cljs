@@ -17193,14 +17193,19 @@ test("reconnect a reaction arrow to a fused product beyond the canvas edge", asy
   }
 });
 
-async function drawArrowToOffscreenProduct(t, style) {
+async function drawArrowToOffscreenProduct(t, style, hasTouch = false) {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
-    viewport: { width: 360, height: 850 },
+    viewport: { width: 360, height: 850 }, hasTouch, isMobile: hasTouch,
   });
-  await tool("Ring");
-  await click(87, 227);
-  await tool("Benzene");
-  await click(228, 669);
+  for (const [name, center] of [["Ring", [87, 227]], ["Benzene", [228, 669]]]) {
+    if (hasTouch) {
+      await chooseDrawingTool(tools, name, "tap");
+      await page.touchscreen.tap(...await point(center));
+    } else {
+      await tool(name);
+      await click(...center);
+    }
+  }
   await countBonds(12);
   const original = await lineGeometry(canvas);
   const layer = canvas.locator("[data-canvas-layer]");
@@ -17216,23 +17221,52 @@ async function drawArrowToOffscreenProduct(t, style) {
   const panning = status.getByText("Panning at canvas edge", { exact: true });
   const linked = status.getByText("Reaction step linked", { exact: true });
   const product = canvas.locator('[data-arrow-participant="product"]');
-  const save = format => saveChainFixture(page, tools, `${style.split(" ")[0].toLowerCase()}-arrow-edge-link`, format);
+  const save = format => saveChainFixture(page, tools, `${hasTouch ? "touch" : style.split(" ")[0].toLowerCase()}-arrow-edge-link`, format);
   const identity = "C1CCCCC1>>c1ccccc1";
 
   await page.setViewportSize({ width: 360, height: 555 });
   await arrowStyle(tools, style);
-  await page.mouse.move(...await center(0));
-  await page.mouse.down();
-  await page.locator("footer[data-captured]").waitFor({ state: "attached" });
-  const bounds = await canvas.boundingBox();
-  const bottom = bounds.y + bounds.height;
-  assert.ok((await center(1))[1] > bottom + 70);
-  await page.mouse.move((await center(1))[0], bottom - 2, { steps: 5 });
-  await panning.waitFor();
+  const cdp = hasTouch ? await page.context().newCDPSession(page) : null;
+  const touch = (type, ...positions) => cdp.send("Input.dispatchTouchEvent", {
+    type, touchPoints: positions.map(([x, y], id) => ({ x, y, id })),
+  });
+  const reachEdge = async () => {
+    if (hasTouch) await touch("touchStart", await center(0));
+    else {
+      await page.mouse.move(...await center(0));
+      await page.mouse.down();
+    }
+    await page.locator("footer[data-captured]").waitFor({ state: "attached" });
+    const bounds = await canvas.boundingBox();
+    const bottom = bounds.y + bounds.height;
+    const [x, y] = await center(1);
+    assert.ok(y > bottom + 70);
+    const end = [x, bottom - 2];
+    if (hasTouch) await touch("touchMove", end);
+    else await page.mouse.move(...end, { steps: 5 });
+    await panning.waitFor();
+    return { bottom, end };
+  };
+  if (hasTouch) {
+    const { end } = await reachEdge();
+    const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+    await shafts.first().waitFor({ state: "attached" });
+    await touch("touchStart", end, await point([118, 240]));
+    await panning.waitFor({ state: "detached" });
+    await shafts.first().waitFor({ state: "detached" });
+    const cancelled = await layer.getAttribute("transform");
+    await touch("touchEnd");
+    await page.locator("footer[data-captured]").waitFor({ state: "detached" });
+    assert.equal(await layer.getAttribute("transform"), cancelled);
+    assert.deepEqual(await lineGeometry(canvas), original);
+  }
+
+  const { bottom } = await reachEdge();
   await panning.waitFor({ state: "detached" });
   const preview = await product.boundingBox();
   assert.ok(preview && preview.y + preview.height < bottom - 4, `${style} reveals the picked product`);
-  await page.mouse.up();
+  if (hasTouch) await touch("touchEnd");
+  else await page.mouse.up();
   await linked.waitFor();
   assert.deepEqual(await lineGeometry(canvas), original);
   assert.equal((await save("smiles")).buffer.toString().trim(), identity);
@@ -17255,6 +17289,10 @@ async function drawArrowToOffscreenProduct(t, style) {
 
 test("draw a straight arrow to the product revealed by edge panning", t => drawArrowToOffscreenProduct(t, "Straight arrow"));
 test("draw a curved arrow to the product revealed by edge panning", t => drawArrowToOffscreenProduct(t, "Curved arrow"));
+test("draw a reaction arrow to an offscreen product with one finger", async t => {
+  if (process.env.MOLSKETCH_BROWSER_ENGINE === "webkit") return t.skip("Touch injection uses Chromium CDP");
+  await drawArrowToOffscreenProduct(t, "Straight arrow", true);
+});
 
 test("fuse a ring and a template onto a reaction product below the canvas edge", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {

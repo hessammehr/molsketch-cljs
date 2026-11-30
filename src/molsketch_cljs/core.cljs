@@ -5369,8 +5369,10 @@
               (let [state @app-state
                     samples (when (or (= :pending (get-in state [:touch :mode]))
                                       (editor/traces-pointer-path? (:gesture state)))
-                              (events/coalesced-svg-points canvas event))]
-                (swap! app-state touch/move id position mods samples))
+                              (events/coalesced-svg-points canvas event))
+                    {:keys [mode points]} (:touch (swap! app-state touch/move id position mods samples))]
+                (when (and (= :drawing mode) (contains? points id))
+                  (track-edge-pan! session canvas id)))
               (swap! app-state touch/release id position mods)))))
       (let [{:keys [touch gesture] :as state} @app-state
             owner? (and gesture (= id (:pointer-id gesture)))

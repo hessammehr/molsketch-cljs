@@ -1473,6 +1473,28 @@
     (is (not= (e/document panned) (e/document moved)))
     (is (= base (e/document (e/undo accepted))))))
 
+(deftest only-a-single-drawing-touch-pans-at-the-edge
+  (let [initial (-> (e/create m/blank)
+                    (assoc :view {:x 0 :y 0 :zoom 1} :size [100 100])
+                    e/arm-chain)
+        pressed (touch/press initial 1 [15 50] {})
+        dragged (touch/move pressed 1 [99 50] {})
+        panned (e/pan-drag-at-edge dragged [60 0])
+        committed (touch/release panned 1 [99 50] {})
+        navigating (touch/press panned 2 [45 35] {})
+        ended (-> navigating (touch/release 1 [99 50] {}) (touch/release 2 [45 35] {}))]
+    (is (nil? (e/drag-edge-direction pressed)))
+    (is (pos? (first (e/drag-edge-direction dragged))))
+    (is (> (count (:bonds (e/document panned))) (count (:bonds (e/document dragged)))))
+    (is (= (e/document panned) (e/document committed)))
+    (is (= m/blank (e/document (e/undo committed))))
+    (is (nil? (e/drag-edge-direction committed)))
+    (is (= :navigate (get-in navigating [:touch :mode])))
+    (is (nil? (e/drag-edge-direction navigating)))
+    (is (= (:view panned) (:view navigating) (:view ended)))
+    (is (= m/blank (e/document navigating) (e/document ended)))
+    (is (identical? (:history initial) (:history ended)))))
+
 (deftest fitted-view-centres-the-drawing-in-the-real-viewport
   (let [{:keys [x y zoom]} (e/fitted-view [10 20 610 1020] [900 740])]
     (is (= 0.66 zoom))

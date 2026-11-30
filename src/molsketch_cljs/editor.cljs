@@ -4624,7 +4624,7 @@
 (defn drag-edge-direction [{:keys [gesture view size pointer-offset pointer-modifiers touch] :as state}]
   (let [{:keys [pointer-id mode start last drag-pan handle grip target base edge-pan bridge-start bridge-result]} gesture
         attachment-drag? (#{:ring :template} mode)]
-    (when (and pointer-id (not (or touch drag-pan))
+    (when (and (if touch (= :drawing (:mode touch)) (some? pointer-id)) (not drag-pan)
                (or (#{:move :chain :ring :template :bridge :arrow :shape :box :lasso :reaction-map} mode)
                    (and (= :arrow-handle mode) (#{:from :to} (second handle)))
                    (and (= :transform mode) (#{:scale :resize-shape} (:operation grip)))
