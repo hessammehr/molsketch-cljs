@@ -32348,6 +32348,32 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await brackets.nth(3).waitFor();
   assert.deepEqual(await brackets.evaluateAll(shapes => shapes.map(el => el.getAttribute("data-repeat-bracket"))),
     ["square", "square", "round", "round"]);
+  const chemistryBeforeRemoval = await lineGeometry(canvas);
+  const area = await canvas.boundingBox();
+  const deselect = async () => {
+    await page.mouse.click(area.x + area.width - 8, area.y + area.height - 8);
+    await page.getByRole("toolbar", { name: "Selection actions", exact: true }).waitFor({ state: "detached" });
+  };
+  await deselect();
+  await pickInterior(4, 5);
+  await selectionAction(page, "Edit repeat unit").waitFor();
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await page.keyboard.up("Shift");
+  await selectionAction(page, "Edit repeat unit").waitFor({ state: "detached" });
+  assert.equal(await selectionAction(page, "Remove repeat unit").count(), 0);
+
+  await deselect();
+  await pickInterior(4, 5);
+  await selectionAction(page, "Remove repeat unit").click();
+  await page.getByRole("status").getByText("Repeat unit removed", { exact: true }).waitFor();
+  assert.equal(await brackets.count(), 2);
+  await canvas.getByText("n", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), chemistryBeforeRemoval);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await brackets.nth(3).waitFor();
+
   const labelBox = await canvas.getByText("m", { exact: true }).evaluate(el => {
     const { x, y, width, height } = el.closest("text").getBBox();
     return { left: x, top: y, right: x + width, bottom: y + height };
@@ -32374,7 +32400,6 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await inspector.getByRole("alert").getByText("Enter a repeat label").waitFor();
   await label.press("Enter");
   await label.fill("p");
-  const area = await canvas.boundingBox();
   await page.mouse.click(area.x + area.width - 8, area.y + area.height - 8);
   await inspector.waitFor({ state: "detached" });
   await canvas.getByText("p", { exact: true }).waitFor();

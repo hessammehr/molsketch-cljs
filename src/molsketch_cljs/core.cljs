@@ -5689,9 +5689,10 @@
         bracket-ids (seq (brackets/annotation-targets document chosen-objects))
         repeat-mode (when selecting? (repeat-units/selection-mode document selected))
         remove-repeat? (and (= :edit repeat-mode)
-                            (every? #(and (= :objects (first %))
-                                          (seq (:bracket-peers (get-in document %))))
-                                    selected))
+                            (or (every? (comp #{:nodes :bonds} first) selection)
+                                (every? #(and (= :objects (first %))
+                                              (seq (:bracket-peers (get-in document %))))
+                                        selection)))
         arrange? (and selecting? (seq selected))
         colour-items (when arrange? (not-empty (selection-colour-items document selection)))
         partial-colour? (and colour-items (not (every? colour-items selection)))
@@ -5732,7 +5733,7 @@
             [canvas-width canvas-height] (:size state)
             labelled-limit 326
             edit-count (+ (count edits) (if remove-repeat? 1 0))
-            estimated-width (+ 26 (* 82 edit-count) (if condition? 36 0)
+            estimated-width (+ 26 (* 82 (count edits)) (if remove-repeat? 124 0) (if condition? 36 0)
                                (if arrange? 74 0) (if colour-items 74 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
                                (if (seq inspection-atoms) 54 0)
@@ -5875,7 +5876,7 @@
                [typography-menu session nil (menu-style 198 46 false) text-counts]]
               :else [selection-edit session label text icon action shortcut]))
           (when remove-repeat?
-            [toolbar-button session [:<> (tool-icons/icon :trash) [:span.selection-action-label "Remove"]]
+            [toolbar-button session [:<> (tool-icons/icon :trash) [:span.selection-action-label "Remove brackets"]]
              nil false editor/remove-repeat
              {:description "Remove repeat unit" :title "Remove repeat brackets and keep the atoms and bonds"}])
           (when reaction-commands
