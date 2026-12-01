@@ -610,22 +610,34 @@
   ([document id toward width margin]
    (clipped-label document id toward width margin false)))
 
-(defn- clear-shifted-label [document id origin toward endpoint width margin]
-  ;; Keep the common trim plane unless the shifted stroke needs extra room.
+(defn- clear-multiple-label [document id origin toward endpoint width margin axial?]
   (if (seq (atom-runs document id))
     (let [{:keys [attachment-shift style anchor runs pos] :as layout} (label-layout document id)
           [dx dy :as direction] (v/displacement origin toward)
           axis (v/normalize direction 1)
           angle (js/Math.atan2 dy dx)
-          required (if attachment-shift
-                     ;; The trim plane already supplies the margin measured
-                     ;; between the strokes. Check each stroke against the
-                     ;; displayed ink, without adding a second margin there.
+          required (if (or axial? attachment-shift)
+                     ;; The common trim plane supplies the margin. Check the
+                     ;; stroke's full width against the displayed ink as well.
                      (typography/stroke-label-clearance style {:text-anchor anchor} runs pos origin angle 0 width)
                      (label-trim layout origin angle width margin typography/stroke-label-clearance))]
       (if (> required (+ (v/inner-product axis (v/displacement origin endpoint)) 1e-8))
         (v/translate origin (v/scale axis required))
         endpoint))
+    endpoint))
+
+(defn- triple-label-end [document id origin toward endpoint normal spacing width margin]
+  (if (seq (atom-runs document id))
+    ;; All three strokes stop at the first plane that clears the label.
+    (let [axis (v/normalize (v/displacement origin toward) 1)
+          distance (fn [offset]
+                     (let [shift (v/scale normal offset)
+                           from (v/translate origin shift)
+                           along (v/translate toward shift)
+                           cap (v/translate endpoint shift)
+                           clear (clear-multiple-label document id from along cap width margin (zero? offset))]
+                       (v/inner-product axis (v/displacement from clear))))]
+      (v/translate origin (v/scale axis (max (distance (- spacing)) (distance 0) (distance spacing)))))
     endpoint))
 
 (defonce ^:private visible-axis-cache (js/WeakMap.))
@@ -1599,9 +1611,17 @@
                    (stereo-bond document b visible s attrs)
                    (and (= 1 order) (= :wavy display))
                    (wavy-bond document b visible s attrs)))
-        [p q :as axis] (or (:axis shaped) visible [pa pa])
-        direction (v/normalize (v/displacement p q) 1)
+        [start end :as visible-axis] (or (:axis shaped) visible [pa pa])
+        direction (v/normalize (v/displacement start end) 1)
         [dx dy] direction normal [(- dy) dx]
+        triple-gap (when (and (= order 3) visible (nil? shaped)) (bond-separation document b))
+        [p q :as axis] (if triple-gap
+                         (let [from (triple-label-end document a pa pz start normal triple-gap width margin)
+                               to (triple-label-end document z pz pa end normal triple-gap width margin)]
+                           (if (pos? (v/inner-product direction (v/displacement from to)))
+                             [from to]
+                             [from from]))
+                         visible-axis)
         shift #(v/translate %1 (v/scale normal %2))]
     (with-meta
       [:g {:data-bond id}
@@ -1620,13 +1640,13 @@
                     end (shift q (- offset))
                     from (crossed-bond-end p start end start-joins color)
                     to (crossed-bond-end q end start end-joins color)
-                    from (clear-shifted-label document a start end from width margin)
-                    to (clear-shifted-label document z end start to width margin)]
+                    from (clear-multiple-label document a start end from width margin false)
+                    to (clear-multiple-label document z end start to width margin false)]
                 (when (pos? (v/inner-product direction (v/displacement from to)))
                   (with-meta (line from to attrs) {:key i}))))
             [offset (- offset)]))
          :else
-         (let [spacing (bond-separation document b)
+         (let [spacing (or triple-gap (bond-separation document b))
                side (if (#{1.5 2} order) (double-side document b) 0)
                offset-double? (and (= 2 order) (not (zero? side)))
                centred? (and (= order 2) (zero? side) (= display :solid))
@@ -1652,11 +1672,11 @@
                     from (shift (v/translate p (v/scale direction start-inset)) offset)
                     to (shift (v/translate q (v/scale direction (- end-inset))) offset)
                     start (shift pa offset) end (shift pz offset)
-                    from (if (or (not (zero? offset)) (and offset-double? (:attachment-shift (label-layout document a))))
-                           (clear-shifted-label document a start end from stroke-width margin)
+                    from (if (#{1.5 2} order)
+                           (clear-multiple-label document a start end from stroke-width margin (zero? offset))
                            from)
-                    to (if (or (not (zero? offset)) (and offset-double? (:attachment-shift (label-layout document z))))
-                         (clear-shifted-label document z end start to stroke-width margin)
+                    to (if (#{1.5 2} order)
+                         (clear-multiple-label document z end start to stroke-width margin (zero? offset))
                          to)]
                 (when (pos? (v/inner-product direction (v/displacement from to)))
                   (let [ink (cond-> (assoc attrs :stroke-width stroke-width)

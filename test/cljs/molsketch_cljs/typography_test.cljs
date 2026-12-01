@@ -557,10 +557,48 @@
           (is (>= (+ start 1e-6) ink) (str "The stroke overlaps the isotope at " angle "° and " spacing " pt"))
           (is (> (v/inner-product [x2 y2] direction) start)))))))
 
+(deftest axial-strokes-of-multiple-bonds-clear-visible-label-ink
+  (doseq [[label order side angle width margin]
+          [[{:elem :N :isotope 15} 3 0 175 0.91 0.3]
+           [{:elem :N :isotope 15} 3 0 170 3.5 1.6]
+           [{:elem :O :isotope 18} 1.5 0 230 0.91 0.3]
+           [{:elem :C :label "N3SiMe" :label-runs [{:text "N"} {:text "3" :face 32} {:text "SiMe"}]}
+            2 1 315 0.91 0.3]]]
+    (let [theta (* angle (/ js/Math.PI 180))
+          direction [(js/Math.cos theta) (js/Math.sin theta)]
+          normal [(- (second direction)) (first direction)]
+          document (-> (assoc m/blank :nodes {1 (assoc label :pos [0 0]) 2 {:pos (v/scale direction 30)}})
+                       (m/connect 1 2 {:order order :double-side side
+                                       :style {:bond-spacing-abs 3.6 :line-width width :margin margin}}))
+          strokes (mapv second (drawing/bond-primitives (drawing/bond document 3)))
+          {:keys [style pos runs anchor]} (drawing/label-layout document 1)
+          offsets (sort (map #(v/inner-product [(:x1 %) (:y1 %)] normal) strokes))]
+      (is (= (if (= order 3) 3 2) (count strokes)))
+      (is (every? #(near? % 3.6) (map - (next offsets) offsets)))
+      (when (= order 3)
+        (is (every? #(near? % (v/inner-product [(:x1 (first strokes)) (:y1 (first strokes))] direction))
+                    (map #(v/inner-product [(:x1 %) (:y1 %)] direction) strokes))))
+      (doseq [{:keys [x1 y1 stroke-width]} strokes]
+        (is (< (typography/stroke-label-clearance style {:text-anchor anchor} runs pos [x1 y1] theta 0 stroke-width) 1e-6)
+            (str label " with order " order " at " angle " degrees"))))))
+
 (defn- native-bond-polygons [svg]
   (for [{:keys [name attrs]} (:children (xml/element-tree (.-documentElement svg))) :when (= "path" name)]
     (mapv (fn [[x y]] [(* 0.05 (js/parseFloat x)) (* 0.05 (js/parseFloat y))])
           (partition 2 (re-seq #"-?[0-9]+(?:\.[0-9]+)?" (attrs "d"))))))
+
+(deftest terminal-nitrile-strokes-match-the-shared-native-trim
+  (let [name "tight-isotope-nitrile"
+        document (cdxml/read (fs/readFileSync (str "test/fixtures/transfer/" name ".cdxml") "utf8"))
+        native (xml/parse (fs/readFileSync (str "test/fixtures/native/" name ".svg") "utf8"))
+        outline-length (fn [[a b c d]]
+                         (v/distance (v/scale (v/translate a b) 0.5) (v/scale (v/translate c d) 0.5)))
+        native-lengths (map outline-length (rest (native-bond-polygons native)))
+        strokes (map second (drawing/bond-primitives (drawing/bond document 5)))
+        lengths (map (fn [{:keys [x1 y1 x2 y2]}] (v/distance [x1 y1] [x2 y2])) strokes)]
+    (is (= 3 (count native-lengths) (count lengths)))
+    (is (every? #(near? (first lengths) %) lengths))
+    (is (every? #(< (abs %) 0.4) (map - lengths native-lengths)))))
 
 (deftest underlines-contribute-ink-to-single-and-parallel-bond-clearance
   (let [name "underlined-label-clearance"

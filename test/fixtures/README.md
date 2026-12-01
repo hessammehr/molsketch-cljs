@@ -10,6 +10,8 @@ The partial aromatic fusion control uses the atom and bond records of a ChemDraw
 
 Coverage includes twelve label directions; OH/NH2/Cl attachment; isotope, charge, radical and explicit-H labels; Helvetica/Arial typography; styled and multiline captions; bond orders and stereo displays; E/Z isomers; aromatic, fused, spiro and bridged rings; crowded polyols and a steroid framework; disconnected ions; compact and large styles; and several arrow families.
 
+The tight isotope nitrile comes from a standalone drawing with a 0.3 pt label margin. Its expected SVG records three equal terminal strokes that clear the isotope. The ChemDraw 18 SVG from the browser CDX gives an independent terminal trim comparison.
+
 The alkene edit matrix starts with fifteen acyclic single bonds and zero to four substituents. Each target was changed with the pointer and 2 in ChemDraw 18, then saved as CDXML and SVG. The standalone walkthrough makes the same edits with the Double bond tool. The fully substituted examples check the continuous axial stroke and inset against the native SVG. The straight chains preserve the continuous backbone in Molsketch.
 
 The cyclohexanone oxime fixture starts with one previewed bond on blank canvas. The walkthrough attaches the ring, copies the whole molecule twice, edits the products and links the arrows. Its expected render records the shared ketone and the two condition sides. The browser checks the 22 bonds and both reaction SMILES after editable SVG, CDX and CDXML reopens.

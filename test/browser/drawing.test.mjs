@@ -29922,7 +29922,10 @@ test("keep both strokes of a tilted isotope-labelled double through editing and 
     return [p.x, p.y];
   });
   async function checkPlacementShortcuts() {
-    await page.mouse.click(...await target());
+    const point = await target();
+    await page.mouse.move(...point);
+    await canvas.locator(`[data-bond-highlight="${id}"]`).waitFor({ state: "attached" });
+    await page.mouse.click(...point);
     await selectionAction(page, "Bond formatting").waitFor();
     await page.mouse.move(500, 450);
     const baselines = [];
@@ -30021,6 +30024,104 @@ test("make room for both strokes when adding a wide terminal isotope label", asy
     const [main, inset] = (await lineGeometry(canvas)).slice(-2);
     near(Math.abs(main[1] - inset[1]), gap, 0.005);
     [main, inset].forEach((stroke, index) => near(bondLength(stroke), bondLength(preview[index]), 0.035));
+  }
+});
+
+test("keep the centre of a tight nitrile clear of the isotope label", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([300, 345], [266, 365]);
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tools.locator(".bond-picker").getByRole("button", { name: /^Triple/ }).click();
+  await page.keyboard.down("Alt");
+  await drag([300, 345], [374.71, 338.46]);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  const bond = canvas.locator("[data-bond]").nth(1);
+  const id = await bond.getAttribute("data-bond");
+  const strokes = () => lineGeometry(canvas, [id]);
+  await tool("Select");
+  await page.mouse.move(...await lineEnd(canvas, 2, 2));
+  await canvas.press("t");
+  const atomEdit = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const input = atomEdit.getByRole("textbox", { name: "Atom or label" });
+  await input.fill("15N");
+  await input.press("Enter");
+  await atomEdit.waitFor({ state: "detached" });
+  const label = canvas.getByText("15N", { exact: true });
+  await label.waitFor();
+  await tool("Select");
+
+  const labelOverlap = () => bond.evaluate(async group => {
+    const label = [...group.closest("svg").querySelectorAll("text")].find(text => text.textContent === "15N");
+    const bounds = label.getBBox(), scale = 20;
+    const width = Math.ceil(scale * (bounds.width + 2)), height = Math.ceil(scale * (bounds.height + 2));
+    const view = [bounds.x - 1, bounds.y - 1, width / scale, height / scale].join(" ");
+    const alpha = async markup => {
+      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height +
+        '" viewBox="' + view + '">' + markup + '</svg>';
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      await image.decode();
+      const surface = document.createElement("canvas");
+      surface.width = width;
+      surface.height = height;
+      const context = surface.getContext("2d");
+      context.drawImage(image, 0, 0);
+      return context.getImageData(0, 0, width, height).data;
+    };
+    const [letters, bond] = await Promise.all([alpha(label.outerHTML), alpha(group.outerHTML)]);
+    let overlap = 0;
+    for (let i = 3; i < letters.length; i += 4) {
+      if (letters[i] > 215 && bond[i] > 215) overlap++;
+    }
+    return overlap;
+  });
+  const original = await strokes();
+  assert.equal(original.length, 3);
+  const middle = await bond.locator("line").nth(1).evaluate(line => {
+    const mid = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [mid.x, mid.y];
+  });
+  await page.mouse.click(...middle);
+  await selectionAction(page, "Bond formatting").click();
+  const editor = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  await openBondSettings(editor);
+  await editor.getByText("Dimensions", { exact: true }).click();
+  await editor.getByLabel("Label margin (pt)", { exact: true }).fill("0.3");
+  await page.waitForFunction(([id, x]) =>
+    document.querySelectorAll('svg.canvas [data-bond="' + id + '"] line')[1]?.x2.baseVal.value !== x,
+    [id, original[1][2]]);
+  const tight = await strokes();
+  assert.equal(tight.length, 3);
+  const offsets = lines => {
+    const [a, b, c, d] = lines[1], length = bondLength(lines[1]);
+    return lines.map(line => ((c - a) * (line[1] - b) - (d - b) * (line[0] - a)) / length);
+  };
+  offsets(tight).forEach((offset, index) => near(offset, offsets(original)[index], 0.00001));
+  tight.forEach(stroke => near(bondLength(stroke), bondLength(tight[1]), 0.00001));
+  await screenshot(page, "tight-nitrile-centre-stroke.png");
+  assert.equal(await labelOverlap(), 0, "the painted strokes clear the isotope glyphs");
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  assert.deepEqual(await strokes(), tight);
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await strokes(), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await strokes(), tight);
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "tight-nitrile", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await label.waitFor();
+    assert.equal(await labelOverlap(), 0);
+    (await strokes()).flat().forEach((value, index) => near(value, tight.flat()[index], 0.017));
   }
 });
 
