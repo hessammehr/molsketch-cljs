@@ -100,14 +100,36 @@
           :bracket remove-repeat?
           (not (m/layerable-artwork? object))))))
 
-(defn overlap-at-pointer? [{:keys [hover tool pointer-modifiers] :as state}]
-  (when (and hover (#{:select :lasso} tool)
+(defn- targets-with-ring [state document point targets]
+  (if-not point
+    targets
+    (let [face (:face (editor/ring-interior-at state point (first targets)))
+          artwork (filter #(m/layerable-artwork? (get-in document %)) targets)
+          painted (when (seq artwork) (:face (ring-fills/painted-shape-at document point)))
+          overlapping (when painted
+                        (filter #(selection/selected-object-ink-at document point #{%}) artwork))]
+      (cond
+        (and face (seq overlapping)) (into [[:ring-face face]] overlapping)
+        face [[:ring-face face]]
+        (seq overlapping) (conj targets [:ring-face painted])
+        :else targets))))
+
+(defn ring-overlap-pair? [targets]
+  (and (= 2 (count targets)) (some #(= :ring-face (first %)) targets)))
+
+(defn overlap-at-pointer? [{:keys [hover ring-interior-hover tool pointer-modifiers] :as state}]
+  (when (and (or hover (:colour ring-interior-hover)) (#{:select :lasso} tool)
              (not-any? state [:item-menu :touch :symbol-hover :space])
              (not (:pan pointer-modifiers))
              (not (editor/editing? state)))
     (when-let [point (editor/pointer-position state)]
-      (and (nil? (editor/ring-interior-at state point hover))
-           (boolean (next (editor/targets-at state point hover)))))))
+      (boolean (next (targets-with-ring state (editor/document state) point
+                                        (editor/targets-at state point hover)))))))
+
+(defn- target-details [state document target]
+  {:target target
+   :remove-repeat? (pointed-repeat-removal? state document target)
+   :branch-preview-box (branch-preview-box document target)})
 
 (defn open! [state targets point & [allow-overlap?]]
   (when (and (not (#{:bridge :template} (:tool @state)))
@@ -118,21 +140,18 @@
       (if-let [mark (when point (editor/atom-mark-at snapshot point))]
         (do (swap! state assoc :item-menu {:atom-mark mark :anchor (:pos mark)}) true)
         (let [document (editor/document snapshot)
-              targets (filterv #(get-in document %) targets)
-              pointed (first targets)
-              ring (when point
-                     (:face (editor/ring-interior-at snapshot point pointed)))
-              ring-scopes (when ring (editor/ring-selection-scopes document ring))
-              target (when-not ring pointed)
-              remove-repeat? (when target (pointed-repeat-removal? snapshot document target))]
-          (when (or (and ring (ring-actions? snapshot document ring ring-scopes))
-                    (and target (pointed-actions? snapshot document target targets remove-repeat?)))
+              targets (targets-with-ring snapshot document point (filterv #(get-in document %) targets))
+              [kind id :as target] (first targets)
+              details (when target (target-details snapshot document target))]
+          (when (and target
+                     (or (next targets)
+                         (if (= :ring-face kind)
+                           (ring-actions? snapshot document id (editor/ring-selection-scopes document id))
+                           (pointed-actions? snapshot document target targets (:remove-repeat? details)))))
             (when-let [anchor (or point (target-position document target))]
-              (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring
-                                            :ring-scopes ring-scopes :remove-repeat? remove-repeat?
-                                            :allow-overlap? allow-overlap?
-                                            :crossings (when target (nearby-crossings document targets point (:view snapshot)))
-                                            :anchor anchor :branch-preview-box (branch-preview-box document target)})
+              (swap! state assoc :item-menu
+                     (assoc details :targets targets :anchor anchor :allow-overlap? allow-overlap?
+                            :crossings (nearby-crossings document targets point (:view snapshot))))
               true)))))))
 
 (defn open-keyboard! [state allow-overlap?]
@@ -142,7 +161,7 @@
         point (editor/pointer-position snapshot)]
     (cond
       (:atom mark) (open! state [] (:pos mark) allow-overlap?)
-      (and point (or (nil? target) (= target (:hover snapshot))))
+      (and point (or (nil? target) (= target (:hover snapshot)) (:ring-interior-hover snapshot)))
       (open! state (editor/targets-at snapshot point) point allow-overlap?)
       target (open! state [target] nil allow-overlap?))))
 
@@ -255,7 +274,7 @@
       (.preventDefault event)
       button (do (.preventDefault event)
                  (when-not (.-repeat event) (.click button)))
-      (and (or mark target) plain? (#{"Delete" "Backspace"} key))
+      (and (or mark (#{:nodes :bonds :objects} (first target))) plain? (#{"Delete" "Backspace"} key))
       (do (.preventDefault event)
           (when-not (or (.-repeat event) (get-in @app-state [:item-menu :selection-preview]))
             (choose! session nil
@@ -306,6 +325,14 @@
                 :else (.focus (or first-button menu) #js {:preventScroll true})))))
    :on-key-down #(key-down! session %)
    :on-key-up #(allow-overlap! app-state %)
+   :on-pointer-down-capture (fn [_]
+                              (when (get-in @app-state [:item-menu :awaiting-press?])
+                                (swap! app-state update :item-menu dissoc :awaiting-press?)))
+   :on-click-capture (fn [event]
+                       ;; A long-press can release through a button that was not present on pointerdown.
+                       (when (and (pos? (.-detail event)) (get-in @app-state [:item-menu :awaiting-press?]))
+                         (.preventDefault event)
+                         (.stopPropagation event)))
    :on-mouse-down (fn [event]
                     (when (= 0 (.-button event))
                       (when-let [button (.closest (.-target event) "button")]
@@ -601,6 +628,7 @@
   (case kind
     :nodes :atom
     :bonds :bond
+    :ring-face :ring
     (get-in document (conj item :kind))))
 
 (defn- atom-symbol [document id]
@@ -611,6 +639,7 @@
   (let [entity (get-in document item)]
     (case kind
       :nodes (str (atom-symbol document id) " atom")
+      :ring-face (if (get-in document [:ring-fills id]) "Filled ring" "Ring")
       :bonds (let [[a b] (m/ends entity)
                    style (cond
                            (m/wedged-atom entity) "Stereobond"
@@ -655,15 +684,19 @@
 (defn- target-choices [app-state document {:keys [target targets]}]
   (let [preview! (fn [item] (swap! app-state #(cond-> % (:item-menu %) (assoc-in [:item-menu :preview] item))))]
     [:div.item-targets {:role "group" :aria-label "Items at the pointer"
+                        :data-ring-overlap (when (ring-overlap-pair? targets) true)
                         :on-pointer-leave #(preview! nil)}
      (for [item targets
            :let [label (target-label document item)]]
        ^{:key item}
        [:button {:type "button" :role "menuitemradio" :aria-checked (= target item) :title label
-                 :data-target-id (second item) :auto-focus (= item (first targets))
+                 :data-target-id (when-not (= :ring-face (first item)) (second item))
+                 :auto-focus (= item (first targets))
                  :on-focus #(preview! item) :on-blur #(preview! nil)
                  :on-pointer-enter #(preview! item)
-                 :on-click #(swap! app-state update :item-menu assoc :target item :preview item)}
+                 :on-click #(swap! app-state (fn [state]
+                                               (update state :item-menu merge
+                                                       (target-details state document item) {:preview item})))}
         (bond-direction document item)
         [:span label]])]))
 
@@ -673,11 +706,11 @@
              :on-click #(choose! session nil (fn [] (swap! app-state editor/edit-reaction-caption reaction-caption point)) true)}
     "Edit condition…"]])
 
-(defn panel [{:keys [app-state] :as session} {:keys [target targets ring ring-scopes crossings section remove-repeat?] :as menu}
+(defn panel [{:keys [app-state] :as session} {:keys [target targets crossings section remove-repeat?] :as menu}
              branch-preview!]
   (let [{:keys [selection] :as state} @app-state
         document (editor/document state)
-        kind (if ring :ring (item-kind document target))
+        kind (item-kind document target)
         [_ id] target
         multiple? (boolean (next targets))
         plus-link-count (when (and (= :objects (first target)) (reactions/plus-sign? (get-in document target)))
@@ -688,7 +721,7 @@
         context (case kind (:atom :bond :arrow :text) kind :ring :bond :bracket :text nil)]
     [:div.item-menu (menu-attrs session (get section-labels section label) context menu)
      (when (and (not section) multiple?) [target-choices app-state document menu])
-     (when (and (not section) target (not= :arrow kind)
+     (when (and (not section) target (not (#{:arrow :ring} kind))
                 (select-item? state target targets))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/select-item target)) false)}
@@ -704,8 +737,8 @@
                             :on-click #(choose! session nil (fn [] (swap! app-state editor/remove-repeat #{target})) false)}
                    "Remove repeat unit"])
        :ring [:<>
-              [ring-selection-actions session document ring-scopes selection]
-              [molecule-actions session document [:nodes (first ring)]]]
+              [ring-selection-actions session document (editor/ring-selection-scopes document id) selection]
+              [molecule-actions session document [:nodes (first id)]]]
        :text [:<>
               [reaction-selection-actions session document target]
               (when-let [link (reaction-geometry/linked-caption document id)]

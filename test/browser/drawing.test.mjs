@@ -2218,7 +2218,7 @@ test("send a selected graphic behind chemistry from Arrange by touch", async t =
 });
 
 test("send a backdrop behind a filled fused ring and reopen its layer", async t => {
-  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { hasTouch: true });
   await tool("Benzene");
   await click(400, 350);
   await tool("5-ring");
@@ -2256,6 +2256,20 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   const paintedHover = canvas.locator("[data-ring-interior-hover]");
   await page.mouse.move(...await point([400, 350]));
   assert.equal(await paintedHover.count(), 0);
+  const ringPoint = await point([400, 350]);
+  const selectedActions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const filledFace = page.getByRole("menuitemradio", { name: "Filled ring", exact: true });
+  const graphicChoice = page.getByRole("menuitemradio", { name: "SVG artwork", exact: true });
+  await page.mouse.click(...ringPoint, { button: "right" });
+  await graphicChoice.waitFor();
+  assert.equal(await graphicChoice.getAttribute("aria-checked"), "true", "the visible graphic has priority");
+  await filledFace.click();
+  await canvas.locator('[data-menu-target="ring-face"] polygon').waitFor();
+  await screenshot(page, "ring-behind-graphic-context.png");
+  await page.getByRole("menuitem", { name: "Select ring", exact: true }).click();
+  await selectedActions.getByRole("button", { name: "Ring fill", exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await click(900, 480);
 
   const junction = await canvas.locator("[data-bond] line").first().evaluate(line => {
     const p = line.getPointAtLength(0).matrixTransform(line.getScreenCTM());
@@ -2301,6 +2315,16 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
   await rearMenu.waitFor({ state: "detached" });
   await page.mouse.move(...await point([400, 350]));
   await paintedHover.waitFor();
+  await page.getByRole("status").getByText("Right-click to pick overlapping items", { exact: true }).waitFor();
+  await canvas.press("Shift+F10");
+  await filledFace.waitFor();
+  assert.equal(await filledFace.getAttribute("aria-checked"), "true", "the visible fill has priority");
+  await graphicChoice.focus();
+  await canvas.locator("[data-menu-preview] [data-artwork-highlight]").waitFor();
+  await graphicChoice.press("Enter");
+  await page.getByRole("menuitem", { name: "Select this graphic", exact: true }).click();
+  await selectedActions.getByRole("button", { name: "Size artwork", exact: true }).waitFor();
+  assert.equal(await panel.getAttribute("transform"), initialPanel);
   await canvas.press("ControlOrMeta+z");
   await checkLayer(false);
   await canvas.press("ControlOrMeta+Shift+z");
@@ -2377,6 +2401,38 @@ test("send a backdrop behind a filled fused ring and reopen its layer", async t 
     await checkLayer(true, selector);
     await canvas.locator('g[data-group-id]').filter({ has: page.locator(selector) })
       .locator("[data-ring-fill]").waitFor();
+    if (format === "svg") {
+      await page.setViewportSize({ width: 280, height: 184 });
+      await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+      await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).tap();
+      const [x, y] = await canvas.locator("[data-ring-fill]").evaluate(polygon => {
+        const points = [...polygon.points];
+        const mean = key => points.reduce((sum, p) => sum + p[key], 0) / points.length;
+        const centre = new DOMPoint(mean("x"), mean("y")).matrixTransform(polygon.getScreenCTM());
+        return [centre.x, centre.y];
+      });
+      if (browser.browserType().name() === "chromium") {
+        const client = await page.context().newCDPSession(page);
+        await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        await filledFace.waitFor();
+        await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      } else await page.mouse.click(x, y, { button: "right" });
+      assert.equal(await filledFace.getAttribute("aria-checked"), "true");
+      const visible = button => button.evaluate(node => {
+        const button = node.getBoundingClientRect(), menu = node.closest("[role=menu]").getBoundingClientRect();
+        return button.top >= menu.top && button.bottom <= menu.bottom &&
+          node.contains(document.elementFromPoint(button.x + button.width / 2, button.y + button.height / 2));
+      });
+      assert.ok(await visible(filledFace) && await visible(graphicChoice), "both overlap targets are reachable without scrolling");
+      await screenshot(page, "graphic-behind-ring-short-pane.png");
+      await graphicChoice.tap();
+      const selectGraphic = page.getByRole("menuitem", { name: "Select this graphic", exact: true });
+      assert.ok(await visible(selectGraphic), "the target action is reachable without scrolling");
+      await selectGraphic.tap();
+      await selectedActions.getByRole("button", { name: "Size artwork", exact: true }).waitFor();
+      await page.setViewportSize({ width: 1280, height: 850 });
+      await page.locator('.molsketch-editor[data-pane-size="[1280 850]"]').waitFor();
+    }
   }
 });
 

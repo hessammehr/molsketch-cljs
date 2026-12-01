@@ -1979,6 +1979,8 @@
          :data-menu-preview (when preview? true) :stroke colour :aria-hidden true}
      (cond
        (= :bonds kind) (bond-highlight document id colour true)
+       (= :ring-face kind) [:polygon {:points (drawing/points (ring-fills/points document id))
+                                     :fill "none" :stroke-width (/ 1.5 zoom)}]
        (= :arrow (:kind object)) (arrows/render object (assoc (drawing/style document object) :color colour))
        :else (item-highlight document target zoom {:colour colour}))]))
 
@@ -3235,6 +3237,7 @@
                   (case kind
                     :nodes [(drawing/bounds document [id] [])]
                     :bonds (when-let [box (drawing/bond-ink-box (drawing/bond document id))] [box])
+                    :ring-face [(v/points-box (ring-fills/points document id))]
                     :objects (drawing/object-ink-boxes document id))))
         targets))
 
@@ -3264,9 +3267,11 @@
         above? (> top (- canvas-height bottom))
         edge (if above? (- canvas-height top) bottom)
         room (max 0 (- canvas-height edge (* 2 gap)))
-        ;; A 32 px bond action row with the menu's padding and border.
-        bond-row (when (= :bonds (first target)) 46)
-        inset (max 0 (- (min height (or bond-row 0)) room))
+        compact-ring-pair? (and (< canvas-height 150) (item-menu/ring-overlap-pair? targets))
+        first-actions (cond
+                        compact-ring-pair? 67
+                        (= :bonds (first target)) 46)
+        inset (max 0 (- (min height (or first-actions 0)) room))
         preferred {:left (max gap (min (+ x gap) (- canvas-width width gap)))
                    (if above? :bottom :top) (- (+ edge gap) inset)
                    :max-height height}
@@ -3283,7 +3288,8 @@
                                                    :maximum-separation maximum-separation
                                                    :proximity-point (when maximum-separation point)
                                                    :placement-cost cost
-                                                   :minimum-height (if (next targets) 105 (or bond-row 45))})]
+                                                   :minimum-height (if (and (next targets) (not compact-ring-pair?))
+                                                                     105 (or first-actions 45))})]
                 (when (:max-width layout) (update layout :max-height min height))))
         clear-layout (or (fit artwork 6 nil)
                          (fit @details nil nil)
@@ -6756,7 +6762,8 @@
                 (not (get-in @app-state [:reaction-edit :destination-choice])))
        (when-let [point (touch/held-point @app-state id start)]
          (when (open-item-menu! app-state point)
-           (swap! app-state assoc-in [:touch :mode] :menu)))))
+           (swap! app-state #(-> % (assoc-in [:touch :mode] :menu)
+                                 (assoc-in [:item-menu :awaiting-press?] true)))))))
    500))
 
 (defn canvas-pointer-down! [{:keys [app-state] :as session} event]
@@ -7422,7 +7429,8 @@
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
                      :caption-condition (editor/caption-condition-hover state))
         chemistry-grab (editor/chemistry-drag-scope state)
-        pointer-hint (if (item-menu/overlap-at-pointer? state)
+        overlap? (item-menu/overlap-at-pointer? state)
+        pointer-hint (if overlap?
                        "Right-click to pick overlapping items"
                        (case chemistry-grab
                          :atom "Drag to move atom"
@@ -7998,6 +8006,8 @@
                    "Click to add branches · Alt allows overlap"))
              (when (get-in state [:item-menu :selection-preview])
                "Choose the command to select the highlighted artwork")
+             (when (= :ring-face (get-in state [:item-menu :target 0]))
+               "Choose a scope for the highlighted ring")
              (when (or (get-in state [:item-menu :target]) (get-in state [:item-menu :atom-mark]))
                (if (get-in state [:item-menu :remove-repeat?])
                  "Remove repeat unit leaves the atoms and bonds in place"
@@ -8017,7 +8027,7 @@
                (if (:finish-after-preview draft)
                  "Typesetting formula…"
                  "Enter applies · Shift+Enter adds a line · Esc cancels"))
-             (when (and (#{:select :lasso} (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
+             (when (and (not overlap?) (#{:select :lasso} (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
                (cond
                  (= :lasso (:tool state)) "Drag to move selection"
                  (editor/ring-face-selected? document (:selection state) (get-in state [:ring-interior-hover :face]))

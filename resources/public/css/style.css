@@ -230,6 +230,8 @@
 :where(.molsketch-editor) .item-targets button[aria-checked=true] { color: #23544e; background: #e1ece6; }
 :where(.molsketch-editor) .item-targets svg { flex: none; }
 :where(.molsketch-editor) .item-targets span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+:where(.molsketch-editor[data-short-pane]) .item-targets[data-ring-overlap] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+:where(.molsketch-editor[data-short-pane]) .item-targets[data-ring-overlap] button { padding-inline: 4px; }
 :where(.molsketch-editor) .item-menu .item-inspector { border-top: 1px solid #e1e7e2; }
 :where(.molsketch-editor) .item-arrow-scopes { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
 :where(.molsketch-editor) .item-arrow-scopes > span { color: #52605c; font-size: 12px; padding-inline: 4px 2px; }
