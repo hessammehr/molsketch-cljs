@@ -717,10 +717,6 @@
           (catch :default error (assoc ready :structure-preview (assoc draft :error (.-message error))))))
       state)))
 
-(defn begin-atom-maps [state id]
-  (-> state (assoc :selection #{[:objects id]} :hover nil) begin-reaction
-      (update :reaction-edit reaction-edit/choose-role :atom-map)))
-
 (declare movement reaction-target commit-reaction-arrow)
 
 (defn replacement-source-pending? [{:keys [source-options target]}]

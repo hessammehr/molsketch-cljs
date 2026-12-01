@@ -1834,7 +1834,7 @@
           (text-highlight (into (first box) (second box)) zoom id colour)
           [:circle {:cx x :cy y :r (/ 6 zoom)}])])]))
 
-(defn item-highlight [document [kind id] zoom & [{:keys [erase? painted? colour]}]]
+(defn item-highlight [document [kind id] zoom & [{:keys [erase? painted? colour scope-preview?]}]]
   (let [colour (or colour (if erase? "#B53D36" "#367d80"))]
     (case kind
       :nodes (when-let [[x y] (get-in document [:nodes id :pos])]
@@ -1856,7 +1856,9 @@
                                                      (repeat 2 (:pos object)))]
                                        (assoc-in (text-highlight (into a b) zoom id colour) [1 :transform] transform))
                                      (text-highlight (picking/object-box document id) zoom id colour)))
-                   :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
+                   :arrow (when (or erase? scope-preview?)
+                            [:g {:data-arrow-highlight id}
+                             (arrows/render object (assoc (drawing/style document object) :color colour))])
                    :bracket (if (and erase? (seq (:bracket-peers object)))
                               (let [mark (assoc-in object [:style :color] colour)]
                                 (assoc (drawing/bracket-artwork document id mark (drawing/style document mark))
@@ -1926,11 +1928,11 @@
      ^{:key (str "group" id)} [:rect {:x (- l padding) :y (- t padding) :width (+ (- r l) (* 2 padding))
                                        :height (+ (- b t) (* 2 padding)) :stroke-dasharray "2 2" :data-selected-group id}])])
 
-(defn- selected-item-outlines [document roots hover zoom painted? import-target _ink-revision]
+(defn- selected-item-outlines [document roots hover zoom painted? import-target _ink-revision & [scope-preview?]]
   ;; The trace can move without changing which artwork it encloses.
   [:<>
    (for [[kind id :as item] (conj roots hover) :when kind
-         :let [shape (item-highlight document item zoom {:painted? painted?})] :when shape]
+         :let [shape (item-highlight document item zoom {:painted? painted? :scope-preview? scope-preview?})] :when shape]
      (with-meta (if (= item import-target)
                   [:g {:data-import-join-preview (name kind) :aria-hidden true} shape]
                   shape)
@@ -2200,7 +2202,7 @@
      (when-not editing?
        (if selection-preview
          [:g {:data-selection-preview true :aria-hidden true}
-          [selected-item-outlines document roots nil zoom false nil nil]]
+          [selected-item-outlines document roots nil zoom false nil nil true]]
          [selected-item-outlines document roots hover zoom selecting-area?
           (when (and drop-join? (get-in state [:template-preview :document]))
             (get-in state [:template-preview :target]))

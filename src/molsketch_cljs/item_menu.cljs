@@ -59,11 +59,12 @@
   (let [{:keys [kind] :as object} (get-in document target)
         id (second target)]
     (or (select-item? state target targets)
-        (not (m/layerable-artwork? object))
-        (and (= kind :text)
-             (or (:route (reactions/artwork-scopes document target))
-                 (reaction-geometry/linked-caption document id)
-                 (and (reactions/plus-sign? object) (seq (reactions/plus-links document id))))))))
+        (case kind
+          :arrow (:route (reactions/artwork-scopes document target))
+          :text (or (:route (reactions/artwork-scopes document target))
+                    (reaction-geometry/linked-caption document id)
+                    (and (reactions/plus-sign? object) (seq (reactions/plus-links document id))))
+          (not (m/layerable-artwork? object))))))
 
 (defn open! [state targets point & [allow-overlap?]]
   (when (and (not (#{:bridge :template} (:tool @state)))
@@ -189,7 +190,7 @@
         root (.-currentTarget event)
         delta ({"ArrowDown" 1 "ArrowUp" -1 "ArrowRight" 1 "ArrowLeft" -1} key)
         section (get-in @app-state [:item-menu :section])
-        section-trigger (some-> (.-target event) .-dataset .-itemSection)
+        section-trigger (some-> (.-target event) (.getAttribute "data-item-section"))
         action (chemistry-shortcut @app-state event)
         mark (get-in @app-state [:item-menu :atom-mark])
         target (get-in @app-state [:item-menu :target])
@@ -270,7 +271,7 @@
                 (swap! app-state dissoc :item-menu)))})
 
 (def ^:private section-labels
-  {:branch "Branch" :atom-position "Atom position"})
+  {:branch "Branch" :atom-position "Atom position" :reaction-links "Reaction links"})
 
 (defn- section-button [app-state section actions]
   (when (some some? actions)
@@ -302,32 +303,49 @@
                                         false)}
       "Select owning atom"]]))
 
-(defn- reaction-selection-actions [{:keys [app-state] :as session} document target]
-  (let [{:keys [step route]} (reactions/artwork-scopes document target)
-        open! (fn []
-                (choose! session nil #(swap! app-state (fn [state] (or (editor/begin-linked-reaction state target) state))) false))
-        pick! (fn [scope]
-                (choose! session nil
-                         #(swap! app-state (fn [state] (or (editor/select-reaction-artwork state target scope false) state)))
-                         false))]
-    [:<>
-     (when route
-       [:button {:type "button" :role "menuitem" :on-click open!}
-        (if step "Edit reaction step…" "Edit reaction route…")])
-     (when step
-       [:button {:type "button" :role "menuitem"
-                 :title (when (= :objects (first target)) "Space over the artwork")
-                 :on-click #(pick! :step)}
-        "Select reaction step"])
-     (when (> (count route) 1)
-       [:button {:type "button" :role "menuitem" :title "Shift+Space over the artwork"
-                 :on-click #(pick! :route)}
-        "Select reaction route"])]))
+(defn- selection-preview-attrs [app-state items]
+  (let [preview! (fn [items]
+                   (swap! app-state #(cond-> % (:item-menu %) (assoc-in [:item-menu :selection-preview] items))))]
+    {:data-selection-scope true :on-pointer-enter #(preview! items) :on-focus #(preview! items)
+     :on-pointer-leave #(preview! nil) :on-blur #(preview! nil)}))
 
-(defn- arrow-actions [{:keys [app-state] :as session} target]
-  (let [id (second target)
-        document (editor/document @app-state)
-        {:keys [steps active] :as linked} (reactions/linked-step document id)
+(defn- reaction-scope-buttons [{:keys [app-state] :as session} document target {:keys [step route]} short?]
+  (let [{:keys [selection tool]} @app-state
+        selected (when (#{:select :lasso} tool) (m/expand-selection document selection))]
+    (for [[scope steps label text hint]
+          [[:step step "Select reaction step" "Step" (when (= :objects (first target)) "Space over the artwork")]
+           [:route (when (next route) route) "Select reaction route" "Route" "Shift+Space over the artwork"]]
+          :when (seq steps)
+          :let [items (m/expand-selection document (reactions/scoped-items document steps))]
+          :when (not= selected items)]
+      ^{:key scope}
+      [:button (assoc (selection-preview-attrs app-state
+                                              (into items (m/molecular-items document (m/selection-nodes document items))))
+                      :type "button" :role "menuitem" :aria-label label
+                      :title (if hint (str label " · " hint) label)
+                      :on-click #(choose! session nil
+                                          (fn [] (swap! app-state (fn [state]
+                                                                   (or (editor/select-reaction-artwork state target scope false) state))))
+                                          false))
+       (if short? text label)])))
+
+(defn- edit-pointed-reaction [{:keys [app-state] :as session} target {:keys [step route]}]
+  (when route
+    [:button {:type "button" :role "menuitem"
+              :on-click #(choose! session nil
+                                  (fn [] (swap! app-state (fn [state]
+                                                           (or (editor/begin-linked-reaction state target) state))))
+                                  false)}
+     (if step "Edit reaction step…" "Edit reaction route…")]))
+
+(defn- reaction-selection-actions [session document target]
+  (when-let [scopes (reactions/artwork-scopes document target)]
+    [:<>
+     (reaction-scope-buttons session document target scopes false)
+     (edit-pointed-reaction session target scopes)]))
+
+(defn- reaction-link-actions [{:keys [app-state] :as session} document [_ id :as target]]
+  (let [{:keys [steps active] :as linked} (reactions/linked-step document id)
         step (get steps active)
         open-end (reaction-edit/open-participant-end document id)
         endpoints (for [end [:from :to]
@@ -336,23 +354,13 @@
                         :when participant]
                     [end (if opening :connect-participant :replace-participant)
                      (str (if opening "Connect " "Replace ") (name (:side participant)) "…")])]
-    [:<>
-     (when (and (nil? linked) (reaction-edit/linkable-arrow? document id))
-       [:button {:type "button" :role "menuitem" :title "Review suggested molecules and conditions"
-                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-reaction true)) false)}
-        "Link reaction step…"])
-     [reaction-selection-actions session document target]
-     (when (seq endpoints)
+    [(when (seq endpoints)
        [:div.item-arrow-ends {:role "group" :aria-label "Reaction endpoints"}
         (for [[end operation label] endpoints]
           ^{:key end}
           [:button {:type "button" :role "menuitem"
                     :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id operation end)) false)}
            label])])
-     (when (and (seq (:reactants step)) (seq (:products step)))
-       [:button {:type "button" :role "menuitem" :title "R, then 7 over the arrow"
-                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-atom-maps id)) false)}
-        "Map reaction atoms…"])
      (when (= id (reactions/single-participant-arrow document step))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-step-placement id :insert-intermediate)) false)}
@@ -366,6 +374,33 @@
        [:button {:type "button" :role "menuitem" :title "Keep the arrow, molecules, and captions on the canvas"
                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-reaction-step id)) false)}
         "Unlink reaction step"])]))
+
+(defn- arrow-actions [{:keys [app-state] :as session} document {:keys [target targets section]}]
+  (let [state @app-state
+        id (second target)
+        same-shaft? (= #{target} (m/expand-selection document (:selection state)))
+        scopes (reactions/artwork-scopes document target)
+        links (reaction-link-actions session document target)
+        scope-buttons (reaction-scope-buttons session document target scopes true)
+        select-arrow? (select-item? state target targets)]
+    (if section
+      [section-panel app-state "Arrow options" links]
+      [:<>
+       (when (or select-arrow? (seq scope-buttons))
+         [:div.item-arrow-scopes {:role "group" :aria-label "Selection scope"}
+          [:span {:aria-hidden true} "Select"]
+          (when select-arrow?
+            [:button {:type "button" :role "menuitem" :aria-label "Select this arrow" :title "Select this arrow"
+                      :on-click #(choose! session nil (fn [] (swap! app-state editor/select-item target)) false)}
+             "Arrow"])
+          scope-buttons])
+       (section-button app-state :reaction-links links)
+       (when-not same-shaft? (edit-pointed-reaction session target scopes))
+       (when (and (not same-shaft?) (nil? (reactions/linked-step document id))
+                  (reaction-edit/linkable-arrow? document id))
+         [:button {:type "button" :role "menuitem" :title "Review suggested molecules and conditions"
+                   :on-click #(choose! session #{target} (fn [] (swap! app-state editor/begin-reaction true)) false)}
+          "Link reaction step…"])])))
 
 (defn bond-screen-angle [document bond]
   (let [[a b] (map #(get-in document [:nodes % :pos]) (m/ends bond))]
@@ -392,12 +427,6 @@
               :on-click (fn [event]
                           (choose (fn [] (swap! app-state editor/add-branches atom (.-altKey event))) false))}
      "Add branches"]))
-
-(defn- selection-preview-attrs [app-state items]
-  (let [preview! (fn [items]
-                   (swap! app-state #(cond-> % (:item-menu %) (assoc-in [:item-menu :selection-preview] items))))]
-    {:data-selection-scope true :on-pointer-enter #(preview! items) :on-focus #(preview! items)
-     :on-pointer-leave #(preview! nil) :on-blur #(preview! nil)}))
 
 (defn- ring-selection-actions [{:keys [app-state] :as session} document
                                {:keys [ring partial-ring? system]} selection]
@@ -615,16 +644,17 @@
         context (case kind (:atom :bond :arrow :text) kind :ring :bond :bracket :text nil)]
     [:div.item-menu (menu-attrs session (get section-labels section label) context menu)
      (when (and (not section) multiple?) [target-choices app-state document menu])
-     (when (and (not section) target (or (and (= :bracket kind) (not repeat?)) (select-item? state target targets)))
+     (when (and (not section) target (not= :arrow kind)
+                (or (and (= :bracket kind) (not repeat?)) (select-item? state target targets)))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/select-item target)) false)}
-        (str "Select this " (case kind :atom "atom" :bond "bond" :arrow "arrow" :text "caption" :shape "shape"
+        (str "Select this " (case kind :atom "atom" :bond "bond" :text "caption" :shape "shape"
                                    :math-formula "formula" :bracket "bracket"
                                    (:svg-artwork :raster-artwork) "graphic" "item"))])
      (case kind
        (:atom :bond) [atom-bond-actions session menu label (when (= :bond kind) (crossing-actions session document target crossings))
                       branch-preview!]
-       :arrow [arrow-actions session target]
+       :arrow [arrow-actions session document menu]
        :bracket (when repeat?
                   [:button {:type "button" :role "menuitem" :title "Remove repeat brackets and keep the atoms and bonds"
                             :on-click #(choose! session nil (fn [] (swap! app-state editor/remove-repeat #{target})) false)}

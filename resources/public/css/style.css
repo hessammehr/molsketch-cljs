@@ -231,6 +231,9 @@
 :where(.molsketch-editor) .item-targets svg { flex: none; }
 :where(.molsketch-editor) .item-targets span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 :where(.molsketch-editor) .item-menu .item-inspector { border-top: 1px solid #e1e7e2; }
+:where(.molsketch-editor) .item-arrow-scopes { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; }
+:where(.molsketch-editor) .item-arrow-scopes > span { color: #52605c; font-size: 12px; padding-inline: 4px 2px; }
+:where(.molsketch-editor) .item-arrow-scopes button { padding-inline: 5px; white-space: nowrap; }
 :where(.molsketch-editor) .item-arrow-ends { display: grid; grid-template-columns: repeat(auto-fit, minmax(98px, 1fr)); gap: 2px; }
 :where(.molsketch-editor) .item-arrow-ends button { padding-inline: 4px; white-space: normal; text-align: center; }
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
