@@ -30,7 +30,7 @@ In VectorCraft, use **Copy vector artwork** and paste for an editable group. In 
 
 Embedded SVG text uses Arial or the system sans-serif fallback where the artwork leaves the font unspecified. The same defaults apply on the canvas and in SVG, draw.io, and EMF transfers.
 
-For draw.io Desktop, choose **File → Copy → draw.io** and then **Edit → Paste** in draw.io. Use **Copy selection** for selected artwork. You can also choose **File → Save → draw.io** and open or import the saved `.drawio` file. **Copy → Vector artwork** provides an SVG URL for **Arrange → Insert → Image…**.
+For a clipboard transfer to draw.io Desktop, choose **Copy → Vector artwork**. In draw.io, open **Arrange → Insert → Image…**, paste into the URL field and click **Apply**. The diagram stores an embedded SVG image. Use **Copy selection** for selected artwork. Where draw.io enables **Edit → Paste** for clipboard diagrams, **Copy → draw.io** supplies diagram cells. You can also save and open a `.drawio` file.
 
 Back in Molsketch, open the `.drawio` file or paste its copied cells to recover visible editable chemistry and embedded artwork. Image cells with embedded PNG, JPEG, GIF or WebP data can be selected and resized individually. Their placement and order relative to the chemistry carry over. Show hidden layers or expand collapsed groups in draw.io to bring their contents over. Fully transparent images stay hidden on import, and separately visible labels can still appear as artwork. Cell positions, proportional resizing, and rotation carry over. Atom labels stay upright. If a cell has been stretched or mirrored, Molsketch keeps the editable chemistry proportional and preserves its handedness. The import message reports these adjustments and any omitted diagram items.
 
@@ -40,13 +40,13 @@ Direct import also keeps rectangles, ellipses, simple single-line labels, and su
 
 An SVG exported from draw.io with **Include a copy of my diagram** also reopens as editable chemistry. Molsketch recovers the visible image cells at the authored diagram scale and keeps surrounding shapes and connectors in the order they were painted. Plain raster cells in the recovered figure can be moved and resized individually, including copies that share the same image. Raster cells with clipping or opacity keep those effects as SVG artwork. An all-pages SVG imports the exported pages side by side, including pages with only vector artwork. You can edit exposed chemistry through a backdrop and change the layer of imported artwork. Draw.io labels that use an image fallback keep that image. [draw.io SVG export](https://www.drawio.com/docs/manual/export/export-to-svg/)
 
-In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Word stores it as an embedded, scalable graphic.
+For a file-free transfer to Word for Mac, paste **Vector artwork** onto a PowerPoint slide, copy the selected graphic from that slide, then paste into Word. Word stores an embedded SVG. Direct paste from the browser creates a linked-picture field in Word. You can also use **Insert → Pictures → Picture from File** with the saved SVG.
 
 In PowerPoint for Mac, use **File → Copy → Vector artwork** or **File → Copy selection → Vector artwork**. Wait for **SVG artwork copied**, then paste onto a slide with **⌘V**. PowerPoint keeps the SVG in the saved presentation.
 
 DeckCraft accepts **Copy → Picture** and **Copy selection → Picture** as transparent PNGs. Place the saved SVG with **Insert → Picture from File** for a vector graphic.
 
-For WordCraft, choose **File → Save → EMF**, then **Insert → Pictures** in WordCraft. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
+WordCraft pastes the browser’s SVG URL as text. For vector transfer, choose **File → Save → EMF**, then **Insert → Pictures** in WordCraft. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
 
 ## EMF graphics
 
