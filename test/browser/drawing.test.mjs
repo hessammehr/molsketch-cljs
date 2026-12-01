@@ -12094,6 +12094,33 @@ test("keep reaction menus beside their toolbar when editing an arrow by touch", 
     await scheme.getByRole("button", { name: "Cancel", exact: true }).tap();
     await scheme.waitFor({ state: "detached" });
   }
+
+  await page.setViewportSize({ width: 280, height: 184 });
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.locator("input[type=file]").setInputFiles(source);
+  const status = page.getByRole("status");
+  await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+  const heat = canvas.locator("[data-canvas-layer] text").filter({ hasText: /^Heat$/ });
+  await page.touchscreen.tap(...await svgGlyphPoint(heat));
+  await reaction.tap();
+  const unlink = menu.getByRole("menuitem", { name: "Unlink condition", exact: true });
+  await unlink.waitFor();
+  const [drawer, command] = await Promise.all([menu.boundingBox(), unlink.boundingBox()]);
+  assert.ok(command.y >= drawer.y && command.y + command.height <= drawer.y + drawer.height,
+    "unlink is fully visible in the touch drawer");
+  await screenshot(page, "unlink-selected-condition-touch.png");
+  const position = await heat.getAttribute("y");
+  await unlink.tap();
+  await status.getByText("Reaction condition unlinked", { exact: true }).waitFor();
+  assert.equal(await heat.getAttribute("y"), position);
+  await canvas.press("ControlOrMeta+z");
+  await reaction.waitFor();
+  await options.press("ArrowDown");
+  await arrangement.waitFor();
+  await reaction.press("ArrowDown");
+  await arrangement.waitFor({ state: "hidden" });
+  await unlink.waitFor();
+  assert.equal(await unlink.evaluate(command => command === document.activeElement), true);
 });
 
 test("edit an imported ecdysteroid from a pointed atom without replacing another selection", async t => {
@@ -71378,10 +71405,9 @@ test("place a plus sign to add a co-reactant to an existing two-step route", asy
   assert.ok(!second.getAttribute("ReactionStepPlusses"));
 
   // The toolbar sign can be unlinked before it has ever been saved as a caption.
-  await page.mouse.click(...sign, { button: "right" });
-  const unlink = page.getByRole("menuitem", { name: "Unlink plus sign", exact: true });
-  await unlink.click();
-  await unlink.waitFor({ state: "detached" });
+  await page.mouse.click(...sign);
+  await chooseSelectedReaction(page, "Unlink plus sign");
+  await page.getByRole("status").getByText("Plus sign unlinked", { exact: true }).waitFor();
   assert.deepEqual(await identity(), after);
   const detached = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
   assert.ok(!detached.getElementsByTagName("step")[0].getAttribute("ReactionStepPlusses"));
@@ -75368,6 +75394,28 @@ test("drag existing captions onto an empty reaction arrow and transfer the whole
     await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     checkRoles((await save("cdxml")).buffer, [1, "Below"]);
   }
+
+  await selectLabels();
+  const linkedPositions = await centres();
+  const linkedArrows = await midpoints();
+  await chooseSelectedReaction(page, "Unlink 2 conditions");
+  await status.getByText("Reaction conditions unlinked", { exact: true }).waitFor();
+  assert.deepEqual(await centres(), linkedPositions);
+  assert.deepEqual(await midpoints(), linkedArrows);
+  checkRoles((await save("cdxml")).buffer);
+  await canvas.press("ControlOrMeta+z");
+  checkRoles((await save("cdxml")).buffer, [1, "Below"]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await saveChainFixture(page, tools, "unlinked-caption-row", format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await labels[0].waitFor();
+    await labels[1].waitFor();
+    await shafts.nth(1).waitFor({ state: "attached" });
+    checkRoles((await save("cdxml")).buffer);
+  }
 });
 
 test("attach a caption by dragging, move its step or side, and reopen its role", async t => {
@@ -76041,10 +76089,23 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
   assert.deepEqual(await lineGeometry(canvas), originalBonds);
   assert.deepEqual(await shafts.evaluateAll(paths => paths.map(path => path.getAttribute("d"))), [curvedPath, secondArrow]);
 
+  await page.mouse.click(...await heatPoint());
+  await selectedReaction(page).waitFor();
   await page.mouse.click(...await heatPoint(), { button: "right" });
-  await page.getByRole("menuitem", { name: "Unlink reaction condition", exact: true }).click();
+  const captionOptions = page.getByRole("menu", { name: "Caption options", exact: true });
+  await captionOptions.getByRole("menuitem", { name: "Select reaction step", exact: true }).waitFor();
+  assert.equal(await captionOptions.getByRole("menuitem", { name: "Unlink reaction condition", exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  await chooseSelectedReaction(page, "Unlink condition");
   await page.getByRole("status").getByText("Reaction condition unlinked", { exact: true }).waitFor();
   assert.deepEqual(await heatOrigin(), belowPosition);
+  assert.deepEqual(stepRoles((await save("cdxml")).buffer), [[[], []], [[], []]]);
+  await canvas.press("Control+z");
+  await page.mouse.click(...await midpoint(1));
+  await selectionAction(page, "Arrow formatting").waitFor();
+  await page.mouse.click(...await heatPoint(), { button: "right" });
+  await captionOptions.getByRole("menuitem", { name: "Unlink reaction condition", exact: true }).click();
+  await selectionAction(page, "Arrow formatting").waitFor();
   assert.deepEqual(stepRoles((await save("cdxml")).buffer), [[[], []], [[], []]]);
   await canvas.press("Control+z");
   const exports = [await save("cdxml"), await save("cdx"), await save("svg")];
@@ -76354,8 +76415,13 @@ test("drag a drawn reagent onto a reaction step and transfer it to the next step
   await canvas.press("Control+Shift+z");
   assert.deepEqual(await smiles(), belowSecond);
   const linked = await reagent();
-  await page.mouse.click(...linked.grip, { button: "right" });
-  await page.getByRole("menuitem", { name: "Unlink reaction reagent", exact: true }).click();
+  await click(1040, 500);
+  await clickSvgGlyph(page, canvas.getByText("N", { exact: true }), { button: "right" });
+  await page.getByRole("menuitem", { name: "Select this atom", exact: true }).click();
+  await selectionAction(page, "Atom label").waitFor();
+  assert.equal(await selectedReaction(page).count(), 0, "selecting this atom offers only local edits");
+  await page.mouse.dblclick(...linked.grip);
+  await chooseSelectedReaction(page, "Unlink reagent");
   assert.deepEqual(await smiles(), original);
   assert.deepEqual(await reagent(), linked);
   await canvas.press("Control+z");

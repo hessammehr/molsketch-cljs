@@ -484,6 +484,14 @@
                                          (fn [] (swap! app-state editor/select-ring-items items message)) false))
       label])])
 
+(defn- selected-attachments [state document]
+  (when (#{:select :lasso} (:tool state))
+    (editor/selected-reaction-attachments document (:selection state))))
+
+(defn- selected-condition-scope? [state document kind {:keys [path role entry entries]}]
+  (= (set (get (selected-attachments state document) kind))
+     (into #{} (map #(hash-map :path path :role role :entry %)) (or entries [entry]))))
+
 (defn- molecule-actions [{:keys [app-state] :as session} document target]
   (let [picked (editor/molecule-selection document target)
         preview (m/molecular-items document (m/selection-nodes document picked))]
@@ -494,10 +502,11 @@
                        :on-click #(choose! session nil (fn [] (swap! app-state editor/select-molecule target false)) false))
         "Select molecule"])
      [reaction-selection-actions session document target]
-     (when (reaction-geometry/linked-reagent document target)
-       [:button {:type "button" :role "menuitem"
-                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-condition target)) false)}
-        "Unlink reaction reagent"])]))
+     (when-let [link (reaction-geometry/linked-reagent document target)]
+       (when-not (selected-condition-scope? @app-state document :reagents link)
+         [:button {:type "button" :role "menuitem"
+                   :on-click #(choose! session nil (fn [] (swap! app-state editor/unlink-condition target)) false)}
+          "Unlink reaction reagent"]))]))
 
 (defn- branch-actions [app-state document selection bond-id choose branch-preview!]
   (let [selected (m/selection-nodes document selection)
@@ -699,14 +708,16 @@
               [molecule-actions session document [:nodes (first ring)]]]
        :text [:<>
               [reaction-selection-actions session document target]
-              (when (reaction-geometry/linked-caption document (second target))
-                [:button {:type "button" :role "menuitem"
-                          :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-condition target)) false)}
-                 "Unlink reaction condition"])]
+              (when-let [link (reaction-geometry/linked-caption document id)]
+                (when-not (selected-condition-scope? state document :conditions link)
+                  [:button {:type "button" :role "menuitem"
+                            :on-click #(choose! session nil (fn [] (swap! app-state editor/unlink-condition target)) false)}
+                   "Unlink reaction condition"]))]
        nil)
      (when (pos? (or plus-link-count 0))
        [:<>
         (when-not (= :text kind) [reaction-selection-actions session document target])
-        [:button {:type "button" :role "menuitem"
-                  :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-plus id)) false)}
-         (if (= 1 plus-link-count) "Unlink plus sign" (str "Unlink plus sign from " plus-link-count " steps"))]])]))
+        (when-not (= #{id} (:pluses (selected-attachments state document)))
+          [:button {:type "button" :role "menuitem"
+                    :on-click #(choose! session nil (fn [] (swap! app-state editor/unlink-plus id)) false)}
+           (if (= 1 plus-link-count) "Unlink plus sign" (str "Unlink plus sign from " plus-link-count " steps"))])])]))

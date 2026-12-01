@@ -4275,8 +4275,11 @@
         (.set selection-popover-cache document [layout styles])
         styles))))
 
-(defn- position-colour-palette! [layout width height compact? menu]
+(defn- position-selection-popup! [layout width height compact? minimum-width menu]
   (let [bar (.closest menu ".selection-toolbar")
+        ;; Opening a sibling drawer changes the toolbar box before placement.
+        _ (when-let [options (.querySelector bar ".selection-arrange-menu[open]")]
+            (set! (.-open options) false))
         pane (.getBoundingClientRect (.closest bar ".canvas-wrap"))
         screen-box (fn [element]
                      (let [box (.getBoundingClientRect element)]
@@ -4285,8 +4288,8 @@
         toolbar (screen-box bar)
         anchor (screen-box (.-firstElementChild menu))
         style (.-style (.-lastElementChild menu))
-        placement (or (layout width height compact? nil toolbar anchor)
-                      (layout width height compact?))]
+        placement (or (layout width height compact? minimum-width toolbar anchor)
+                      (layout width height compact? minimum-width toolbar))]
     (doseq [key [:left :right :top :bottom :width :max-height]]
       (if-let [value (placement key)]
         (.setProperty style (name key) (if (number? value) (str value "px") value))
@@ -4306,7 +4309,7 @@
                           :scope (if partial? "Drawing ink" "Selected artwork")
                           :trigger [:<> chip [:span.selection-action-label "Colour"]]
                           :colours palette :current current :panel-style (layout width height compact?)
-                          :position! (partial position-colour-palette! layout width height compact?)
+                          :position! (partial position-selection-popup! layout width height compact? nil)
                           :preview! #(preview-selection-colour! session %)
                           :recent (:custom-drawing-colour state)
                           :apply! (fn [colour custom?]
@@ -5975,7 +5978,7 @@
     :trigger (when icon [:<> (tool-icons/icon icon) [:span.selection-action-label label]])
     :nested? true
     :position! position!
-    :panel {:class (cond position! "toolbox-popover selection-icon-drawer"
+    :panel {:class (cond (and position! (some #(nth % 3 nil) options)) "toolbox-popover selection-icon-drawer"
                          row? "toolbox-popover bracket-mark-commands"
                          :else "toolbox-popover")
             :style style :on-mouse-down focus-pressed-button!}}
@@ -6077,7 +6080,25 @@
                                    (set! (.-open menu) false))))))
      controls]))
 
-(defn- selected-reaction-commands [{:keys [app-state]} document selected arrows]
+(defn- unlink-selection-commands [app-state document selection]
+  (let [links (editor/selected-reaction-attachments document selection)]
+    (for [[kind single plural] [[:conditions "condition" "conditions"]
+                                [:reagents "reagent" "reagents"]
+                                [:pluses "plus sign" "plus signs"]]
+          :let [attachments (get links kind)]
+          :when (seq attachments)
+          :let [amount (if (= :pluses kind) (count attachments)
+                           (count (into #{} (map :entry) attachments)))
+                steps (when (and (= :pluses kind) (= 1 amount))
+                        (count (reactions/plus-links document (first attachments))))
+                label (cond
+                        (> amount 1) (str "Unlink " amount " " plural)
+                        (and steps (> steps 1)) (str "Unlink plus sign from " steps " steps")
+                        :else (str "Unlink " single))]]
+      [label #(swap! app-state editor/unlink-selected-reaction-artwork kind)
+       "Keep the selected artwork in place"])))
+
+(defn- selected-reaction-commands [{:keys [app-state]} document selected arrows selecting?]
   (let [linked? (some #(reactions/linked-step document %) arrows)
         linkable (when (and (seq arrows) (not linked?))
                    (filter #(reaction-edit/linkable-arrow? document %)
@@ -6095,7 +6116,9 @@
       (conj [(if (next steps) (str "Arrange " (count steps) " steps…") "Arrange reaction…")
              #(swap! app-state editor/begin-reaction-layout) "Shift+L"])
       (extension/extendable-selection? document selected)
-      (conj ["Extend reaction…" #(swap! app-state editor/begin-extension) "Alt+R"]))))
+      (conj ["Extend reaction…" #(swap! app-state editor/begin-extension) "Alt+R"])
+      selecting?
+      (into (unlink-selection-commands app-state document selected)))))
 
 (defn- selection-actions [{:keys [app-state] :as session} state document]
   (let [measured-toolbar (r/with-let [height (r/atom nil)] height)
@@ -6116,7 +6139,7 @@
         [arrow & more-arrows :as arrow-ids] (editor/selected-arrow-ids state)
         arrow-format? (and arrow (or selecting? (= :arrow (:tool state))))
         reaction-arrows (reaction-edit/selected-arrows document selected)
-        reaction-commands (seq (selected-reaction-commands session document selected reaction-arrows))
+        reaction-commands (seq (selected-reaction-commands session document selected reaction-arrows selecting?))
         condition? (and (seq reaction-arrows) (= 1 (count selected))
                         (editor/condition-target document (first selected)))
         follow (when (seq reaction-arrows) (follow-molecules session state))
@@ -6361,9 +6384,12 @@
                {:description (if multiple? (str "Remove " removable-repeats " repeat units") "Remove repeat unit")
                 :title "Remove repeat brackets and keep the atoms and bonds"}]))
           (when reaction-commands
-            [selection-appearance-menu session "Reaction" :reaction-steps
-             (menu-style (if compact? 154 208) (+ 16 (* 31 (count reaction-commands))) compact? 68)
-             false reaction-commands])
+            (let [width (if compact? 154 208)
+                  height (+ 16 (* 31 (count reaction-commands)))
+                  minimum (if (seq reaction-arrows) 68 96)]
+              [selection-appearance-menu session "Reaction" :reaction-steps
+               (menu-style width height compact? minimum) false reaction-commands
+               (partial position-selection-popup! menu-style width height compact? minimum)]))
           reverse fishhook follow
           (when (and typography? (not compact?) (nil? text-control))
             [typography-menu session :text (menu-style 198 46 false) text-counts])

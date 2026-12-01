@@ -6092,6 +6092,34 @@
   (when (and (= :text (:tool state)) (not (editing? state)) (not (get-in state [:pointer-modifiers :alt])))
     (caption-condition-at state (pointer-position state) (:hover state))))
 
+(defn selected-reaction-attachments [document selection]
+  (when (and (seq selection) (seq (:schemes document))
+             (empty? (reaction-edit/selected-arrows document selection)))
+    (let [items (m/expand-selection document selection)
+          links (group-by #(if (get-in % [:entry :object]) :conditions :reagents)
+                          (reaction-geometry/selected-condition-links document items))
+          pluses (into #{} (keep (fn [[kind id :as item]]
+                                   (when (and (= :objects kind) (reactions/plus-sign? (get-in document item))
+                                              (seq (reactions/plus-links document id)))
+                                     id))) items)]
+      (assoc links :pluses pluses))))
+
+(defn unlink-selected-reaction-artwork [state kind]
+  (let [doc (document state)
+        attachments (get (selected-reaction-attachments doc (:selection state)) kind)]
+    (if (seq attachments)
+      (let [unlinked (if (= :pluses kind)
+                       (reduce reactions/unlink-plus doc attachments)
+                       (reaction-geometry/remove-conditions doc attachments))
+            single? (if (= :pluses kind) (= 1 (count attachments))
+                        (= 1 (count (into #{} (map :entry) attachments))))]
+        (assoc (commit state unlinked)
+               :message (case kind
+                          :conditions (if single? "Reaction condition unlinked" "Reaction conditions unlinked")
+                          :reagents (if single? "Reaction reagent unlinked" "Reaction reagents unlinked")
+                          :pluses (if single? "Plus sign unlinked" "Plus signs unlinked"))))
+      state)))
+
 (defn unlink-condition [state item]
   (let [doc (document state)
         caption (caption-id doc item)
