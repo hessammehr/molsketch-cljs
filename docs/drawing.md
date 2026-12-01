@@ -14,7 +14,7 @@ In the floating ring-fill palette, hover over a swatch or use the arrow keys to 
 
 With **Select**, point inside a ring to see which face you can grab. Click an unselected face to select the whole molecule or drag to move it. A ring just attached to a molecule is ready for that whole-molecule drag. To work on one ring in a larger molecule, right-click its interior or press **Shift-F10** and choose **Select ring**. Point at the command to preview the selection. Drag from the selected interior to move that selection. **Shift-click** toggles molecule selection and **Option/Alt-drag** makes a copy. With **Lasso**, start a freehand selection inside a ring to pick individual parts.
 
-Choose **Add ring to selection** to work on several faces together. **Select ring system** picks the fused, spiro and bridged rings while leaving side chains and bonds to separate rings out of the selection. Both commands preview the resulting selection.
+Choose **Add ring to selection** to work on several faces together. **Select ring system** picks the fused, spiro and bridged rings while leaving side chains and bonds to separate rings out of the selection. These commands also work inside grouped artwork. Point at an action to preview the resulting selection.
 
 With one face selected, **Fill** opens its colour palette. The chevron beside it opens the depiction and geometry options for that ring. In a short pane, the palette fits beside the face when there’s room. **Custom colour** opens the picker and hex field, and the back chevron returns to the swatches. On a bond that borders one face, the context menu can pick the ring too.
 

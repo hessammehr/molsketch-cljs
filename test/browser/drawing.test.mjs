@@ -27369,6 +27369,101 @@ test("select a fused steroid scaffold without its branches", async t => {
   }
 });
 
+test("select and fill one fused face inside grouped artwork", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 520, height: 460 } });
+  const first = [146, 179], second = [146, 123];
+  await tool("Benzene");
+  await click(...first);
+  await countBonds(6);
+  const bondIds = () => canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.dataset.bond).sort());
+  const face = await bondIds();
+  await tool("5-ring");
+  await drag([156, 148], [156, 115]);
+  await countBonds(10);
+  const system = await bondIds();
+  await tool("Benzene");
+  await click(365, 179);
+  await countBonds(16);
+  const chemistry = await lineGeometry(canvas);
+  await tool("Select");
+  const toolsCommand = async name => {
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name, exact: true }).click();
+  };
+  await toolsCommand("Select all");
+  await chooseArrangement(page, "Group");
+  const status = page.getByRole("status");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  await click(460, 310);
+
+  const menu = page.getByRole("menu", { name: "Ring options", exact: true });
+  const action = label => menu.getByRole("menuitem", { name: label, exact: true });
+  const rightClick = async at => page.mouse.click(...await point(at), { button: "right" });
+  const preview = canvas.locator("[data-selection-preview] [data-bond-highlight]");
+  async function checkPreview(command, bonds) {
+    await command.hover();
+    await preview.nth(bonds.length - 1).waitFor({ state: "attached" });
+    assert.deepEqual(await preview.evaluateAll(items => items.map(bond => bond.dataset.bondHighlight).sort()), bonds);
+  }
+  const savedBonds = async () => {
+    const file = await saveChainFixture(page, tools, "fused-face-in-group", "cdxml", true);
+    const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("b"), bond => bond.getAttribute("id")).sort();
+  };
+  await rightClick(first);
+  await checkPreview(action("Select ring"), face);
+  await screenshot(page, "grouped-fused-face-preview.png");
+  await action("Select ring").click();
+  await status.getByText("Ring selected", { exact: true }).waitFor();
+  assert.deepEqual(await savedBonds(), face);
+
+  await selectionAction(page, "Ring fill").click();
+  const palette = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+  await palette.getByRole("button", { name: "#EAE5F2", exact: true }).click();
+  await palette.getByRole("button", { name: "Apply", exact: true }).click();
+  await palette.waitFor({ state: "detached" });
+  const fills = canvas.locator("[data-ring-fill]");
+  await fills.first().waitFor();
+  assert.equal(await fills.count(), 1);
+  assert.equal(await fills.first().getAttribute("fill"), "#EAE5F2");
+
+  await rightClick(second);
+  await checkPreview(action("Add ring to selection"), system);
+  await action("Add ring to selection").click();
+  await status.getByText("Ring added to selection", { exact: true }).waitFor();
+  assert.deepEqual(await savedBonds(), system);
+  await rightClick(first);
+  await checkPreview(action("Select ring system"), system);
+  await action("Select ring system").click();
+  await status.getByText("Ring system selected", { exact: true }).waitFor();
+  assert.deepEqual(await savedBonds(), system);
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await screenshot(page, "grouped-fused-ring-system.png");
+
+  await click(460, 310);
+  await click(...first);
+  await selectionAction(page, "Selection options").click();
+  await page.getByRole("menu", { name: "Selection options", exact: true })
+    .getByRole("menuitem", { name: "Ungroup", exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  const saved = await saveChainFixture(page, tools, "grouped-fused-rings", "cdx");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(16);
+  await fills.first().waitFor();
+  assert.equal((await fills.first().getAttribute("fill")).toUpperCase(), "#EAE5F2");
+  const restoredFace = await fills.first().evaluate(polygon => {
+    const { x, y, width, height } = polygon.getBBox();
+    const point = new DOMPoint(x + width / 2, y + height / 2).matrixTransform(polygon.getScreenCTM());
+    return [point.x, point.y];
+  });
+  await page.mouse.click(...restoredFace, { button: "right" });
+  await checkPreview(action("Select ring"), face);
+  await action("Select ring").click();
+  assert.deepEqual(await savedBonds(), face);
+});
+
 test("drag only the selected lactone from inside its purple fill", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });

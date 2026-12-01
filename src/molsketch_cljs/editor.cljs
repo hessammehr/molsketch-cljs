@@ -5747,8 +5747,9 @@
   (let [items-for (partial selection/ring-items document)
         seed (first face)
         ring (items-for face)
-        whole (m/selection-nodes document (molecule-selection document seed))
-        partial? #(not= whole (m/selection-nodes document %))
+        molecule (molecule-selection document seed)
+        whole (into molecule (map #(vector :bonds %)) (m/bonds-in-selection document molecule))
+        partial? #(not= whole %)
         partial-ring? (partial? ring)
         system (when partial-ring? (some->> (ring-fills/ring-system document seed) items-for))]
     {:ring ring

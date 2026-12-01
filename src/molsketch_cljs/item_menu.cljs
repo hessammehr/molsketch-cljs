@@ -11,6 +11,7 @@
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
             [molsketch-cljs.ring-fills :as ring-fills]
+            [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shortcuts :as shortcuts]
             [molsketch-cljs.templates :as templates]
             [molsketch-cljs.tool-icons :as tool-icons]
@@ -399,7 +400,7 @@
      (for [[label title items message]
            [["Select ring" "Select the atoms and bonds of this ring" (when partial-ring? ring) "Ring selected"]
             ["Add ring to selection" "Keep the existing selection and add this ring"
-             (when add? (into selection ring)) "Ring added to selection"]
+             (when add? (selection/add-ring-items document selection ring)) "Ring added to selection"]
             ["Select ring system" "Select fused, spiro and bridged rings without their branches"
              system "Ring system selected"]]
            :when items]

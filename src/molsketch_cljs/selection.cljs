@@ -23,7 +23,13 @@
 
 (defn ring-items [document atoms]
   (when (seq atoms)
-    (m/expand-selection document (m/molecular-items document (set atoms)))))
+    (groups/member-selection (:groups document) (m/molecular-items document (set atoms)))))
+
+(defn add-ring-items [document selection ring]
+  (let [groups (:groups document)
+        selected (groups/roots groups selection)
+        members (groups/member-selection groups (into ring (groups/selected-members selected)))]
+    (m/expand-selection document (into members selected))))
 
 (defn chemical-type
   "The element or normalised bond style used by chemical matching."
