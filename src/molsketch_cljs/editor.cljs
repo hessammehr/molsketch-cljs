@@ -584,7 +584,8 @@
   (let [{:keys [base preview editing? bracket-items]} (:repeat-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Repeat unit again.")
-      preview (cond-> (assoc (commit state preview) :message (if editing? "Repeat unit updated" "Repeat unit added"))
+      preview (cond-> (assoc (commit state preview) :message (if editing? "Repeat unit updated"
+                                                             "Repeat added · Trash removes brackets"))
                 (not editing?) (assoc :selection bracket-items :tool :select))
       :else state)))
 
@@ -5280,7 +5281,7 @@
                          selected (if (:shift modifiers)
                                     (groups/toggle-member groups before-selection repeat-mark)
                                     (groups/item-selection groups repeat-mark))]
-                     (assoc (cancel state) :selection selected :hover repeat-mark))
+                     (assoc (cancel state) :selection selected :hover repeat-mark :message nil))
       :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit :pending-arrow :similar-selection])
                       (dissoc state :gesture) (cancel state)))
       :reaction-map (let [{:keys [map-dragged? map-preview map-atom] :as gesture} (:gesture state)

@@ -6088,15 +6088,20 @@
 
 (defn- bracket-hint [state]
   (let [document (editor/document state)
+        selected (:selection state)
+        removable (when (and (seq selected) (nil? (:gesture state)))
+                    (repeat-units/removable-units document (m/expand-selection document selected)))
         items (editor/active-selection state)
         bracket (some (fn [item]
                         (let [object (get-in document item)]
                           (when (= :bracket (:kind object)) object)))
                       items)]
-    (when bracket
-      (if (and (:bracket-members bracket) (= 1 (count items)))
-        (str "Enter edits the repeat unit · " bracket-annotation-hint)
-        bracket-annotation-hint))))
+    (cond
+      (next removable) (str "Trash removes " (count removable) " repeat units")
+      (seq removable) "Trash removes brackets only · Enter edits the repeat unit"
+      (and (:bracket-members bracket) (= 1 (count items)))
+      (str "Enter edits the repeat unit · " bracket-annotation-hint)
+      bracket bracket-annotation-hint)))
 
 (defn tool-hint [state]
   (or (when (= :symbol-move (get-in state [:gesture :mode])) "Release to place · Esc cancels")
@@ -7556,8 +7561,10 @@
                    "Click to add branches · Alt allows overlap"))
              (when (get-in state [:item-menu :selection-preview])
                "Choose the command to select the highlighted artwork")
-             (when (or (get-in state [:item-menu :target]) (get-in state [:item-menu :atom-mark]))
-               "Delete removes the teal item")
+             (when-let [target (or (get-in state [:item-menu :target]) (get-in state [:item-menu :atom-mark]))]
+               (if (and (vector? target) (seq (get-in document (conj target :bracket-peers))))
+                 "Remove repeat unit leaves the atoms and bonds in place"
+                 "Delete removes the teal item"))
              (when (:blocked? spacing) "Adjust spacing or allow the overlap · Esc cancels")
              (when (and exact-transform? (get-in state [:transform-edit :blocked?]))
                "Adjust the transform or allow the overlap · Esc cancels")
