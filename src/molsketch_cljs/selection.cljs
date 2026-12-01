@@ -25,10 +25,10 @@
   (when (seq atoms)
     (groups/member-selection (:groups document) (m/molecular-items document (set atoms)))))
 
-(defn add-ring-items [document selection ring]
+(defn add-members [document selection items]
   (let [groups (:groups document)
         selected (groups/roots groups selection)
-        members (groups/member-selection groups (into ring (groups/selected-members selected)))]
+        members (groups/member-selection groups (into items (groups/selected-members selected)))]
     (m/expand-selection document (into members selected))))
 
 (defn chemical-type

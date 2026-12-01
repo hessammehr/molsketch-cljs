@@ -495,7 +495,7 @@
                           atoms (if (= scope :system) (when seed (ring-fills/ring-system document seed)) face)
                           picked (selection/ring-items document atoms)]
                       (require! (seq picked) (if by-atom? "The atom must belong to a ring" "The point must be inside a bounded ring"))
-                      (assoc context :selection (if add? (selection/add-ring-items document (:selection context) picked) picked)))
+                      (assoc context :selection (if add? (selection/add-members document (:selection context) picked) picked)))
       "set-sdf-data" (let [atom (reference context :nodes (:atom command))]
                        (assoc context :document (sdf-data/set-record document atom (:title command) (:fields command))))
       "select-reaction" (let [arrow (reference context :objects (:arrow command))

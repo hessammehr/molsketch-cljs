@@ -2673,7 +2673,7 @@
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
 
 (defn- selected-item-scope [state item]
-  (if (contains? (groups/selected-members (:selection state)) item)
+  (if (in-selection? (document state) (groups/selected-members (:selection state)) item)
     (groups/select-member item)
     #{item}))
 
@@ -2683,9 +2683,13 @@
        ;; Clicks can reach further than a grab. Keep a small margin for thin or rounded ink.
        (nil? (target state point (= :lasso (:tool state)) (/ selection-grab-pixels (get-in state [:view :zoom]))))))
 
-(defn- molecule-selection [document atom]
+(defn- molecule-nodes [document atom]
   (let [atoms (or (reactions/linked-participant document atom) (m/component document atom))]
-    (m/expand-selection document (into #{} (map #(vector :nodes %)) atoms))))
+    (into #{} (map #(vector :nodes %)) atoms)))
+
+(defn molecule-selection [document target]
+  (when-let [atom (first (m/selection-nodes document #{target}))]
+    (groups/member-selection (:groups document) (molecule-nodes document atom))))
 
 (defn- atom-drag [document selection [kind id :as target]]
   (when (and (= kind :nodes) (= selection #{target}))
@@ -2764,7 +2768,7 @@
         target (when-not frame-grab? pointed)
         arrow-body? (arrow-item? doc target)
         target-items (cond
-                       ring (molecule-selection doc (first (:face ring)))
+                       ring (m/expand-selection doc (molecule-nodes doc (first (:face ring))))
                        target (m/expand-selection doc (selected-item-scope state target))
                        :else #{})
         already-selected? (if ring (set/subset? target-items (:selection state))
@@ -5556,7 +5560,7 @@
         items (if (and (not= selection #{[:nodes atom]})
                        (contains? (m/selection-nodes base selection) atom))
                 selection
-                (molecule-selection base atom))]
+                (m/expand-selection base (molecule-nodes base atom)))]
     (begin-transform-edit (assoc state :message nil) :angle {:items items :pivot-atom atom})))
 
 (defn preview-spacing-edit [state value]
@@ -5738,10 +5742,10 @@
 
 (defn select-molecule [state target extend?]
   (let [doc (document state)]
-    (if-let [atom (first (m/selection-nodes doc #{target}))]
-      (let [picked (molecule-selection doc atom)]
-        (assoc (activate-tool state (if (= :lasso (:tool state)) :lasso :select))
-               :selection (if extend? (into (:selection state) picked) picked) :hover nil))
+    (if-let [picked (molecule-selection doc target)]
+      (assoc (activate-tool state (if (= :lasso (:tool state)) :lasso :select))
+             :selection (if extend? (selection/add-members doc (:selection state) picked) picked)
+             :hover nil)
       (assoc state :message "Point at an atom or bond to select its molecule"))))
 
 (defn- choose-chemical-items [state items message]
@@ -5757,7 +5761,7 @@
   (let [items-for (partial selection/ring-items document)
         seed (first face)
         ring (items-for face)
-        molecule (molecule-selection document seed)
+        molecule (molecule-nodes document seed)
         whole (into molecule (map #(vector :bonds %)) (m/bonds-in-selection document molecule))
         partial? #(not= whole %)
         partial-ring? (partial? ring)

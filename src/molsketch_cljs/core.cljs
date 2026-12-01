@@ -1546,8 +1546,9 @@
     (swap! app-state editor/finish-nudge))
   (when (= " " (.-key event)) (swap! app-state editor/release-space)))
 
-(defn- remember-area-drag [state dragged?]
-  (update state :recent-area-drags (fn [[_ previous]] [previous dragged?])))
+(defn- remember-canvas-release [state area-drag? & [before-selection]]
+  (update state :recent-canvas-releases
+          (fn [[_ previous]] [previous {:area-drag? area-drag? :before-selection before-selection}])))
 
 (defn- previewed-area-drag? [{:keys [mode area-dragged? selection-preview role-picks]}]
   (and area-dragged? (some? (if (= :reaction-box mode) role-picks selection-preview))))
@@ -1587,7 +1588,7 @@
   (let [state (if (= :reaction-box (get-in state [:gesture :mode]))
                 (editor/finish-role-box state)
                 (editor/finish-area-selection (use-visible-area-selection state rendered)))]
-    (remember-area-drag state true)))
+    (remember-canvas-release state true)))
 
 (defn interrupt-gesture [state rendered]
   (if (previewed-area-drag? (:gesture state))
@@ -6440,7 +6441,7 @@
                         (swap! app-state
                                #(cond-> (editor/pointer-up % position mods)
                                   (= 0 (.-button event))
-                                  (remember-area-drag (area-drag? gesture client))))))))))))))
+                                  (remember-canvas-release (area-drag? gesture client) (:before-selection gesture))))))))))))))
 
 (defn canvas-context-menu! [{:keys [app-state] :as session} ^js event]
   (.preventDefault event)
@@ -6458,11 +6459,11 @@
         (when at (open-item-menu! app-state at (.-altKey event)))))))
 
 (defn canvas-double-click! [{:keys [app-state] :as session} event]
-  (let [state @app-state]
+  (let [{:keys [recent-canvas-releases] :as state} @app-state]
     ;; The browser can count a captured drag as one of the two clicks.
     (when (and (#{:select :lasso} (:tool state))
                (not (editor/inline-source-active? state))
-               (not-any? true? (:recent-area-drags state))
+               (not-any? :area-drag? recent-canvas-releases)
                (not-any? state [:touch :reaction-edit :reaction-extension :alignment :structure-preview :branch-edit :alternative-edit]))
       (when-let [at (point session event)]
         (if-let [field (editor/transform-field-at state at)]
@@ -6480,7 +6481,11 @@
                   marker (swap! app-state #(editor/begin-stereo-edit (assoc % :selection #{[:nodes marker]})))
                   (and (= :objects kind) (get-in document [:objects id :bracket-members]))
                   (swap! app-state #(editor/begin-repeat (assoc % :selection #{}) #{item}))
-                  (#{:nodes :bonds} kind) (swap! app-state editor/select-molecule item extend?)
+                  (#{:nodes :bonds} kind)
+                  ;; The two clicks may have toggled an enclosing group.
+                  (let [before (:before-selection (first recent-canvas-releases))]
+                    (swap! app-state #(editor/select-molecule (if (and extend? before) (assoc % :selection before) %)
+                                                              item extend?)))
                   step (reset! app-state step)
                   (= :text object-kind)
                   (swap! app-state #(editor/begin-caption (assoc % :selection #{item} :hover item) at id))
@@ -7529,6 +7534,8 @@
              (when (get-in state [:item-menu :add-branches?])
                (or (get-in state [:bond-hover-preview :error])
                    "Click to add branches · Alt allows overlap"))
+             (when (get-in state [:item-menu :selection-preview])
+               "Choose the command to select the highlighted artwork")
              (when (or (get-in state [:item-menu :target]) (get-in state [:item-menu :atom-mark]))
                "Delete removes the teal item")
              (when (:blocked? spacing) "Adjust spacing or allow the overlap · Esc cancels")

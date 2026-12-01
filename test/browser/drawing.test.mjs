@@ -27492,9 +27492,9 @@ test("select and fill one fused face inside grouped artwork", async t => {
   await status.getByText("Ring added to selection", { exact: true }).waitFor();
   assert.deepEqual(await savedBonds(), system);
   await rightClick(first);
-  await checkPreview(action("Select ring system"), system);
-  await action("Select ring system").click();
-  await status.getByText("Ring system selected", { exact: true }).waitFor();
+  assert.equal(await action("Select ring system").count(), 0, "the fused system is the entire molecule");
+  await checkPreview(action("Select molecule"), system);
+  await action("Select molecule").click();
   assert.deepEqual(await savedBonds(), system);
   assert.deepEqual(await lineGeometry(canvas), chemistry);
   await screenshot(page, "grouped-fused-ring-system.png");
@@ -66106,6 +66106,8 @@ test("a reaction drag cancels on capture loss and commits only from its own poin
   await page.mouse.move(760, 16);
   await page.mouse.up();
   await page.waitForFunction(() => document.querySelector("svg.canvas").dataset.captureLost === "true");
+  await page.waitForFunction(before => document.querySelector('svg.canvas path[fill="none"][stroke-width]')
+    .getAttribute("d") === before, original.shafts[0]);
   await frame.waitFor();
   assert.deepEqual(await appearance(), original);
 
@@ -67079,6 +67081,93 @@ test("constrain a caption drag inside a group without moving its reaction", asyn
   await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
   await countBonds(26);
   (await position()).forEach((coordinate, axis) => near(Number(coordinate), Number(moved[axis]), 0.0001));
+});
+
+test("select one molecule inside a grouped reaction figure", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 960, height: 650 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/transfer/crowded-route.cdxml"));
+  await status.getByText(/Opened crowded-route.cdxml/).waitFor();
+  await countBonds(26);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Select all", exact: true }).click();
+  await chooseArrangement(page, "Group");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+
+  const midpoint = id => canvas.locator(`[data-bond="${id}"] line`).first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const at = await midpoint(54);
+  const scope = selectionAction(page, "Bond formatting");
+  const sixBonds = scope.getByText("6 bonds", { exact: true });
+  const menu = page.getByRole("menu", { name: "Bond options", exact: true });
+  const molecule = menu.getByRole("menuitem", { name: "Select molecule", exact: true });
+  const cdxml = async () => {
+    const saved = await saveChainFixture(page, tools, "grouped-reaction-molecule", "cdxml", true);
+    return new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  };
+  const checkSelection = async () => {
+    await sixBonds.waitFor({ state: "attached" });
+    const xml = await cdxml();
+    assert.deepEqual([...xml.getElementsByTagName("b")].map(bond => Number(bond.getAttribute("id"))).sort(),
+      [54, 55, 56, 57, 58, 59]);
+    assert.equal(xml.getElementsByTagName("step").length, 0);
+    assert.ok(!xml.documentElement.textContent.includes("Comparison standard"));
+  };
+
+  await page.mouse.click(...at, { button: "right" });
+  await molecule.hover();
+  const preview = canvas.locator("[data-selection-preview] [data-bond-highlight]");
+  await preview.nth(5).waitFor({ state: "attached" });
+  assert.deepEqual(await preview.evaluateAll(items => items.map(item => Number(item.dataset.bondHighlight)).sort()),
+    [54, 55, 56, 57, 58, 59]);
+  await status.getByText("Choose the command to select the highlighted artwork", { exact: true }).waitFor();
+  await page.keyboard.press("Delete");
+  await menu.waitFor();
+  assert.equal(await canvas.locator("[data-canvas-layer] [data-bond]").count(), 26);
+  await screenshot(page, "preview-one-molecule-in-group.png");
+  await molecule.click();
+  await checkSelection();
+  await canvas.press("Escape");
+  await page.mouse.click(...at);
+  await scope.getByText("26 bonds", { exact: true }).waitFor({ state: "attached" });
+  await page.mouse.dblclick(...at);
+  await checkSelection();
+  await canvas.press("Escape");
+  await page.mouse.move(...at);
+  await canvas.press("Space");
+  await checkSelection();
+  await page.keyboard.down("Shift");
+  await page.mouse.dblclick(...await midpoint(19));
+  await page.keyboard.up("Shift");
+  await scope.getByText("13 bonds", { exact: true }).waitFor({ state: "attached" });
+  assert.equal((await cdxml()).getElementsByTagName("b").length, 13);
+
+  await canvas.press("Escape");
+  await page.mouse.move(...at);
+  await canvas.press("Shift+v");
+  await sixBonds.waitFor({ state: "attached" });
+  const colour = "#21773F";
+  const palette = await openSelectionColours(page);
+  await palette.getByRole("button", { name: colour, exact: true }).click();
+  const ink = canvas.locator(`[data-bond]:has(line[stroke="${colour}" i])`);
+  const checkInk = async () => {
+    await ink.nth(5).waitFor({ state: "attached" });
+    assert.deepEqual(await ink.evaluateAll(bonds => bonds.map(bond => Number(bond.dataset.bond)).sort()),
+      [54, 55, 56, 57, 58, 59]);
+  };
+  await checkInk();
+  await screenshot(page, "recoloured-one-molecule-in-group.png");
+  const saved = await saveChainFixture(page, tools, "recoloured-grouped-reaction", "cdx");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(26);
+  await checkInk();
 });
 
 test("invert a mapped route selection and move only the grouped artwork outside it", async t => {

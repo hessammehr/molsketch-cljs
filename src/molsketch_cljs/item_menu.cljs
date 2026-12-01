@@ -210,7 +210,7 @@
                  (when-not (.-repeat event) (.click button)))
       (and (or mark target) plain? (#{"Delete" "Backspace"} key))
       (do (.preventDefault event)
-          (when-not (.-repeat event)
+          (when-not (or (.-repeat event) (get-in @app-state [:item-menu :selection-preview]))
             (choose! session nil
                      #(swap! app-state (if mark editor/delete-symbol editor/delete-pointed-item) (or mark target))
                      false)))
@@ -400,7 +400,7 @@
      (for [[label title items message]
            [["Select ring" "Select the atoms and bonds of this ring" (when partial-ring? ring) "Ring selected"]
             ["Add ring to selection" "Keep the existing selection and add this ring"
-             (when add? (selection/add-ring-items document selection ring)) "Ring added to selection"]
+             (when add? (selection/add-members document selection ring)) "Ring added to selection"]
             ["Select ring system" "Select fused, spiro and bridged rings without their branches"
              system "Ring system selected"]]
            :when items]
@@ -412,15 +412,17 @@
         label])]))
 
 (defn- molecule-actions [{:keys [app-state] :as session} document target]
-  (let [choose #(choose! session #{target} %1 %2)]
+  (let [picked (editor/molecule-selection document target)
+        preview (m/molecular-items document (m/selection-nodes document picked))]
     [:<>
-     [:button {:type "button" :role "menuitem" :class "item-inspector"
-               :title "Shift+V" :on-click #(choose (fn [] (swap! app-state editor/select-molecule target false)) false)}
+     [:button (assoc (selection-preview-attrs app-state preview)
+                     :type "button" :role "menuitem" :class "item-inspector" :title "Shift+V"
+                     :on-click #(choose! session nil (fn [] (swap! app-state editor/select-molecule target false)) false))
       "Select molecule"]
      [reaction-selection-actions session document target]
      (when (reaction-geometry/linked-reagent document target)
        [:button {:type "button" :role "menuitem"
-                 :on-click #(choose (fn [] (swap! app-state editor/unlink-condition target)) false)}
+                 :on-click #(choose! session #{target} (fn [] (swap! app-state editor/unlink-condition target)) false)}
         "Unlink reaction reagent"])]))
 
 (defn- branch-actions [app-state document selection bond-id choose branch-preview!]
