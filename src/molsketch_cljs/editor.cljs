@@ -1171,10 +1171,11 @@
     (cond-> {:error message}
       (= :mechanism-clearance feature) (assoc :curve-obstacles obstacles)
       bond-collision (assoc :bond-collision bond-collision
-                            :error (if (:covered-by-labels? bond-collision) message
+                            :error (if (seq (:unpainted-ends bond-collision)) message
                                      (str message " · Hold Alt to allow overlap")))
       chain-collision (assoc :chain-collision chain-collision
-                             :error (str message " · Shift flips · Alt allows overlap"))
+                             :error (if (seq (:unpainted-ends chain-collision)) message
+                                      (str message " · Shift flips · Alt allows overlap")))
       ring-collision (assoc :ring-collision ring-collision
                             :error (str message
                                         (case feature
@@ -3840,9 +3841,9 @@
     (throw (ex-info "Move overlapping atoms apart before connecting them" {}))
     (let [candidate (drawing/reflow-imported-labels document (construction/draw-bond document a b properties) [a b])
           id (construction/edge-id candidate a b)]
-      (when-not (seq (drawing/bond-primitives (drawing/bond candidate id)))
+      (when-let [ends (construction/unpainted-bond-ends candidate id)]
         (throw (ex-info "Move the atoms apart to make the bond visible"
-                        {:bond-collision {:covered-by-labels? true :obstacles {:nodes #{a b}} :document document}})))
+                        {:bond-collision {:unpainted-ends ends :obstacles {:nodes ends} :document document}})))
       candidate)))
 
 (def opposite-bond-brush
@@ -4027,10 +4028,7 @@
           (partial mechanism-arrows/reflow-edited-ink document))))
 
 (defn build-chain [document options]
-  (let [ends (keep options [:atom :join])
-        labels #(drawing/reflow-imported-labels document % ends)
-        preview (construction-reaction-preview document options)]
-    (update (construction/chain document options (if preview (comp preview labels) identity)) :document labels)))
+  (construction/chain document options (or (construction-reaction-preview document options) identity)))
 
 (defn build-ring [document options]
   (construction/ring document options (construction-reaction-preview document options)))
@@ -5248,7 +5246,7 @@
   (let [{:keys [base bond-properties bond-target bond-collision error dragged?]} (:gesture state)
         display (:display bond-properties)]
     (cond
-      (and error (or (not dragged?) (:covered-by-labels? bond-collision)))
+      (and error (or (not dragged?) (seq (:unpainted-ends bond-collision))))
       (assoc (repoint (cancel state)) :message error)
       (or error bond-target) (cancel state)
       :else
@@ -5321,10 +5319,12 @@
                         (update :selection set/difference (:target-items gesture))
                         (= :arrow (:tool state)) repoint)))
       :bond (finish-bond state doc point)
-      :chain (let [{:keys [error connect-to selection target]} (:gesture state)]
-               (if (and moved? (not error))
+      :chain (let [{:keys [error chain-collision connect-to selection target]} (:gesture state)]
+               (cond
+                 (seq (:unpainted-ends chain-collision)) (assoc (cancel state) :message error)
+                 (and moved? (not error))
                  (assoc (commit state doc) :selection (if (or (= :nodes (first target)) connect-to) #{} selection))
-                 (cancel state)))
+                 :else (cancel state)))
       :arrow (let [{:keys [reaction-link curve-error preview blocked-arrow dragged?]} (:gesture state)
                    pending (pending-arrow state)
                    contact (when (and (not pending) (not dragged?) (snap-curve-ends? state modifiers))

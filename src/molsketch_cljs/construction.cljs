@@ -268,6 +268,10 @@
                             connected [a b])]
         (if (> order 1) (clear-planar-carbon-stereo document changed [a b]) changed)))))
 
+(defn unpainted-bond-ends [document id]
+  (when-not (seq (drawing/bond-primitives (drawing/bond document id)))
+    (get-in document [:bonds id :nodes])))
+
 (defn extend-bond [document atom endpoint properties space?]
   (let [[extended terminal] (m/add-atom document endpoint)
         connected (draw-bond extended atom terminal properties)
@@ -874,14 +878,15 @@
                              points)))
                        phases))))))))
 
-(defn- add-chain-path [document atom join points]
-  (let [[document first-id] (if atom [document atom] (m/add-atom document (first points)))
+(defn- add-chain-path [before atom join points]
+  (let [[document first-id] (if atom [before atom] (m/add-atom before (first points)))
         penultimate (- (count points) 2)
         [document ids] (reduce (fn [[doc ids] [i point]]
                                  (let [[doc id] (if (and join (= i penultimate)) [doc join] (m/add-atom doc point))]
                                    [(draw-bond doc (peek ids) id {}) (conj ids id)]))
                                [document [first-id]] (map-indexed vector (rest points)))]
-    {:document document :atoms ids}))
+    {:document (drawing/reflow-imported-labels before document (keep identity [atom join]))
+     :atoms ids}))
 
 (defn- chain-obstacles [before {:keys [atoms] draft :document} document]
   (let [source (existing-artwork before draft document)
@@ -893,6 +898,7 @@
         anchors (into #{} (filter (:nodes before)) [(first atoms) (peek atoms)])
         new-atoms (map position (remove anchors atoms))
         colliding-atoms (atoms-on-edges source edges anchors radius)
+        unpainted-ends (into #{} (mapcat #(unpainted-bond-ends document %)) bonds)
         strokes (for [id bonds
                       :let [[a b] (m/ends (get-in document [:bonds id]))
                             axis (drawing/visible-bond-axis document a b width)]
@@ -900,7 +906,8 @@
                   [axis radius])]
     {:document source :chain-edges edges :crossing-bonds (crossing-bonds source edges nil new-atoms radius)
      :colliding-atoms colliding-atoms
-     :overlapping-labels (drawing/atom-labels-across source strokes anchors)
+     :unpainted-ends unpainted-ends
+     :overlapping-labels (into (drawing/atom-labels-across source strokes anchors) (filter (:nodes source)) unpainted-ends)
      :overlapping-artwork (drawing/foreground-artwork-across source strokes)
      :mechanism-arrows (drawing/mechanism-arrow-contact source (mapcat #(drawing/bond-paint-regions document %) bonds)
                                                      anchors)}))
@@ -908,13 +915,14 @@
 (defn- choose-chain [document {:keys [atom join alternate? allow-crossings? allow-overlap?]} paths preview]
   (let [candidate (fn [points]
                     (let [result (add-chain-path document atom join points)
-                          {:keys [crossing-bonds colliding-atoms overlapping-labels overlapping-artwork mechanism-arrows]
+                          {:keys [crossing-bonds colliding-atoms overlapping-labels overlapping-artwork mechanism-arrows unpainted-ends]
                            :as obstacles}
                           (chain-obstacles document result (preview (:document result)))
                           skeleton? (or (seq crossing-bonds) (seq colliding-atoms))
                           labels? (seq overlapping-labels)
                           artwork? (seq overlapping-artwork)
                           error (cond
+                                  (seq unpainted-ends) "Move the atoms apart to make the bond visible"
                                   (and skeleton? (not allow-crossings?)) "Chain would cross the existing structure"
                                   (and labels? (not allow-crossings?)) "Chain would cross an existing atom label"
                                   (and (seq mechanism-arrows) (not allow-overlap?)) "Chain would cross a mechanism arrow"
@@ -951,7 +959,8 @@
                   (conj (flip-chain layout)))
         length (get-in document [:style :bond-length])
         points (fn [{:keys [angle flip?]}] (chain-points start bonds length angle flip?))]
-    (if (and allow-crossings? allow-overlap? (not auto-flip?))
+    (if (and allow-crossings? allow-overlap? (not auto-flip?)
+             (not (and atom (seq (drawing/atom-runs document atom)))))
       (add-chain-path document atom nil (points layout))
       (choose-chain document options (map points layouts) preview))))
 
