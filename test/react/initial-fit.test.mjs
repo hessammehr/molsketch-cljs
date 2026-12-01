@@ -284,4 +284,37 @@ test("use the packaged React editor in a host application", async t => {
     await page.getByRole("status").getByText("Opened cleaned-entry.molsketch", { exact: false }).waitFor();
     assert.deepEqual(await geometry(), cleaned);
   });
+  await t.test("publish a keyboard-saved transform to the React host once", async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    page.setDefaultTimeout(2500);
+    await page.goto(`http://127.0.0.1:${server.address().port}/`);
+    const canvas = page.getByRole("application", { name: "Chemical structure editor" });
+    await canvas.locator("[data-bond]").nth(31).waitFor({ state: "attached" });
+    const countChanges = () => page.evaluate(() => window.drawingChanges);
+    const status = page.getByRole("status");
+    await canvas.press("ControlOrMeta+a");
+    await canvas.press("Shift+d");
+    const editor = page.getByRole("dialog", { name: "Transform selection", exact: true });
+    const scale = editor.getByRole("spinbutton", { name: "Scale (%)", exact: true });
+    await scale.fill("0");
+    await scale.press("ControlOrMeta+s");
+    await editor.getByRole("alert").getByText(/scale greater than 0/).waitFor();
+    assert.equal(await countChanges(), 0);
+
+    await scale.fill("125");
+    await editor.getByRole("button", { name: "Apply", exact: true, disabled: false }).waitFor();
+    assert.equal(await countChanges(), 0);
+    const [download] = await Promise.all([
+      page.waitForEvent("download", { timeout: 2500 }),
+      scale.press("ControlOrMeta+s"),
+    ]);
+    assert.match(download.suggestedFilename(), /\.molsketch$/);
+    await editor.waitFor({ state: "detached" });
+    await status.getByText("Drawing exported", { exact: true }).waitFor();
+    assert.equal(await countChanges(), 1);
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone", { exact: true }).waitFor();
+    assert.equal(await countChanges(), 2);
+  });
 });

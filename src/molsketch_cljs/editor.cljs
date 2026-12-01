@@ -6881,7 +6881,8 @@
 (def item-edit-appliers
   {:atom-edit apply-atom-edit :text-edit apply-caption :caption-format apply-caption-format
    :bond-edit apply-bond-edit :arrow-edit apply-arrow
-   :math-edit apply-math :condense-edit apply-condensation :repeat-edit apply-repeat})
+   :math-edit apply-math :condense-edit apply-condensation :repeat-edit apply-repeat
+   :transform-edit apply-transform-edit})
 
 (defn item-edit-key [state]
   (or (when (or (get-in state [:structure-preview :floating?]) (geometry-preview? (:structure-preview state)))

@@ -1198,12 +1198,17 @@
     (cond-> edited
       (and (:reaction-edit edited) (not (get edited item))) (editor/finish-reaction true))))
 
+(declare update-transform!)
+
 (defn- save-open-edit! [{:keys [app-state svg-element] :as session} item apply-edit]
   (let [state @app-state
         base (or (get-in state [:reaction-edit :base]) (get-in state [item :base]))]
     (if (and base (not= base (get-in state [:history :present])))
       (message! session "The drawing changed. Reopen the edit before saving.")
-      (let [edited (swap! app-state apply-for-save item apply-edit)]
+      (let [apply-draft #(apply-for-save % item apply-edit)
+            edited (if (= item :transform-edit)
+                     (do (update-transform! session apply-draft) @app-state)
+                     (swap! app-state apply-draft))]
         (cond
           (not (or (get edited item) (:reaction-edit edited)))
           (do (events/focus-canvas! @svg-element) (save! session :native))

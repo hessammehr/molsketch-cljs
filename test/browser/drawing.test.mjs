@@ -10929,9 +10929,13 @@ test("edit an imported ecdysteroid from a pointed atom without replacing another
   const transform = page.getByRole("dialog", { name: "Transform around atom", exact: true });
   const angle = transform.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
   const marker = canvas.locator('[data-transform-pivot="54"]');
+  const waitForTurn = () => page.waitForFunction(x => {
+    const first = document.querySelector("[data-canvas-layer] [data-bond] line");
+    return first && first.x1.baseVal.value !== x;
+  }, starting[0][0]);
   await marker.waitFor();
   await angle.fill("15");
-  assert.notDeepEqual(await lineGeometry(canvas), starting);
+  await waitForTurn();
   assert.deepEqual((await lineGeometry(canvas)).slice(-6), starting.slice(-6));
   await cancel(transform);
 
@@ -10951,6 +10955,7 @@ test("edit an imported ecdysteroid from a pointed atom without replacing another
 
   await open("Transform around this atom…");
   await angle.fill("15");
+  await waitForTurn();
   const preview = await lineGeometry(canvas);
   await screenshot(page, "pointed-ecdysteroid-transform.png");
   await transform.getByRole("button", { name: "Apply", exact: true }).click();
@@ -22324,6 +22329,71 @@ test("save a drawing from an open reaction condition with the keyboard", async t
   await countBonds(17);
   assert.equal((await saveChainFixture(page, tools, "saved-label", "smiles")).buffer.toString().trim(),
     "c1ccncc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
+});
+
+test("save a valid exact transform from its focused field in a compact pane", async t => {
+  const session = await drawing(t);
+  const { page, canvas, tools, countBonds } = session;
+  const { caption, midpoint } = await drawCaptionedRoute(session);
+  const before = await lineGeometry(canvas);
+  await page.mouse.click(...await midpoint(0), { button: "right" });
+  await page.getByRole("menuitem", { name: "Select reaction route", exact: true }).click();
+  await chooseArrangement(page, "Transform…");
+  const dialog = page.getByRole("dialog", { name: "Transform selection", exact: true });
+  const angle = dialog.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
+  const scale = dialog.getByRole("spinbutton", { name: "Scale (%)", exact: true });
+  await page.setViewportSize({ width: 320, height: 216 });
+  const compact = page.locator(".molsketch-editor[data-compact-inline-edit]");
+  await compact.waitFor();
+
+  let downloads = 0;
+  page.on("download", () => ++downloads);
+  await angle.fill("15");
+  await scale.fill("0");
+  const invalid = dialog.getByRole("alert").getByText(/scale greater than 0/);
+  await invalid.waitFor();
+  await scale.press("ControlOrMeta+s");
+  await invalid.waitFor();
+  assert.equal(await scale.evaluate(node => node === document.activeElement), true);
+  assert.equal(downloads, 0);
+  assert.deepEqual(await lineGeometry(canvas), before);
+
+  await scale.fill("120");
+  await dialog.getByRole("button", { name: "Apply", exact: true, disabled: false }).waitFor();
+  const preview = await lineGeometry(canvas);
+  assert.notDeepEqual(preview, before);
+  await screenshot(page, "exact-transform-keyboard-save.png");
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 2500 }),
+    scale.press("ControlOrMeta+s"),
+  ]);
+  assert.equal(downloads, 1);
+  assert.match(download.suggestedFilename(), /\.molsketch$/);
+  await dialog.waitFor({ state: "detached" });
+  await compact.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.equal(await canvas.evaluate(node => node === document.activeElement), true);
+
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  const name = "saved-transform.molsketch";
+  const file = tools.getByLabel("File", { exact: true });
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/octet-stream",
+    buffer: await readFile(await download.path()) });
+  await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+  await countBonds(17);
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await caption("Pd/C").waitFor();
+  await caption("Heat").waitFor();
+  assert.equal((await saveChainFixture(page, tools, "saved-transform", "smiles")).buffer.toString().trim(),
+    "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
 });
 
 test("wait for a valid formula before saving a drawing with the keyboard", async t => {

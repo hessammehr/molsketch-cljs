@@ -298,4 +298,4 @@ A completed drawing gesture is one undo step. Edits autosave in browser storage.
 
 If copying or saving SMILES reports a valence or aromaticity problem, click **Locate chemical issue** in the findings panel to select and zoom to the affected atoms. For an atom inside a condensed fragment, Molsketch selects its label.
 
-**⌘/Ctrl-S** applies a caption, atom, bond, arrow, or reaction scheme edit and saves the editable drawing. With LaTeX, it waits for the preview. Drafts that need correction stay open.
+**⌘/Ctrl-S** applies a caption, atom, bond, arrow, reaction scheme, or exact transform edit and saves the editable drawing. With LaTeX, it waits for the preview. Drafts that need correction stay open.
