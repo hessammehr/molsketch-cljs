@@ -483,6 +483,7 @@
 :where(.molsketch-editor) .selection-arrange-menu .arrange-commands button {
   text-align: left; white-space: normal; overflow-wrap: anywhere;
 }
+:where(.molsketch-editor) .selection-arrange-menu .reference-alignment-command { grid-column: 1 / -1; }
 :where(.molsketch-editor) .selection-toolbar[data-options-up] .selection-arrange-menu .arrange-commands {
   order: -1; margin-block: 0 2px; border-top: 0; border-bottom: 1px solid #dce2de;
 }

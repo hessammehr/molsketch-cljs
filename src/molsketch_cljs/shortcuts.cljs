@@ -101,6 +101,7 @@
      ["Group / ungroup" "⌘/Ctrl + G / ⌘/Ctrl + Shift + G"]
      ["Nudge selection, lone pair, charge or radical dot" "Arrow keys / Shift + Arrow keys for larger steps"]
      ["Exact position, rotation and scale" "Shift + D / Double-click rotate or scale handle"]
+     ["Scale selection in steps" "< / >"]
      ["Clean molecular geometry" "L"]
      ["Undo / redo" "⌘/Ctrl + Z / ⌘/Ctrl + Shift + Z"]
      ["Pan canvas" "Scroll / hold Space and drag / middle-button drag"]

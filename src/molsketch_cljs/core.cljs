@@ -2319,11 +2319,12 @@
 (defn adaptive-label [label compact]
   (if compact [:<> [:span.tool-label label] [:span.tool-compact {:aria-hidden true} compact]] label))
 
-(defn open-tool-variants! [event menu]
+(defn open-tool-variants! [event menu & [position!]]
   (when (= "ArrowDown" (.-key event))
     (.preventDefault event)
     (.stopPropagation event)
     (set! (.-open menu) true)
+    (when position! (position! menu))
     (some-> (or (.querySelector menu "button[aria-pressed='true']") (.querySelector menu "button")) .focus)))
 
 (defn toolbar-button [{:keys [app-state svg-element]} label shortcut active? arm
@@ -4058,7 +4059,7 @@
          (when error [:small.atom-error {:role "alert"} error])])]]))
 
 (defn colour-menu [{:keys [svg-element]}
-                   {:keys [label trigger class colours current recent clear? scope apply! preview! panel-style]}]
+                   {:keys [label trigger class colours current recent clear? scope apply! preview! panel-style position!]}]
   (r/with-let [draft (r/atom nil)]
     (let [value (or @draft (when (ring-fills/colour? current) current) recent (first colours))
           hex (ring-fills/hex-colour value)
@@ -4114,9 +4115,20 @@
                   :on-key-down #(when (= "Enter" (.-key %)) (submit! %))}]
          [:button {:type "submit" :disabled (nil? hex)} "Apply"]]]
        {:aria-label label :title label
-        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
-       {:on-key-down-capture #(when (= "Escape" (.-key %)) (clear!))
-        :on-toggle #(when-not (.-open (.-currentTarget %)) (clear!))}])
+        :on-click (when position!
+                    (fn [event]
+                      (.preventDefault event)
+                      (let [menu (.-parentElement (.-currentTarget event))]
+                        (set! (.-open menu) (not (.-open menu)))
+                        (when (.-open menu) (position! menu)))))
+        :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)) position!)}
+       {:ref (when position! #(command-menu/position-after-layout! position! %))
+        :on-key-down-capture #(when (= "Escape" (.-key %)) (clear!))
+        :on-toggle (fn [event]
+                     (let [menu (.-currentTarget event)]
+                       (if (.-open menu)
+                         (when position! (position! menu))
+                         (clear!))))}])
     (finally (when preview! (preview! nil)))))
 
 (defn- artwork-colours [document]
@@ -4140,22 +4152,27 @@
         (if (> left-room right-room) 6 (- canvas-width width 6))))))
 
 (defn- selection-popover-style [[canvas-width canvas-height :as size] [left top right bottom :as toolbar]
-                                artwork ink selection face-centre width preferred-height dock? & [minimum-width]]
+                                artwork ink selection protected-point width preferred-height dock? & [minimum-width anchor]]
   (let [width (max 0 (min width (- canvas-width 12)))
         height (max 0 (min preferred-height (- canvas-height 12)))
         room-below (- canvas-height bottom 11)
         room-above (- top 11)
         below? (or (>= room-below height) (>= room-below room-above))
-        left-edge (min left (- canvas-width width 6))
+        anchor-centre (when anchor (v/box-center anchor))
+        left-edge (max 6 (min (if anchor-centre (- (first anchor-centre) (/ width 2)) left)
+                              (- canvas-width width 6)))
         preferred-top (if below? (+ bottom 5) (- top height 5))
         preferred {:left left-edge :top (max 6 (min preferred-top (- canvas-height height 6))) :max-height height}
         ;; A short action menu can fit where a longer list would show only one command.
         readable-height (if (<= preferred-height 80) 46 72)
         compact-gap 4
         locate (fn [boxes minimum-height & [compact-widths]]
-                 (let [boxes (cond-> boxes face-centre (conj face-centre))
+                 (let [boxes (cond-> boxes protected-point (conj protected-point))
                        position (clear-inline-controls size preferred [width height] toolbar boxes
                                                        (cond-> {:minimum-height minimum-height :top-positioned? true}
+                                                         anchor-centre (assoc :proximity-point anchor-centre
+                                                                             :maximum-separation (if (< canvas-height 132) 86 54)
+                                                                             :nearby-gaps 8)
                                                          compact-widths
                                                          (assoc :compact-widths compact-widths :gap compact-gap)))]
                    (when (:max-width position) position)))
@@ -4176,17 +4193,18 @@
                          (or (locate @ink 38 compact-widths)
                              (locate @selection 38 compact-widths)
                              (locate [] 38 compact-widths)))
-                       (when-let [left (side-of-face canvas-width width face-centre)]
+                       (when-let [left (when-not anchor (side-of-face canvas-width width protected-point))]
                          (assoc preferred :left left))))]
-    (merge {:width (:max-width position width)
-            :left (- (if position (:left position) left-edge) left) :right "auto"}
-           (if position
-             {:top (- (:top position) top) :max-height (min height (:max-height position))}
-             (cond
-               (or dock? (< (max room-above room-below) 85))
-               {:top (- 6 top) :max-height height}
-               below? {:max-height (min height room-below)}
-               :else {:top "auto" :bottom "calc(100% + 5px)" :max-height (min height room-above)})))))
+    (when (or position (nil? anchor))
+      (merge {:width (:max-width position width)
+              :left (- (if position (:left position) left-edge) left) :right "auto"}
+             (if position
+               {:top (- (:top position) top) :max-height (min height (:max-height position))}
+               (cond
+                 (or dock? (< (max room-above room-below) 85))
+                 {:top (- 6 top) :max-height height}
+                 below? {:max-height (min height room-below)}
+                 :else {:top "auto" :bottom "calc(100% + 5px)" :max-height (min height room-above)}))))))
 
 (defonce ^:private selection-popover-cache (js/WeakMap.))
 
@@ -4201,22 +4219,47 @@
             ink (delay (let [fills (map (comp v/points-box :points) (ring-fills/layers document))]
                          (mapv screen (concat (formatting-ink document) fills grips))))
             selection (delay (mapv screen (conj grips bounds)))
-            styles (memoize (partial selection-popover-style size toolbar artwork ink selection (some-> face-centre screen)))]
+            selected-centre (when bounds (let [[x y] (v/box-center bounds)] [x y x y]))
+            styles (memoize
+                    (fn [width height dock? & [minimum-width measured-toolbar anchor]]
+                      (selection-popover-style size (or measured-toolbar toolbar) artwork ink selection
+                                               (some-> (or face-centre (when anchor selected-centre)) screen)
+                                               width height dock? minimum-width anchor)))]
         (.set selection-popover-cache document [layout styles])
         styles))))
 
-(defn- selection-colour-menu [{:keys [app-state] :as session} state document items partial? panel-style]
+(defn- position-colour-palette! [layout width height compact? menu]
+  (let [bar (.closest menu ".selection-toolbar")
+        pane (.getBoundingClientRect (.closest bar ".canvas-wrap"))
+        screen-box (fn [element]
+                     (let [box (.getBoundingClientRect element)]
+                       [(- (.-left box) (.-left pane)) (- (.-top box) (.-top pane))
+                        (- (.-right box) (.-left pane)) (- (.-bottom box) (.-top pane))]))
+        toolbar (screen-box bar)
+        anchor (screen-box (.-firstElementChild menu))
+        style (.-style (.-lastElementChild menu))
+        placement (or (layout width height compact? nil toolbar anchor)
+                      (layout width height compact?))]
+    (doseq [key [:left :right :top :bottom :width :max-height]]
+      (if-let [value (placement key)]
+        (.setProperty style (name key) (if (number? value) (str value "px") value))
+        (.removeProperty style (name key))))))
+
+(defn- selection-colour-menu [{:keys [app-state] :as session} state document items partial? layout compact?]
   (let [selected (:selection state)
         palette (artwork-colours document)
         foreground (first palette)
         colours (into #{} (map #(str/upper-case (or (get-in document (into % [:style :color])) foreground))) items)
         current (when (= 1 (count colours)) (first colours))
-        chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))]
+        chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))
+        width (if compact? 100 224)
+        height (if (and compact? partial?) 189 173)]
     [colour-menu session {:label "Selection colour"
                           :class (cond-> "selection-colour-menu" partial? (str " ink-colour-menu"))
                           :scope (if partial? "Drawing ink" "Selected artwork")
                           :trigger [:<> chip [:span.selection-action-label "Colour"]]
-                          :colours palette :current current :panel-style panel-style
+                          :colours palette :current current :panel-style (layout width height compact?)
+                          :position! (partial position-colour-palette! layout width height compact?)
                           :preview! #(preview-selection-colour! session %)
                           :recent (:custom-drawing-colour state)
                           :apply! (fn [colour custom?]
@@ -4480,17 +4523,18 @@
     (finally (clear-file-hover! hover))))
 
 (def ^:private selection-options
-  [["Selection"
-    [["Duplicate" :duplicate nil "⌘/Ctrl-D"] ["Delete selection" :delete nil "Delete"] ["Fit selection" :fit nil "Shift-F"]]]
+  [["Edit"
+    [["Duplicate" :duplicate nil "⌘/Ctrl-D"] ["Delete selection" :delete nil "Delete"]]]
    ["Transform"
     [["Flip branch" :flip-branch nil] ["Transform…" :transform nil "Shift-D"]
-     ["Flip horizontally" :reflect :x "X"] ["Flip vertically" :reflect :y "Y"]
-     ["Scale up 10%" :scale 1.1 ">"] ["Scale down" :scale (/ 1 1.1) "<"]]]
-   ["Arrange"
-    [["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]
-     ["Align to artwork…" :align-to nil]
-     ["Align left" :align :left] ["Align centres" :align :center] ["Align right" :align :right]
-     ["Align top" :align :top] ["Align middles" :align :middle] ["Align bottom" :align :bottom]
+     ["Flip horizontally" :reflect :x "X"] ["Flip vertically" :reflect :y "Y"]]]
+   ["Grouping"
+    [["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]]]
+   ["Align & space"
+    [["Align to artwork…" :align-to nil]
+     ["Align left" :align :left] ["Align top" :align :top]
+     ["Align centres" :align :center] ["Align middles" :align :middle]
+     ["Align right" :align :right] ["Align bottom" :align :bottom]
      ["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]]
    ["Layer order" [["Bring to front" :layer :front] ["Send to back" :layer :back]]]])
 
@@ -4526,22 +4570,24 @@
         inset 6
         width (min (if (.contains (.-classList bar) "compact-selection-toolbar") 200 286)
                    (- (.-width pane) (* 2 inset)))
+        limit (if (< (.-height pane) 280) 144 312)
         ceiling (+ (.-top pane) inset)
         floor (- (.-bottom pane) inset)]
     (.removeAttribute bar "data-options-up")
     (.setProperty style "--selection-expanded-width" (str width "px"))
     (.setProperty style "--selection-expanded-shift-x" "0px")
     (.setProperty style "--selection-expanded-shift-y" "0px")
-    (.setProperty style "--selection-expanded-room" "144px")
+    (.setProperty style "--selection-expanded-room" (str limit "px"))
     (let [box (.getBoundingClientRect bar)
           commands (.getBoundingClientRect panel)
           header (- (.-top commands) (.-top box))
           above (- (.-top box) ceiling)
           below (- floor (.-top box) header 4)
-          up? (and (< below 144) (> above below))
+          wanted (.-offsetHeight panel)
+          up? (and (< below wanted) (> above below))
           capacity (max 24 (- floor ceiling header 4))
           minimum (min capacity 64)
-          room (min capacity (max minimum (min 144 (if up? above below))))
+          room (min capacity (max minimum (min wanted (if up? above below))))
           shift-x (min 0 (- (.-right pane) inset (.-right box)))
           _ (when up? (.setAttribute bar "data-options-up" "true"))
           _ (.setProperty style "--selection-expanded-room" (str room "px"))
@@ -4591,6 +4637,7 @@
                  :let [label (if (and (= :ungroup operation) faded?) "Ungroup and remove fade" label)]]
              ^{:key label}
              [:button {:type "button" :role "menuitem" :tab-index -1
+                       :class (when (= :align-to operation) "reference-alignment-command")
                        :title (if (= :layer operation)
                                 (if (= :front argument)
                                   "Place the selected artwork above chemistry and other artwork"
@@ -4600,7 +4647,6 @@
                        :on-click (fn [event]
                                    (command-menu/close! (.closest (.-currentTarget event) "details"))
                                    (case operation
-                                     :fit (fit! session true)
                                      :delete (swap! app-state editor/delete-items selection)
                                      :flip-branch (begin-branch-preview! session attachment :reflect fixed)
                                      (arrange! session operation argument))
@@ -4608,8 +4654,11 @@
               label])]))
      (when text-counts
        [selection-command-section "Typography" (selection-menu-actions session (typography-options session text-counts) false)])
-     (when inspection-atoms
-       [selection-command-section "Inspect" (selection-menu-actions session (molecule-commands session document expanded inspection-atoms))])]))
+     [selection-command-section "View & inspect"
+      (selection-menu-actions session
+                              (into [["Fit selection" #(fit! session true) "Shift-F"]]
+                                    (when inspection-atoms
+                                      (molecule-commands session document expanded inspection-atoms))))]]))
 
 (defn- open-tools-menu! [event]
   (when (= "ArrowDown" (.-key event))
@@ -6267,8 +6316,7 @@
              (when bracket-ids
                [bracket-mark-menu session document bracket-ids (menu-style 106 44 short?)])
              (when colour-items
-               [selection-colour-menu session state document colour-items partial-colour?
-                (menu-style (if compact? 100 224) (if (and compact? partial-colour?) 189 173) compact?)])])
+               [selection-colour-menu session state document colour-items partial-colour? menu-style compact?])])
           [charge-notation-control session document charge-ids]
           (when (= :lone-pair symbol)
             [toolbar-button session [:<> (tool-icons/icon :reset) [:span.selection-action-label "Auto position"]]

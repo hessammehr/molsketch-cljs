@@ -4,6 +4,12 @@
   (set! (.-open menu) false)
   (some-> (.querySelector menu "summary") .focus))
 
+(defn position-after-layout! [position! menu]
+  (when (and position! menu (.-open menu))
+    ;; The parent may fit the toolbar during the same commit.
+    (js/requestAnimationFrame #(when (and (.-isConnected menu) (.-open menu))
+                                 (position! menu)))))
+
 (defn- commands [menu]
   (vec (array-seq (.querySelectorAll menu "button[role=menuitem]:not(:disabled)"))))
 
@@ -46,12 +52,7 @@
 
 (defn menu [{:keys [label trigger class nested? disabled? closed-key! panel position! focus-scope]} & children]
   [:details {:class class
-             :ref (when position!
-                    (fn [menu]
-                      (when (and menu (.-open menu))
-                        ;; The parent's ref fits the toolbar during the same commit.
-                        (js/requestAnimationFrame #(when (and (.-isConnected menu) (.-open menu))
-                                                     (position! menu))))))
+             :ref (when position! #(position-after-layout! position! %))
              :on-key-down #(key-down! nested? disabled? closed-key! position! %)
              :on-toggle (fn [event]
                           (let [menu (.-currentTarget event)]

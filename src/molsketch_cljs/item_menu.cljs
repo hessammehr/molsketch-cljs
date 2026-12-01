@@ -419,13 +419,15 @@
         label])]))
 
 (defn- molecule-actions [{:keys [app-state] :as session} document target]
-  (let [picked (editor/molecule-selection document target)
+  (let [{:keys [selection tool symbol-selection]} @app-state
+        picked (editor/molecule-selection document target)
         preview (m/molecular-items document (m/selection-nodes document picked))]
     [:<>
-     [:button (assoc (selection-preview-attrs app-state preview)
-                     :type "button" :role "menuitem" :class "item-inspector" :title "Shift+V"
-                     :on-click #(choose! session nil (fn [] (swap! app-state editor/select-molecule target false)) false))
-      "Select molecule"]
+     (when (or (not= picked selection) symbol-selection (not (#{:select :lasso} tool)))
+       [:button (assoc (selection-preview-attrs app-state preview)
+                       :type "button" :role "menuitem" :class "item-inspector" :title "Shift+V"
+                       :on-click #(choose! session nil (fn [] (swap! app-state editor/select-molecule target false)) false))
+        "Select molecule"])
      [reaction-selection-actions session document target]
      (when (reaction-geometry/linked-reagent document target)
        [:button {:type "button" :role "menuitem"

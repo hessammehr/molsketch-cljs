@@ -8215,6 +8215,9 @@ test("expand selection options and flip only the selected branch", async t => {
   await toggle.click();
   await assertSelectionOptionsExpandedInPlace(actions, options);
   assert.ok((await actions.boundingBox()).height > closed.height);
+  const [panelHeight, contentHeight] = await options.evaluate(panel => [panel.clientHeight, panel.scrollHeight]);
+  assert.ok(panelHeight >= contentHeight,
+    `the branch commands need ${contentHeight}px and have ${panelHeight}px in a full-height canvas`);
   assert.equal(await options.getByRole("menuitem", { name: /Flip (horizontally|vertically)/ }).count(), 0);
   const flip = options.getByRole("group", { name: "Transform", exact: true })
     .getByRole("menuitem", { name: "Flip branch", exact: true });
@@ -26254,6 +26257,68 @@ test("use the selection colour palette by touch in a short editor pane", async t
   assert.equal(await drawingPalette.getByRole("button", { name: "#000000", exact: true }).getAttribute("aria-pressed"), "true");
 });
 
+test("keep the colour palette attached while formatting a selected fused face", async t => {
+  const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 1100, height: 650 }, hasTouch: true,
+  });
+  await tool("Benzene");
+  await click(146, 179);
+  await countBonds(6);
+  await tool("5-ring");
+  await drag([156, 148], [156, 115]);
+  await countBonds(10);
+  await tool("Select");
+  await page.mouse.click(...await point([146, 179]), { button: "right" });
+  await selectPointedRing(page);
+  await page.setViewportSize({ width: 480, height: 390 });
+  await page.locator('.molsketch-editor[data-pane-size="[480 390]"]').waitFor();
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
+
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const trigger = actions.locator('summary[aria-label="Selection colour"]');
+  const panel = actions.getByRole("group", { name: "Selection colour", exact: true });
+  const atomPositions = async () => {
+    const file = await saveChainFixture(page, tools, "indane-colour-positions", "cdxml");
+    const xml = new DOMParser().parseFromString(file.buffer.toString(), "application/xml");
+    return Array.from(xml.getElementsByTagName("n"), atom => atom.getAttribute("p"));
+  };
+  const positions = await atomPositions();
+  const colour = "#19486F";
+  const painted = canvas.locator(`[data-bond]:has([stroke="${colour}" i], [fill="${colour}" i])`);
+  const hex = panel.getByRole("textbox", { name: "Hex colour", exact: true });
+  const apply = panel.getByRole("button", { name: "Apply", exact: true });
+  await trigger.click();
+  await panel.waitFor();
+  const [button, palette, area] = await Promise.all([trigger.boundingBox(), panel.boundingBox(), canvas.boundingBox()]);
+  const gap = Math.hypot(Math.max(button.x - palette.x - palette.width, palette.x - button.x - button.width, 0),
+    Math.max(button.y - palette.y - palette.height, palette.y - button.y - button.height, 0));
+  assert.ok(gap <= 48, `Colour opened ${Math.round(gap)} px from its trigger`);
+  assert.ok(palette.x >= area.x && palette.y >= area.y &&
+    palette.x + palette.width <= area.x + area.width && palette.y + palette.height <= area.y + area.height);
+  await screenshot(page, "colour-attached-to-fused-face.png");
+  await hex.fill(colour);
+  // Continuous ink shares a path at the fused edge, so one bond has no child stroke.
+  await painted.nth(4).waitFor({ state: "attached" });
+  assert.equal(await painted.count(), 5);
+  assert.deepEqual(await panel.boundingBox(), palette, "editing the colour keeps the palette still");
+  await hex.press("Escape");
+  await panel.waitFor({ state: "hidden" });
+  await painted.first().waitFor({ state: "detached" });
+  assert.ok(await trigger.evaluate(button => document.activeElement === button));
+
+  await trigger.press("ArrowDown");
+  await hex.fill(colour);
+  await apply.tap();
+  await panel.waitFor({ state: "hidden" });
+  await painted.nth(4).waitFor({ state: "attached" });
+  assert.deepEqual(await atomPositions(), positions);
+  const output = await saveChainFixture(page, tools, "recoloured-fused-face", "svg", true);
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(output);
+  await countBonds(6);
+  assert.equal(await painted.count(), 6);
+});
+
 test("colour a whole molecule, one bond, and a ring interior from the two palettes", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   const stroke = canvas.locator("[data-bond] :is(line,[data-joined-bond])");
@@ -27603,6 +27668,10 @@ test("open molecule actions from a ring through the transparent part of foregrou
   await chooseSelectionCommand(page, "Selection options", "Molecular properties…");
   await properties.getByText("C₉H₁₀", { exact: true }).waitFor();
   await properties.getByRole("button", { name: "Close molecular properties" }).click();
+  await rightClick(bare);
+  await menu.getByRole("menuitem", { name: "Select ring", exact: true }).waitFor();
+  assert.equal(await menu.getByRole("menuitem", { name: "Select molecule", exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
   await canvas.press("Escape");
   await page.mouse.move(...bare);
   await canvas.press("m");
@@ -34286,7 +34355,17 @@ test("browse arrangement commands before applying them explicitly", async t => {
   assert.deepEqual(await lineGeometry(canvas), original);
   await open();
   await page.keyboard.press("End");
-  await focusIs(action("Scale down"));
+  await focusIs(action("Molecular properties…"));
+  const sections = menu.getByRole("group");
+  assert.deepEqual(await sections.evaluateAll(groups => groups.map(group => group.getAttribute("aria-label"))),
+    ["Edit", "Transform", "Grouping", "Align & space", "View & inspect"]);
+  const inSection = (section, name) => menu.getByRole("group", { name: section, exact: true })
+    .getByRole("menuitem", { name, exact: true });
+  for (const [section, label] of [
+    ["Edit", "Duplicate"], ["Transform", "Flip horizontally"], ["Grouping", "Group"],
+    ["Align & space", "Align centres"], ["Align & space", "Space vertically"], ["View & inspect", "Fit selection"],
+  ]) assert.equal(await inSection(section, label).count(), 1);
+  assert.equal(await menu.getByRole("menuitem", { name: /^Scale/ }).count(), 0);
   assert.equal(await action("Ungroup").count(), 0);
   assert.equal(await action("Send to back").count(), 0);
   await page.keyboard.press("Home");
@@ -34307,7 +34386,7 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await focusIs(trigger);
   await page.keyboard.press("ArrowUp");
   await menu.waitFor();
-  await focusIs(action("Scale down"));
+  await focusIs(action("Molecular properties…"));
   await page.keyboard.press("ArrowLeft");
   await menu.waitFor({ state: "hidden" });
   await focusIs(trigger);
