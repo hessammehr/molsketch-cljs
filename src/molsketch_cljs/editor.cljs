@@ -255,7 +255,9 @@
         next (-> (assoc state :selection #{} :hover nil)
                  (record-document document nil {:replace? true :force? (not= filename (opened-filename state))})
                  clear-drawing-transfers
-                 (dissoc :cursor :template :template-point :template-preview :template-modifiers :touch)
+                 ;; Fitting a newly opened drawing must not repick at the previous drawing's pointer.
+                 (dissoc :cursor :pointer-offset :pointer-modifiers
+                         :template :template-point :template-preview :template-modifiers :touch)
                  (cond-> (= :template (:tool state)) (assoc :tool :select)))
         updated (:history next)]
     (cond-> next
@@ -1765,22 +1767,23 @@
     [:nodes atom]
     item))
 
-(defn targets-at [state point]
-  (let [doc (document state)
-        [kind id :as primary] (hover-target state point)
-        ;; Bound the narrower context radius at fit scale so adjacent atoms
-        ;; on an ordinary bond do not crowd out the crossing itself.
-        radius (min (/ 5 (get-in state [:view :zoom])) (/ (get-in doc [:style :bond-length]) 3))
-        junction (when (and (= :nodes kind) (< (v/distance point (get-in doc [:nodes id :pos])) (/ radius 2))) id)
-        bonds (remove (fn [[_ bond]] (contains? (get-in doc [:bonds bond :nodes]) junction))
-                      (selection/bond-hits doc point radius))
-        by-kind [[:nodes (concat (atom-centre-hits doc point radius true) (atom-label-hits doc point))]
-                 [:bonds bonds]
-                 [:objects (selection/object-hits doc point radius)]]]
-    (into [] (comp (remove nil?) (distinct))
-          (cons primary
-                (map second (sort-by first (for [[kind hits] by-kind [distance id] hits]
-                                             [distance [kind id]])))))))
+(defn targets-at
+  ([state point] (targets-at state point (hover-target state point)))
+  ([state point [kind id :as primary]]
+   (let [doc (document state)
+         ;; Bound the narrower context radius at fit scale so adjacent atoms
+         ;; on an ordinary bond do not crowd out the crossing itself.
+         radius (min (/ 5 (get-in state [:view :zoom])) (/ (get-in doc [:style :bond-length]) 3))
+         junction (when (and (= :nodes kind) (< (v/distance point (get-in doc [:nodes id :pos])) (/ radius 2))) id)
+         bonds (remove (fn [[_ bond]] (contains? (get-in doc [:bonds bond :nodes]) junction))
+                       (selection/bond-hits doc point radius))
+         by-kind [[:nodes (concat (atom-centre-hits doc point radius true) (atom-label-hits doc point))]
+                  [:bonds bonds]
+                  [:objects (selection/object-hits doc point radius)]]]
+     (into [] (comp (remove nil?) (distinct))
+           (cons primary
+                 (map second (sort-by first (for [[kind hits] by-kind [distance id] hits]
+                                              [distance [kind id]]))))))))
 
 (defn- similar-reference? [document [kind :as item]]
   (when item (selection/chemical-type kind (get-in document item))))

@@ -43240,8 +43240,18 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   await canvas.press("o");
   await canvas.locator("text").filter({ hasText: /^(HO|OH)$/ }).waitFor();
   await tool("Select");
+  const status = page.getByRole("status");
+  const overlapHint = status.getByText("Right-click to pick overlapping items", { exact: true });
+  const ordinaryBond = await point([365, 260]);
+  await page.mouse.move(...ordinaryBond);
+  await status.getByText(/^Drag to move both bond ends/).waitFor();
+  assert.equal(await overlapHint.count(), 0);
+  await page.mouse.move(...crossing);
+  await overlapHint.waitFor();
+  await page.mouse.move(...ordinaryBond);
+  await status.getByText(/^Drag to move both bond ends/).waitFor();
 
-  await page.mouse.click(...await point([365, 260]), { button: "right" });
+  await page.mouse.click(...ordinaryBond, { button: "right" });
   await bondOptions.waitFor();
   assert.equal(await popup.getByRole("menuitemradio").count(), 0);
   await popup.getByRole("menuitem").first().press("Escape");
@@ -43322,6 +43332,8 @@ test("choose a hidden crossing bond and a caption from the same point", async t 
   await tool("Select");
   await page.mouse.click(...crossing, { button: "right" });
   const captionChoice = popup.getByRole("menuitemradio", { name: "Note", exact: true });
+  await captionChoice.waitFor();
+  assert.equal(await overlapHint.count(), 0, "the open picker supplies its own instructions");
   await captionChoice.click();
   await editPointedItem(page, "caption", "Caption text");
   const edit = page.getByRole("dialog", { name: "Edit caption", exact: true });

@@ -100,6 +100,15 @@
           :bracket remove-repeat?
           (not (m/layerable-artwork? object))))))
 
+(defn overlap-at-pointer? [{:keys [hover tool pointer-modifiers] :as state}]
+  (when (and hover (#{:select :lasso} tool)
+             (not-any? state [:item-menu :touch :symbol-hover :space])
+             (not (:pan pointer-modifiers))
+             (not (editor/editing? state)))
+    (when-let [point (editor/pointer-position state)]
+      (and (nil? (editor/ring-interior-at state point hover))
+           (boolean (next (editor/targets-at state point hover)))))))
+
 (defn open! [state targets point & [allow-overlap?]]
   (when (and (not (#{:bridge :template} (:tool @state)))
              (not-any? @state [:gesture :alignment :branch-edit :reaction-edit :reaction-extension :atom-edit :bond-edit :arrow-edit

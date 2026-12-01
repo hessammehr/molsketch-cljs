@@ -121,8 +121,8 @@
   (if (zero? distance) point
     (apply min-key #(v/distance-squared point %) (map #(v/closest-point-on-edge point %) edges))))
 
-(defn- nearby-bond-outlines [document point radius]
-  (let [outlines (bond-outlines document true)
+(defn- nearby-bond-outlines [document point radius crossing-gaps?]
+  (let [outlines (bond-outlines document crossing-gaps?)
         bounds (or (.get bond-pick-bounds outlines)
                    (let [bounds (pick-bounds/index :box outlines)]
                      (.set bond-pick-bounds outlines bounds)
@@ -140,7 +140,7 @@
                     (let [hit [distance id ink]] (if (zero? distance) (reduced hit) hit))
                     best))
                 best)))
-          [radius nil nil] (nearby-bond-outlines document point radius)))
+          [radius nil nil] (nearby-bond-outlines document point radius true)))
 
 (defn bond-at [document point radius]
   (second (bond-hit document point radius)))
@@ -172,7 +172,7 @@
   "Return nearby [distance id] pairs. With crossing-gaps?, respect the gaps in lower bonds."
   ([document point radius] (bond-hits document point radius false))
   ([document point radius crossing-gaps?]
-   (->> (bond-outlines document crossing-gaps?)
+   (->> (nearby-bond-outlines document point radius crossing-gaps?)
         (reduce (fn [nearest {:keys [id] :as outline}]
                   (let [limit (get nearest id radius)
                         distance (outline-distance outline point limit)]

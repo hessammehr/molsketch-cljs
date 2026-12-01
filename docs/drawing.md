@@ -6,7 +6,7 @@ Below 277 px, find double and wedge strokes under **Bond options**, benzene unde
 
 Use the floating toolbar to format the selection. **… Options** adds commands below or above the existing buttons in the same toolbar.
 
-Use the context menu when the location matters. At a crossing, pick either bond. Inside a fused ring, pick the face or the whole system. On an attachment bond, choose which side to move or use the bond to orient the molecule. Right-click, press **Shift+F10**, or touch and hold. The current target is teal. Hover or focus another choice to preview it in amber. Click it or press **Enter** to make it active, then use the floating toolbar to edit it. **→** opens a submenu. **←**, **Esc**, or **Back** returns to the same item's menu.
+When several items are under the pointer, the status bar shows **Right-click to pick overlapping items**. At a crossing, pick either bond. Inside a fused ring, pick the face or the whole system. On an attachment bond, choose which side to move or use the bond to orient the molecule. Right-click, press **Shift+F10**, or touch and hold. The current target is teal. Hover or focus another choice to preview it in amber. Click or press **Enter** on the choice to target it. Use **Select this bond** or the corresponding selection command to bring up its floating editing controls. **→** opens a submenu. **←**, **Esc**, or **Back** returns to the same item's menu.
 
 On a crowded drawing, the menu can shorten and scroll to keep the pointed item visible and the controls nearby.
 

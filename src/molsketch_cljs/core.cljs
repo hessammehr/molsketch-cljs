@@ -7378,15 +7378,17 @@
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
                      :caption-condition (editor/caption-condition-hover state))
         chemistry-grab (editor/chemistry-drag-scope state)
-        chemistry-grab-hint (case chemistry-grab
-                              :atom "Drag to move atom"
-                              :pivot "Drag to pivot atom · Alt changes bond length"
-                              :molecule "Drag to move molecule · Alt reshapes atom"
-                              :bond "Drag to move both bond ends · Double-click selects molecule"
-                              :selection (str "Drag to move selection"
-                                              (when (editor/selected-bonds-at? state (:hover state))
-                                                " · 1–3 change bond orders · Enter formats"))
-                              nil)
+        pointer-hint (if (item-menu/overlap-at-pointer? state)
+                       "Right-click to pick overlapping items"
+                       (case chemistry-grab
+                         :atom "Drag to move atom"
+                         :pivot "Drag to pivot atom · Alt changes bond length"
+                         :molecule "Drag to move molecule · Alt reshapes atom"
+                         :bond "Drag to move both bond ends · Double-click selects molecule"
+                         :selection (str "Drag to move selection"
+                                         (when (editor/selected-bonds-at? state (:hover state))
+                                           " · 1–3 change bond orders · Enter formats"))
+                         nil))
         motion (or (:gesture state) (:nudge state))
         target-arrow (or (get-in (or (:gesture state) (:template-preview state)) [:condition-drop :arrow])
                          (get-in state [:caption-condition :arrow])
@@ -7938,7 +7940,7 @@
              (when-let [message (editor/open-message state)]
                (or (when (and (not (:pending-open state)) (not (:item-menu state))
                               (#{:select :lasso} (:tool state)) (nil? (:gesture state)))
-                     (or chemistry-grab-hint
+                     (or pointer-hint
                          (when (seq (get-in document (conj (:hover state) :bracket-peers)))
                            (bracket-hint state))))
                    (message-with-analysis document message)))
@@ -7977,7 +7979,7 @@
                  (editor/ring-face-selected? document (:selection state) (get-in state [:ring-interior-hover :face]))
                  "Drag to move selection · Enter edits ring fill"
                  :else "Drag to move molecule · Enter edits ring fill · Right-click for ring options"))
-             chemistry-grab-hint
+             pointer-hint
              (when start? "Paste SMILES or drop a file")
              (tool-hint state))
       details]]))
