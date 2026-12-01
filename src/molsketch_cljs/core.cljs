@@ -5954,6 +5954,15 @@
                                      (side-of-face canvas-width width (some->> face-centre (screen-ink-box (:view state)))))]
                        (assoc position :left side)
                        position)
+            ;; A repeat selection keeps its removal label when a mixed
+            ;; text-and-icon row can fit without covering the drawing.
+            removal-width (+ icon-width (if short? 34 40) (if (> removable-repeats 1) 16 0))
+            removal-height (if short? 28 38)
+            labelled-removal (when (and remove-repeat? (not (or (seq atoms) (seq bonds)))
+                                        (or compact-pane? (nil? (:max-width position)))
+                                        (<= removal-width (- canvas-width 12)))
+                               (selection-ink-layout state document bounds grips
+                                                     [[removal-width removal-height (if short? 1 6) true]]))
             ;; Keep the canvas handles reachable when a shallow pane has room for controls only beside the arrow.
             stack-width 74
             stack-height (+ 2 (* 26 (js/Math.ceil (/ compact-controls 3))))
@@ -5961,12 +5970,12 @@
                                (let [candidate (floating-tools-style state bounds stack-width stack-height true equilibrium-boxes 2)]
                                  (when (:max-width candidate) candidate)))
             ;; A narrow bar can fit between molecules or beside a grip when the labelled row cannot.
-            narrow-position (when (and arrange? (not compact-pane?) (nil? (:max-width position)))
+            narrow-position (when (and arrange? (not labelled-removal) (not compact-pane?) (nil? (:max-width position)))
                               (floating-tools-style state bounds compact-width compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
             ;; A single row can fit above a crowded drawing when two rows can only overlap it.
             icon-height (cond shallow? 28 face-centre 36 :else 38)
-            icon-candidate (when (and (not narrow?) (nil? (:max-width position))
+            icon-candidate (when (and (not (or labelled-removal narrow?)) (nil? (:max-width position))
                                       (<= icon-width (- canvas-width 12)))
                              (floating-tools-style state bounds icon-width icon-height true obstacles (if face-centre 2 compact-gap)))
             ;; Use the canvas edge when a full row fits in the remaining
@@ -6005,15 +6014,16 @@
                                   candidate (floating-tools-style state face-centre width face-height true targets 2)]
                               (when (:max-width candidate) candidate)))
             icon-row? (some? icon-position)
-            compact? (or compact-pane? narrow? icon-row? (some? ink-layout))
-            shallow? (or shallow? (= tight-icon-height (:height ink-layout))
+            compact? (or compact-pane? labelled-removal narrow? icon-row? (some? ink-layout))
+            shallow? (or shallow? (and labelled-removal short?) (= tight-icon-height (:height ink-layout))
                          (and (nil? ink-layout) (some? tight-icon-position)))
             stacked? (and stacked-position (not icon-row?))
-            position (or (:style ink-layout) icon-position stacked-position face-position (if narrow? narrow-position position))
-            height (or (:height ink-layout)
+            position (or (:style labelled-removal) (:style ink-layout) icon-position stacked-position face-position
+                         (if narrow? narrow-position position))
+            height (or (:height labelled-removal) (:height ink-layout)
                        (cond stacked? stack-height tight-icon-position tight-icon-height icon-row? icon-height
                              face-position face-height narrow? compact-height :else height))
-            width (cond stacked? stack-width icon-row? icon-width compact? (min compact-width width)
+            width (cond labelled-removal removal-width stacked? stack-width icon-row? icon-width compact? (min compact-width width)
                         :else (:max-width position width))
             {:keys [left top]} position
             toolbar [left top (+ left width) (+ top height)]
@@ -6022,6 +6032,7 @@
          {:role "toolbar" :aria-label "Selection actions" :on-key-down inline-toolbar-navigation!
           :class (str "inline-text-tools canvas-options selection-toolbar"
                       (when compact? " compact-selection-toolbar")
+                      (when labelled-removal " labelled-repeat-removal")
                       (when shallow? " shallow-selection-toolbar")
                       (when stacked? " stacked-selection-toolbar"))
           :style (cond-> position compact? (assoc :max-width width :max-height height))}
@@ -6049,8 +6060,12 @@
           (when remove-repeat?
             (let [multiple? (> removable-repeats 1)]
               [toolbar-button session
-               [:<> (tool-icons/icon :trash)
-                [:span.selection-action-label (if multiple? (str "Remove " removable-repeats " repeats") "Remove brackets")]]
+               [:<> (when-not labelled-removal (tool-icons/icon :trash))
+                [:span.selection-action-label.repeat-removal-label
+                 (cond
+                   labelled-removal (str "Remove" (when multiple? (str " " removable-repeats)))
+                   multiple? (str "Remove " removable-repeats " repeats")
+                   :else "Remove brackets")]]
                nil false editor/remove-selected-repeats
                {:description (if multiple? (str "Remove " removable-repeats " repeat units") "Remove repeat unit")
                 :title "Remove repeat brackets and keep the atoms and bonds"}]))
@@ -6129,8 +6144,8 @@
                           (when (= :bracket (:kind object)) object)))
                       items)]
     (cond
-      (next removable) (str "Trash removes " (count removable) " repeat units")
-      (seq removable) "Trash removes brackets only · Enter edits the repeat unit"
+      (next removable) (str "Remove clears " (count removable) " repeat units")
+      (seq removable) "Remove keeps the atoms and bonds"
       (and (seq (:bracket-peers bracket)) (= 1 (count items)))
       "Right-click to remove repeat unit · Enter to edit"
       (and (:bracket-members bracket) (= 1 (count items)))

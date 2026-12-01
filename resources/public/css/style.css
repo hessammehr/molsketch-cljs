@@ -489,6 +489,9 @@
 :where(.molsketch-editor) .selection-toolbar > .caption-controls > button { display: inline-flex; align-items: center; gap: 4px; }
 :where(.molsketch-editor) .selection-action-label { font-size: 12px; font-weight: 550; }
 :where(.molsketch-editor) .compact-selection-toolbar .selection-action-label { display: none; }
+:where(.molsketch-editor) .labelled-repeat-removal > .caption-controls > button:has(.repeat-removal-label) { width: auto; padding-inline: 5px; }
+:where(.molsketch-editor) .labelled-repeat-removal.shallow-selection-toolbar > .caption-controls > button:has(.repeat-removal-label) { padding-inline: 3px; }
+:where(.molsketch-editor) .labelled-repeat-removal .repeat-removal-label { display: inline; white-space: nowrap; }
 :where(.molsketch-editor) .compact-selection-toolbar .colour-popover { padding: 4px; }
 :where(.molsketch-editor) .compact-selection-toolbar .selection-colour-menu:not(.ink-colour-menu) .colour-scope { display: none; }
 :where(.molsketch-editor) .compact-selection-toolbar .colour-swatches { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }

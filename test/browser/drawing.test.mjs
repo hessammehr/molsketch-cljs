@@ -34285,7 +34285,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   const appliedGeometry = await lineGeometry(canvas);
   const removeNew = selectionAction(page, "Remove repeat unit");
   await removeNew.waitFor();
-  await page.getByRole("status").getByText("Repeat added · Trash removes brackets", { exact: true }).waitFor();
+  await page.getByRole("status").getByText("Repeat added · Remove clears brackets", { exact: true }).waitFor();
   assert.equal(await selectionAction(page, "Atom label").count(), 0, "Apply selects the new brackets");
   await screenshot(page, "remove-new-repeat-unit.png");
   await removeNew.click();
@@ -34561,7 +34561,7 @@ test("remove explicitly selected repeat units together without deleting their ch
   await selectionAction(page, "Edit repeat unit").waitFor({ state: "detached", timeout: 3000 });
   const remove = selectionAction(page, "Remove 2 repeat units");
   await remove.waitFor({ timeout: 3000 });
-  await page.getByRole("status").getByText("Trash removes 2 repeat units", { exact: true }).waitFor();
+  await page.getByRole("status").getByText("Remove clears 2 repeat units", { exact: true }).waitFor();
   await screenshot(page, "remove-selected-repeat-units.png");
   await remove.click();
   await page.getByRole("status").getByText("2 repeat units removed", { exact: true }).waitFor();
@@ -34701,13 +34701,21 @@ test("remove one repeat unit by touch without deleting its chemistry", async t =
 
   await page.touchscreen.tap(...await bracketPoint());
   const remove = selectionAction(page, "Remove repeat unit");
-  await remove.waitFor();
-  const hint = status.getByText(/^Trash removes brackets only/);
+  await remove.getByText("Remove", { exact: true }).waitFor();
+  const selectionBar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  assert.ok(await selectionBar.evaluate(bar => {
+    const controls = bar.querySelectorAll(":scope > .caption-controls > button, :scope > .caption-controls > details > summary");
+    return [...controls].every(control => {
+      const { x, y, width, height } = control.getBoundingClientRect();
+      return control.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    });
+  }), "the label fits without clipping other controls");
+  const hint = status.getByText("Remove keeps the atoms and bonds", { exact: true });
   await hint.waitFor();
   assert.ok(await hint.evaluate(element => {
     const range = document.createRange();
     range.setStart(element.firstChild, 0);
-    range.setEnd(element.firstChild, "Trash removes brackets only".length);
+    range.setEnd(element.firstChild, "Remove keeps the atoms and bonds".length);
     return range.getBoundingClientRect().right <= element.getBoundingClientRect().right;
   }), "the removal hint fits in the short pane");
   await screenshot(page, "remove-repeat-unit-touch.png");

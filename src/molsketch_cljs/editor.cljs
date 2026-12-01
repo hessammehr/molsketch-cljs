@@ -586,7 +586,7 @@
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Repeat unit again.")
       preview (cond-> (assoc (commit state preview) :message (if editing? "Repeat unit updated"
-                                                             "Repeat added · Trash removes brackets"))
+                                                             "Repeat added · Remove clears brackets"))
                 (not editing?) (assoc :selection bracket-items :tool :select))
       :else state)))
 
