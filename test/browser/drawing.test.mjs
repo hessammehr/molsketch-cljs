@@ -13354,7 +13354,8 @@ test("edit a curved arrow from a floating icon toolbar in a short pane", async t
     return [ink, tip].every(path => controls.x + controls.width <= path.x || path.x + path.width <= controls.x ||
       controls.y + controls.height <= path.y || path.y + path.height <= controls.y);
   };
-  await edit();
+  await selectionAction(page, "Arrow formatting").click();
+  await bar.waitFor();
   assert.equal(await dialog.getByRole("combobox").count(), 0);
   assert.equal(await bar.getByRole("button").count(), await bar.locator("button > svg").count());
   const [box, area] = await Promise.all([panel.boundingBox(), canvas.boundingBox()]);
@@ -13373,6 +13374,7 @@ test("edit a curved arrow from a floating icon toolbar in a short pane", async t
   await dialog.waitFor({ state: "detached" });
   assert.equal(await head.getAttribute("d"), originalHead);
   assert.equal(await shaft.getAttribute("d"), originalShaft);
+  assert.equal(await tools.getByRole("button", { name: "Arrow", exact: true, pressed: true }).count(), 1);
   assert.equal(await focused(canvas), true);
 
   await edit();
@@ -13417,6 +13419,97 @@ test("edit a curved arrow from a floating icon toolbar in a short pane", async t
     assert.equal(await bar.getByRole("button", { name: "Flip fishhook barb", exact: true }).count(), 0);
     await page.keyboard.press("Escape");
     await dialog.waitFor({ state: "detached" });
+  }
+});
+
+test("format a reaction shaft and keep the arrow tool ready for the next step", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 980, height: 570 } });
+  const left = [140, 173], middle = [454, 173], right = [785, 173];
+  for (const [brush, centre] of [["Benzene", left], ["Ring", middle], ["5-ring", right]]) {
+    await tool(brush);
+    await click(...centre);
+  }
+  await countBonds(17);
+  const bonds = await lineGeometry(canvas);
+  await arrowStyle(tools, "Straight arrow");
+  const arrowTool = tools.getByRole("button", { name: "Arrow", exact: true, pressed: true });
+  const status = page.getByRole("status");
+  const shafts = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]');
+  const formats = selectionAction(page, "Arrow formatting");
+  const dialog = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  const shaftStyle = dialog.getByRole("button", { name: "Shaft style", exact: true });
+  const dash = dialog.getByRole("button", { name: "Dashed", exact: true });
+  const dashStyle = path => path.getAttribute("stroke-dasharray");
+  const undo = async label => {
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name: label, exact: true }).click();
+  };
+
+  await drag(left, middle);
+  await status.getByText("Reaction step linked", { exact: true }).waitFor();
+  const shaft = shafts.first();
+  const dashedShaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-dasharray]').first();
+  await page.mouse.click(...await shaftMidpoint(shaft));
+  await formats.waitFor();
+  assert.equal(await page.locator(".arrow-placement-preview").count(), 0);
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  assert.ok((await toolbar.boundingBox()).height < 40, "arrow controls should fit on one desktop row");
+  await screenshot(page, "arrow-tool-formatting-selection.png");
+  await formats.click();
+  await shaftStyle.click();
+  await dash.click();
+  await dashedShaft.waitFor({ state: "attached" });
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.equal(await dashStyle(shaft), null);
+  await formats.click();
+  await shaftStyle.click();
+  await dash.click();
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await status.getByText("Arrow updated", { exact: true }).waitFor();
+  await arrowTool.waitFor();
+  await undo("Undo");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.equal(await dashStyle(shaft), null);
+  await undo("Redo");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.ok(await dashStyle(shaft));
+  await arrowTool.waitFor();
+
+  await drag(middle, right);
+  const second = shafts.nth(1);
+  await second.waitFor({ state: "attached" });
+  assert.equal(await dashStyle(second), null);
+  await page.mouse.click(...await shaftMidpoint(second));
+  await selectionAction(page, "Add condition…").click();
+  const caption = page.getByRole("dialog", { name: "Add reaction condition" });
+  await caption.getByRole("textbox", { name: "Reaction condition" }).fill("H2O");
+  await caption.getByRole("button", { name: "Place", exact: true }).click();
+  await canvas.getByText("H2O", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+
+  const save = format => saveChainFixture(page, tools, "format-arrow-while-drawing", format);
+  const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  const svg = await save("svg"), cdx = await save("cdx"), cdxml = await save("cdxml");
+  const tree = new DOMParser().parseFromString(cdxml.buffer.toString("utf8"), "application/xml");
+  const [firstStep, secondStep] = Array.from(tree.getElementsByTagName("step"));
+  const water = Array.from(tree.getElementsByTagName("t")).find(label => label.textContent === "H2O");
+  assert.deepEqual(firstStep.getAttribute("ReactionStepProducts"), secondStep.getAttribute("ReactionStepReactants"));
+  assert.equal(secondStep.getAttribute("ReactionStepObjectsAboveArrow"), water.getAttribute("id"));
+  for (const source of [svg, cdx, cdxml]) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await second.waitFor({ state: "attached" });
+    assert.ok(await dashStyle(shaft));
+    assert.equal(await dashStyle(second), null);
+    const reopened = await lineGeometry(canvas);
+    assert.equal(reopened.length, bonds.length);
+    const origin = bonds[0].slice(0, 2);
+    const offset = reopened[0].slice(0, 2).map((coordinate, i) => coordinate - origin[i]);
+    reopened.forEach((line, index) => line.forEach((coordinate, i) => near(coordinate - offset[i % 2], bonds[index][i], 0.005)));
+    await canvas.getByText("H2O", { exact: true }).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 });
 
@@ -55337,7 +55430,9 @@ test("move a steep equilibrium arrow by its shaft and bend it by its handle", as
     });
     await page.mouse.move(x, y);
     await page.locator("svg.canvas.arrow-shaft").waitFor();
-    await page.getByText("Drag the shaft to move · Use the centre handle to bend", { exact: true }).waitFor();
+    const hint = mode === "Arrow" ? "Click to show arrow tools · Drag the shaft to move"
+      : "Drag the shaft to move · Use the centre handle to bend";
+    await page.getByText(hint, { exact: true }).waitFor();
     await page.mouse.down();
     await page.mouse.move(x + 63, y + 34, { steps: 5 });
     await page.mouse.up();

@@ -5195,7 +5195,8 @@
                 :else (cond-> (cancel state)
                         click-selection (assoc :selection click-selection)
                         (and (get-in gesture [:modifiers :shift]) (:toggle-selection? gesture))
-                        (update :selection set/difference (:target-items gesture)))))
+                        (update :selection set/difference (:target-items gesture))
+                        (= :arrow (:tool state)) repoint)))
       :bond (finish-bond state doc point)
       :chain (let [{:keys [error connect-to selection target]} (:gesture state)]
                (if (and moved? (not error))

@@ -5703,6 +5703,7 @@
                      {:centres centres :groups groups :labels labels})))
         captions (when selecting? (editor/caption-size-targets document selection))
         [arrow & more-arrows :as arrow-ids] (editor/selected-arrow-ids state)
+        arrow-format? (and arrow (or selecting? (= :arrow (:tool state))))
         reaction-arrows (reaction-edit/selected-arrows document selected)
         reaction-commands (seq (selected-reaction-commands session document selected reaction-arrows))
         condition? (and (seq reaction-arrows) (= 1 (count selected))
@@ -5755,7 +5756,7 @@
                          editor/begin-caption-format
                          #(-> (editor/begin-caption % nil caption)
                               (assoc-in [:text-edit :selection] selected)))])
-                (and selecting? arrow)
+                arrow-format?
                 (conj ["Arrow formatting" (if more-arrows (str (count arrow-ids) " arrows") "Arrow") :reaction-arrow
                        (if more-arrows editor/begin-selected-arrow-edit #(editor/begin-arrow-edit % arrow))])
                 condition?
@@ -5767,10 +5768,9 @@
                 (conj [(if (= :edit repeat-mode) "Edit repeat unit" "Create repeat unit")
                        "Repeat unit" :repeat-unit editor/begin-repeat "Shift+P"])
                 condense? (conj ["Condense fragment…" "Condense" :abbreviation editor/begin-condensation "Shift+E"]))]
-    (when (or symbol (and selecting? (seq selected)) (seq reaction-arrows) reaction-commands)
+    (when (or symbol (and selecting? (seq selected)) arrow-format? (seq reaction-arrows) reaction-commands)
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
-            labelled-limit 326
             edit-count (+ (count edits) (if remove-repeat? 1 0))
             estimated-width (+ 26 (* 82 (count edits)) (if remove-repeat? 124 0) (if condition? 36 0)
                                (if arrange? 74 0) (if colour-items 74 0) (if abbreviation-ids 112 0) (if stereo 70 0)
@@ -5779,6 +5779,7 @@
                                (if typography? (if text-control 20 86) 0)
                                (if reaction-commands 86 0) (* 29 arrow-controls)
                                (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
+            labelled-limit (if (= :arrow (:tool state)) estimated-width 326)
             compact-controls (+ edit-count (if arrange? 1 0) (if colour-items 1 0) (if stereo 1 0) (if symbol 1 0)
                                 (if (seq inspection-atoms) 1 0)
                                 (if (= :lone-pair symbol) 1 0)
@@ -6148,7 +6149,9 @@
                                           " or click to set the tail · ⌘/Ctrl draws freely")
                (and (not (:arrow-placement state))
                     (or (editor/arrow-item? (editor/document state) (:hover state)) (editor/selected-arrow state)))
-               "Drag the shaft to move · Use the centre handle to bend"
+               (if (seq (editor/selected-arrow-ids state))
+                 "Drag the shaft to move · Use the centre handle to bend"
+                 "Click to show arrow tools · Drag the shaft to move")
                (:error reaction-link) (str (:error reaction-link) " · Alt draws freely")
                (:partial? reaction-link) (str "Release to link the "
                                              (if (seq (get-in reaction-link [:roles :reactants])) "reactant" "product")
