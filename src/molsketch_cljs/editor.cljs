@@ -6804,21 +6804,16 @@
         (merge properties edits))
       properties)))
 
-(defn change-atom-field [state field value]
-  (let [{:keys [base id position fields abbreviation? replacement? formula-linker? edited-fields label-runs] :as draft} (:atom-edit state)
-        fields (cond-> (assoc fields field value) (= field :label) (dissoc :mol-alias))
-        edited-fields (cond-> (conj (or edited-fields #{}) field)
-                        (= field :label) (disj :charge :radical :hydrogens))
-        draft (cond-> (assoc draft :fields fields :edited-fields edited-fields)
-                (= field :label) (assoc :typed-label? true)
-                (and (= field :label) (some? label-runs)) (update :label-runs captions/change-text value)
-                (#{:isotope :charge :radical :hydrogens} field) (dissoc :typed-label?))
-        state (assoc state :atom-edit draft)]
+(defn- atom-edit-error [state error]
+  (-> state (assoc-in [:atom-edit :error] (.-message error))
+      (update :atom-edit dissoc :preview :preview-hydrogens :reaction-spacing-message)))
+
+(defn- preview-atom-fields [state current {:keys [base id position fields abbreviation? replacement? formula-linker?]
+                                           :as draft}]
+  ;; Keep parsed chemistry in the draft even when the ink cannot fit yet.
+  (let [state (assoc state :atom-edit draft)]
     (try
-      (let [current (get-in base [:nodes id] {})
-            fields (if (and (= field :label) (not abbreviation?))
-                     (atoms/label-fields fields value (when-not replacement? current)) fields)
-            properties (when-not abbreviation? (atom-draft-properties (assoc draft :fields fields)))
+      (let [properties (when-not abbreviation? (atom-draft-properties draft))
             properties (merge properties (atoms/typography-properties fields))
             font (get-in base [:style :font])
             node (when-not (or replacement? formula-linker?)
@@ -6834,13 +6829,28 @@
                       preview)
             preview (reflow-annotations base preview {:require-bond-clearance? true})
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base preview)]
-        (-> state (assoc-in [:atom-edit :fields] fields)
-            (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id
+        (-> state (update :atom-edit assoc :preview (m/retain-warnings document) :result-id id
                     :preview-hydrogens (str (get-in document [:nodes id :hydrogen-count] ""))
                     :reaction-spacing-message (reaction-spacing-message reflow))
             (update :atom-edit dissoc :error)))
-      (catch :default error (-> state (assoc-in [:atom-edit :error] (.-message error))
-                               (update :atom-edit dissoc :preview :preview-hydrogens :reaction-spacing-message))))))
+      (catch :default error (atom-edit-error state error)))))
+
+(defn change-atom-field [state field value]
+  (let [{:keys [base id fields abbreviation? replacement? edited-fields label-runs] :as draft} (:atom-edit state)
+        fields (cond-> (assoc fields field value) (= field :label) (dissoc :mol-alias))
+        edited-fields (cond-> (conj (or edited-fields #{}) field)
+                        (= field :label) (disj :charge :radical :hydrogens))
+        draft (cond-> (assoc draft :fields fields :edited-fields edited-fields)
+                (= field :label) (assoc :typed-label? true)
+                (and (= field :label) (some? label-runs)) (update :label-runs captions/change-text value)
+                (#{:isotope :charge :radical :hydrogens} field) (dissoc :typed-label?))
+        current (get-in base [:nodes id] {})]
+    (try
+      (let [fields (if (and (= field :label) (not abbreviation?))
+                     (atoms/label-fields fields value (when-not replacement? current))
+                     fields)]
+        (preview-atom-fields state current (assoc draft :fields fields)))
+      (catch :default error (atom-edit-error (assoc state :atom-edit draft) error)))))
 
 (defn interpret-atom-alias [state]
   (let [alias (get-in state [:atom-edit :fields :mol-alias])]

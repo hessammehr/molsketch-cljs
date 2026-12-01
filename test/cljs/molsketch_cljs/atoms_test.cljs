@@ -309,6 +309,21 @@
         (is (= (select-keys (get-in original [:nodes 2]) atoms/chemical-keys)
                (select-keys (get-in result [:nodes 2]) atoms/chemical-keys)))))))
 
+(deftest a-blocked-label-keeps-its-parsed-formula-when-typography-is-corrected
+  (let [initial (-> (editor/create ethanol)
+                    (assoc :selection #{[:nodes 3]})
+                    (editor/begin-atom-edit [0 0]))
+        blocked (-> initial
+                    (editor/change-atom-field :label-size "0")
+                    (editor/change-atom-field :label "18OH"))
+        corrected (editor/change-atom-field blocked :label-size "12")
+        edited (editor/document (editor/apply-atom-edit corrected))]
+    (is (get-in blocked [:atom-edit :error]))
+    (is (= ethanol (editor/document blocked)))
+    (is (= "18" (get-in blocked [:atom-edit :fields :isotope])))
+    (is (nil? (get-in corrected [:atom-edit :error])))
+    (is (= [:O 18 1] ((juxt :elem :isotope :hydrogen-count) (get-in edited [:nodes 3]))))))
+
 (deftest label-display-settings-and-chemical-roundtrips
   (let [state (-> (editor/create ethanol) (assoc :selection #{[:nodes 1]})
                   (editor/begin-atom-edit [0 0])

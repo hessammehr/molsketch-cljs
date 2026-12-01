@@ -375,10 +375,16 @@
 :where(.molsketch-editor) :is(.atom-hydrogens, .transform-overlap) { display: flex; align-items: center; gap: 6px; margin: 14px 0; }
 :where(.molsketch-editor) .reflection-tools { box-sizing: border-box; padding: 6px; }
 :where(.molsketch-editor) .reflection-tools :is(.atom-error, .transform-overlap) { margin: 0 0 6px; }
-:where(.molsketch-editor) .atom-typography { margin: 0 0 12px; }
-:where(.molsketch-editor) .atom-typography summary { cursor: pointer; }
-:where(.molsketch-editor) .atom-typography .atom-properties { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
 :where(.molsketch-editor) .atom-label-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(132px, 100%), 1fr)); }
+:where(.molsketch-editor) .atom-label-settings .atom-chemistry-fields { grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr)); gap: 7px; margin-bottom: 6px; }
+:where(.molsketch-editor) .atom-label-settings > :is(.atom-typography, .atom-number-settings, .atom-query-settings) {
+  border-top: 1px solid #e1e8e5;
+}
+:where(.molsketch-editor) .atom-label-settings > :is(.atom-typography, .atom-number-settings, .atom-query-settings) > summary {
+  padding: 5px 0;
+  cursor: pointer;
+}
+:where(.molsketch-editor) .atom-label-settings > :is(.atom-typography, .atom-number-settings, .atom-query-settings) > .atom-properties { gap: 8px; margin-block: 6px; }
 :where(.molsketch-editor) .bond-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr)); gap: 8px; }
 :where(.molsketch-editor) .atom-label-settings .atom-hydrogens { max-width: 100%; text-align: left; white-space: normal; }
 :where(.molsketch-editor) .atom-actions { display: flex; justify-content: flex-end; gap: 6px; }

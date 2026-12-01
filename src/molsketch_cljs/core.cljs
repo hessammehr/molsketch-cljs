@@ -2367,6 +2367,7 @@
                                ["above" "Above atom"] ["below" "Below atom"]])
 
 (def ^:private minimum-inline-font-size 14)
+(def ^:private maximum-detached-atom-font-size 24)
 
 (defn- entry-over-artwork? [artwork [x y] [width height]]
   (let [margin 2
@@ -2494,7 +2495,7 @@
         [left (if (number? top) top (- (second size) bottom height))]))))
 
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
-                          {:keys [prefer-above? control-height control-width rotated-caption
+                          {:keys [prefer-above? control-height control-width minimum-control-height rotated-caption
                                   avoid-ink wrapped-ink compact? text-zoom reserve-controls? caption wrap-to-view?
                                   control-obstacles compact-control-widths entry-clears-artwork? caption-ink fixed-left?]}]
   (let [[canvas-width canvas-height] size
@@ -2590,8 +2591,15 @@
         control-width (or control-width 336)
         controls (assoc controls :left (max 6 (min visible-left (- canvas-width control-width))))
         controls (if obstacles
-                   (clear-inline-controls size controls [(min 330 control-width) control-height]
-                     entry-box obstacles {:compact-widths compact-control-widths})
+                   (let [dimensions [(min 330 control-width) control-height]
+                         options {:compact-widths compact-control-widths}
+                         nearby (clear-inline-controls size controls dimensions entry-box obstacles options)]
+                     (if (and minimum-control-height (< (:max-height nearby) minimum-control-height))
+                       ;; A short lane can fit the buttons while clipping every field.
+                       (let [roomier (clear-inline-controls size (assoc controls :max-height control-height)
+                                       dimensions entry-box obstacles (assoc options :minimum-height minimum-control-height))]
+                         (if (:max-width roomier) roomier nearby))
+                       nearby))
                    controls)]
     {:fit-wrap? (some? fit-width)
      :show-caption-guide? (and caption-box (not (v/boxes-intersect? entry-box caption-box)))
@@ -2708,7 +2716,11 @@
         content (if in-place? runs value)
         layout (inline-text-layout state anchor entry-style content :left (if in-place? 30 65)
                                    {:compact? in-place?
+                                    :text-zoom (when-not in-place?
+                                                 (min (get-in state [:view :zoom])
+                                                      (/ maximum-detached-atom-font-size (:font-size entry-style))))
                                     :control-height (cond settings? 235 error 99 :else 40)
+                                    :minimum-control-height (when settings? 104)
                                     :control-width (cond settings? 336 error 222 (contains? fields :mol-alias) 128 :else 98)
                                     :compact-control-widths (when settings? [240 180 124])
                                     :control-obstacles (inline-control-boxes document nil)
@@ -2721,8 +2733,36 @@
                                       :text-decoration (when (pos? (bit-and 4 (:face run 0))) "underline")
                                       :color (or (:color run) (:color style))}))))
 
+(defn- atom-query-settings [session]
+  [:details.atom-query-settings
+   [:summary "Query"]
+   [:div.atom-properties
+    [atom-choices session :ring-bond-count "Ring bonds (query)"
+     (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/ring-bond-counts)]
+    [atom-choices session :unsaturation "Unsaturation (query)"
+     (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/unsaturation-modes)]
+    [atom-field session :substitution-count "Substituents (query)"
+     {:placeholder "Any" :title "Non-hydrogen neighbours. Enter an exact count, ≤2, 6+, or * (as drawn)"}]
+    [atom-choices session :hydrogen-query "Additional hydrogens (query)"
+     (into [["" "Any"] ["0" "None (H0)"]]
+           (map (fn [n] [(str n) (str "At least " n " (H" n ")")])) (range 1 5))]]])
+
+(defn- atom-element-field [{:keys [app-state]} atom]
+  (let [element (when (and atom (atoms/simple-label? atom)) (:elem atom :C))
+        current (some-> element name)
+        options (into [["" "Choose element"]]
+                      (map (fn [[symbol label]] [(name symbol) label])) item-menu/elements)
+        options (cond-> options
+                  (and current (not-any? #(= current (first %)) options)) (conj [current current]))]
+    (label-choices "Element"
+                   {:aria-label "Element" :value (or current "")
+                    :on-change #(when-let [element (not-empty (.. % -target -value))]
+                                  (swap! app-state editor/change-atom-field :label element))}
+                   options)))
+
 (defn atom-editor [{:keys [app-state] :as session} {:keys [entry controls value]}]
-  (let [{:keys [error fields id abbreviation? replacement? formula-linker? edited-fields settings?]} (:atom-edit @app-state)
+  (let [{:keys [error fields id base preview result-id abbreviation? replacement? formula-linker? edited-fields settings?]}
+        (:atom-edit @app-state)
         alias? (contains? fields :mol-alias)
         label-field (if alias? :mol-alias :label)
         settings-label (if abbreviation? "Label typography" "Atom properties")
@@ -2766,43 +2806,38 @@
       (when settings?
         [:div.atom-label-settings
          (when-not abbreviation?
-           [:<>
-            [:div.atom-properties
-             (when-not (or alias? replacement?)
-               (label-choices "Element"
-                              {:aria-label "Element" :value ""
-                               :on-change #(swap! app-state editor/change-atom-field :label (.. % -target -value))}
-                              (into [["" "Choose element"]] (map (fn [[element label]] [(name element) label])) item-menu/elements)))
-             [atom-field session :charge "Charge" {:input-mode "numeric"}]
-             [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
-             [atom-choices session :radical "Radical" radical-choices]
-             [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
-             [atom-field session :atom-number "Atom number" {:placeholder "None"}]
-             [atom-choices session :ring-bond-count "Ring bonds (query)"
-              (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/ring-bond-counts)]
-             [atom-choices session :unsaturation "Unsaturation (query)"
-              (into [["" "Any"]] (map (fn [[mode {:keys [label]}]] [(name mode) label])) atom-query/unsaturation-modes)]
-             [atom-field session :substitution-count "Substituents (query)"
-              {:placeholder "Any" :title "Non-hydrogen neighbours. Enter an exact count, ≤2, 6+, or * (as drawn)"}]
-             [atom-choices session :hydrogen-query "Additional hydrogens (query)"
-              (into [["" "Any"] ["0" "None (H0)"]]
-                    (map (fn [n] [(str n) (str "At least " n " (H" n ")")])) (range 1 5))]
-             [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]
-             [atom-choices session :alignment "Label position" label-positions]]
-            [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
-                                     :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
-             "Show attached hydrogens"]
-            (when-not (str/blank? (:atom-number fields))
-              [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-atom-number fields)
-                                       :aria-label "Show atom number"
-                                       :on-click #(swap! app-state editor/change-atom-field :show-atom-number (not (:show-atom-number fields)))}
-               "Show atom number"])])
-         (let [typography [:div.atom-properties
-                           [atom-choices session :label-font "Label font" label-fonts]
+           [:div.atom-properties.atom-chemistry-fields
+            (when-not (or alias? replacement?)
+              [atom-element-field session (if preview (get-in preview [:nodes result-id]) (get-in base [:nodes id]))])
+            [atom-field session :charge "Charge" {:input-mode "numeric"}]
+            [atom-field session :isotope "Isotope mass" {:input-mode "numeric" :placeholder "Natural"}]
+            [atom-choices session :radical "Radical" radical-choices]
+            [atom-field session :hydrogens "Hydrogen count" {:input-mode "numeric" :placeholder "Auto"}]
+            [atom-choices session :alignment "Label position" label-positions]])
+         (let [typography [[atom-choices session :label-font "Label font" label-fonts]
                            [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
                            [atom-choices session :typeface "Typeface" label-faces]]]
-           (if abbreviation? typography
-             [:details.atom-typography [:summary "Label typography"] typography]))])]]))
+           (if abbreviation?
+             (into [:div.atom-properties] typography)
+             [:<>
+              [:details.atom-typography
+               [:summary "Label appearance"]
+               (into [:div.atom-properties
+                      [atom-choices session :visibility "Carbon label" [["auto" "Automatic"] ["show" "Show carbon and H"]]]]
+                     typography)
+               [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-hydrogens fields)
+                                        :aria-label "Show attached hydrogens"
+                                        :on-click #(swap! app-state editor/change-atom-field :show-hydrogens (not (:show-hydrogens fields)))}
+                "Show attached hydrogens"]]
+              [:details.atom-number-settings
+               [:summary "Atom number"]
+               [:div.atom-properties [atom-field session :atom-number "Atom number" {:placeholder "None"}]]
+               (when-not (str/blank? (:atom-number fields))
+                 [:button.atom-hydrogens {:type "button" :role "switch" :aria-checked (:show-atom-number fields)
+                                          :aria-label "Show atom number"
+                                          :on-click #(swap! app-state editor/change-atom-field :show-atom-number (not (:show-atom-number fields)))}
+                  "Show atom number"])]
+              [atom-query-settings session]]))])]]))
 
 (defn number-editor [{:keys [app-state] :as session} {:keys [start order error]}]
   [:form.atom-editor

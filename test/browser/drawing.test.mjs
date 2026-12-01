@@ -250,6 +250,94 @@ async function drawing(t, contextOptions = {}) {
   };
 }
 
+test("edit the isotope and charge from the first row of compact atom properties", async t => {
+  const { page, canvas, tools, tool, drag, click, countBonds } = await drawing(t, {
+    viewport: { width: 960, height: 610 }, hasTouch: true,
+  });
+  await tool("Bond");
+  await drag([200, 220], [236, 220]);
+  await drag([236, 220], [267, 238]);
+  await countBonds(2);
+  await tool("Oxygen (O)");
+  await click(267, 238);
+  const hydroxyl = canvas.getByText("OH", { exact: true });
+  await hydroxyl.waitFor();
+  const save = format => saveChainFixture(page, tools, "compact-atom-properties", format);
+  const positions = file => Array.from(new DOMParser().parseFromString(file.buffer.toString(), "application/xml")
+    .getElementsByTagName("n"), node => node.getAttribute("p").split(/\s+/).map(Number));
+  const original = positions(await save("cdxml"));
+  await tool("Select");
+  await page.setViewportSize({ width: 360, height: 430 });
+  await page.locator('.molsketch-editor[data-pane-size="[360 430]"]').waitFor();
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
+  await clickSvgGlyph(page, hydroxyl);
+
+  const edit = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const entry = edit.getByRole("textbox", { name: "Atom or label", exact: true });
+  const isotope = edit.getByRole("textbox", { name: "Isotope mass", exact: true });
+  const charge = edit.getByRole("textbox", { name: "Charge", exact: true });
+  const picker = edit.getByRole("combobox", { name: "Element", exact: true });
+  const open = async () => {
+    await selectionAction(page, "Atom label").click();
+    await edit.getByRole("button", { name: "Atom properties", exact: true }).click();
+    await isotope.waitFor();
+  };
+
+  await open();
+  assert.equal(await picker.inputValue(), "O");
+  assert.ok(await entry.evaluate(input => parseFloat(getComputedStyle(input).fontSize) <= 24));
+  const boxes = await Promise.all([picker.boundingBox(), charge.boundingBox(), isotope.boundingBox()]);
+  assert.ok(boxes.every(box => box.y === boxes[0].y), "Element, charge and isotope share the first row");
+  assert.ok(await isotope.evaluate(input => {
+    const box = input.getBoundingClientRect();
+    const panel = input.closest(".atom-label-tools").getBoundingClientRect();
+    return box.bottom <= panel.bottom && input === document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+  }), "the isotope field is fully visible before scrolling");
+  assert.equal(await edit.getByRole("combobox", { name: "Ring bonds (query)", exact: true }).count(), 0);
+  assert.equal(await edit.getByRole("textbox", { name: "Atom number", exact: true }).count(), 0);
+  assert.equal(await edit.getByRole("combobox", { name: "Label font", exact: true }).count(), 0);
+  await screenshot(page, "compact-atom-properties.png");
+  await isotope.fill("18");
+  await canvas.locator("text").filter({ hasText: /^18OH$/ }).waitFor();
+  await isotope.press("Escape");
+  await edit.waitFor({ state: "detached" });
+  await hydroxyl.waitFor();
+
+  await open();
+  await isotope.fill("18");
+  await charge.fill("-1");
+  await edit.getByRole("button", { name: "Apply", exact: true }).tap();
+  await edit.waitFor({ state: "detached" });
+  const ion = canvas.locator("text").filter({ hasText: /^18O[-−]$/ });
+  await ion.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await hydroxyl.waitFor();
+  assert.deepEqual(positions(await save("cdxml")), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await ion.waitFor();
+  const revised = positions(await save("cdxml"));
+  assert.deepEqual(revised.slice(0, 2), original.slice(0, 2));
+  const [, [x, y], [beforeX, beforeY]] = original;
+  const [afterX, afterY] = revised[2];
+  near(Math.atan2(afterY - y, afterX - x), Math.atan2(beforeY - y, beforeX - x), 0.001);
+  assert.ok(Math.hypot(afterX - x, afterY - y) > Math.hypot(beforeX - x, beforeY - y),
+    "the terminal bond grows along its original axis to clear the isotope and charge");
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+    await ion.waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CC[18O-]");
+    const reopened = positions(await save("cdxml"));
+    for (let i = 0; i < reopened.length; i++) {
+      near(reopened[i][0], revised[i][0], 0.005);
+      near(reopened[i][1], revised[i][1], 0.005);
+    }
+  }
+});
+
 test("edit the atom and bond scopes from the automatic selection toolbar", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const selection = page.getByRole("toolbar", { name: "Selection actions", exact: true });
@@ -36913,7 +37001,7 @@ async function drawLargeWater({ page, canvas, tool, click, point }, position) {
   await canvas.press("t");
   const atom = page.getByRole("dialog", { name: "Edit atom", exact: true });
   await atom.getByRole("button", { name: "Atom properties" }).click();
-  await atom.getByText("Label typography", { exact: true }).click();
+  await atom.getByText("Label appearance", { exact: true }).click();
   await atom.getByRole("textbox", { name: "Label size (pt)" }).fill("18");
   await atom.getByRole("button", { name: "Apply", exact: true }).click();
   await atom.waitFor({ state: "detached" });
@@ -51177,7 +51265,7 @@ test("keep short bonds visible during atom label formatting", async t => {
   const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
   const apply = inspector.getByRole("button", { name: "Apply", exact: true });
   await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
-  await inspector.getByText("Label typography", { exact: true }).click();
+  await inspector.getByText("Label appearance", { exact: true }).click();
   const size = inspector.getByRole("textbox", { name: "Label size (pt)", exact: true });
   const error = inspector.getByRole("alert").getByText(/The label would hide a bond/);
   await size.fill("30");
@@ -53573,7 +53661,7 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   const field = editor.getByRole("textbox", { name: "Atom or label" });
   await field.fill("O");
   await editor.getByRole("button", { name: "Atom properties" }).click();
-  await editor.getByText("Label typography", { exact: true }).click();
+  await editor.getByText("Label appearance", { exact: true }).click();
   const size = editor.getByRole("textbox", { name: "Label size (pt)" });
   await size.fill("18");
   const plain = canvas.locator('text[font-size="18"]').filter({ hasText: /^O$/ });
@@ -53599,6 +53687,9 @@ test("inline atom input replaces plain ink and leaves a formatted isotope previe
   await typeface.selectOption("");
 
   await field.fill("¹⁸O");
+  await editor.getByRole("alert").getByText(/label would hide a bond/).waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  await size.fill("10");
   const isotope = canvas.locator("text").filter({ hasText: /^18O$/ });
   await isotope.waitFor();
   assert.equal(await isotope.evaluate(text => getComputedStyle(text).opacity), "1");
@@ -54075,7 +54166,7 @@ test("keep a mechanism arrow attached while editing a neighbouring atom label", 
   const size = editor.getByRole("textbox", { name: "Label size (pt)" });
   async function enlargeLabel() {
     await editor.getByRole("button", { name: "Atom properties" }).click();
-    await editor.getByText("Label typography", { exact: true }).click();
+    await editor.getByText("Label appearance", { exact: true }).click();
     await size.fill("18");
     await canvas.locator('text[font-size="18"]').filter({ hasText: /^O$/ }).waitFor();
   }
@@ -83992,6 +84083,7 @@ test("distinguish ring, fused and spiro atoms with an editable ring-bond query",
   const edit = async () => {
     await canvas.press("Enter");
     await inspector.getByRole("button", { name: "Atom properties" }).click();
+    await inspector.getByText("Query", { exact: true }).click();
   };
   const mark = text => marker.filter({ hasText: new RegExp("^" + text.replace("*", "\\*") + "$") });
   for (const [option, text, matches] of [["0", "r0", 2], ["As drawn", "r*", 2], ["2", "r2", 23],
@@ -84096,11 +84188,11 @@ test("number a drawn ring in click order and keep its annotation editable", asyn
   await labels.first().waitFor({ state: "detached" });
   await canvas.press("ControlOrMeta+Shift+z");
   await labels.filter({ hasText: /^17$/ }).waitFor();
-  const mark = await labels.filter({ hasText: /^12$/ }).boundingBox();
-  await page.mouse.move(mark.x + mark.width / 2, mark.y + mark.height / 2);
+  await page.mouse.move(...await svgGlyphPoint(labels.filter({ hasText: /^12$/ })));
   await canvas.press("t");
   const atom = page.getByRole("dialog", { name: "Edit atom", exact: true });
   await atom.getByRole("button", { name: "Atom properties", exact: true }).click();
+  await atom.locator("summary").filter({ hasText: /^Atom number$/ }).click();
   assert.equal(await atom.getByRole("textbox", { name: "Atom number", exact: true }).inputValue(), "12");
   const showNumber = atom.getByRole("switch", { name: "Show atom number", exact: true });
   await showNumber.click();
@@ -84158,6 +84250,7 @@ test("edit atom unsaturation queries and find both kinds of match", async t => {
   async function edit(value, text, apply) {
     await canvas.press("Enter");
     await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
+    await inspector.getByText("Query", { exact: true }).click();
     await mode.selectOption(value);
     await mark(text).waitFor();
     await inspector.getByRole("button", { name: apply ? "Apply" : "Cancel", exact: true }).click();
@@ -84228,6 +84321,7 @@ test("edit additional hydrogen queries and reopen them in editable formats", asy
   async function edit(value, expected, apply = true) {
     await canvas.press("Enter");
     await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
+    await inspector.getByText("Query", { exact: true }).click();
     assert.equal(await inspector.getByRole("textbox", { name: "Hydrogen count", exact: true }).inputValue(), "");
     await query.selectOption(value);
     await marker.getByText(expected, { exact: true }).waitFor();
@@ -84304,6 +84398,7 @@ test("edit atom substitution counts and search for their heavy neighbours", asyn
   async function edit(value, text, apply = true) {
     await canvas.press("Enter");
     await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
+    await inspector.getByText("Query", { exact: true }).click();
     await field.fill(value);
     await markerText(text).waitFor();
     await inspector.getByRole("button", { name: apply ? "Apply" : "Cancel", exact: true }).click();
