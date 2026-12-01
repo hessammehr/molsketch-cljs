@@ -464,6 +464,7 @@
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; -webkit-tap-highlight-color: transparent; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary::after { content: none; }
+:where(.molsketch-editor) .selection-toolbar .toolbox-popover [role="menuitem"] { overflow-wrap: anywhere; }
 :where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] { padding: 2px 4px; gap: 1px; }
 :where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] button { min-height: 24px; padding-block: 2px; }
 :where(.molsketch-editor) .selection-split-controls { display: inline-flex; align-items: center; }

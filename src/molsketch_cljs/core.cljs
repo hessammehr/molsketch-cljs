@@ -4087,8 +4087,8 @@
       (when (<= width (max left-room right-room))
         (if (> left-room right-room) 6 (- canvas-width width 6))))))
 
-(defn- selection-popover-style [[canvas-width canvas-height :as size] [left top _ bottom :as toolbar]
-                                artwork ink selection face-centre width preferred-height dock?]
+(defn- selection-popover-style [[canvas-width canvas-height :as size] [left top right bottom :as toolbar]
+                                artwork ink selection face-centre width preferred-height dock? & [minimum-width]]
   (let [width (max 0 (min width (- canvas-width 12)))
         height (max 0 (min preferred-height (- canvas-height 12)))
         room-below (- canvas-height bottom 11)
@@ -4099,11 +4099,17 @@
         preferred {:left left-edge :top (max 6 (min preferred-top (- canvas-height height 6))) :max-height height}
         ;; A short action menu can fit where a longer list would show only one command.
         readable-height (if (<= preferred-height 80) 46 72)
-        locate (fn [boxes minimum-height]
+        compact-gap 4
+        locate (fn [boxes minimum-height & [compact-widths]]
                  (let [boxes (cond-> boxes face-centre (conj face-centre))
                        position (clear-inline-controls size preferred [width height] toolbar boxes
-                                                       {:minimum-height minimum-height :top-positioned? true})]
+                                                       (cond-> {:minimum-height minimum-height :top-positioned? true}
+                                                         compact-widths
+                                                         (assoc :compact-widths compact-widths :gap compact-gap)))]
                    (when (:max-width position) position)))
+        compact-widths (when (and minimum-width (< canvas-height 132))
+                         (filter #(<= minimum-width % width)
+                                 [(- left (* 2 compact-gap)) (- canvas-width right (* 2 compact-gap))]))
         clear (locate @artwork readable-height)
         position (if (and clear (>= (:max-height clear) height))
                    clear
@@ -4112,9 +4118,16 @@
                        (locate @selection readable-height)
                        (locate [] readable-height)
                        (locate [] 46)
+                       ;; Let labels wrap in a short pane before covering the
+                       ;; toolbar that opens and dismisses the menu.
+                       (when compact-widths
+                         (or (locate @ink 38 compact-widths)
+                             (locate @selection 38 compact-widths)
+                             (locate [] 38 compact-widths)))
                        (when-let [left (side-of-face canvas-width width face-centre)]
                          (assoc preferred :left left))))]
-    (merge {:width width :left (- (if position (:left position) left-edge) left) :right "auto"}
+    (merge {:width (:max-width position width)
+            :left (- (if position (:left position) left-edge) left) :right "auto"}
            (if position
              {:top (- (:top position) top) :max-height (min height (:max-height position))}
              (cond
@@ -5792,7 +5805,7 @@
       (seq steps)
       (conj [(if (next steps) (str "Arrange " (count steps) " steps…") "Arrange reaction…")
              #(swap! app-state editor/begin-reaction-layout) "Shift+L"])
-      (extension/linked-selection? document selected)
+      (extension/extendable-selection? document selected)
       (conj ["Extend reaction…" #(swap! app-state editor/begin-extension) "Alt+R"]))))
 
 (defn- selection-actions [{:keys [app-state] :as session} state document]
@@ -6043,7 +6056,7 @@
                 :title "Remove repeat brackets and keep the atoms and bonds"}]))
           (when reaction-commands
             [selection-appearance-menu session "Reaction" :reaction-steps
-             (menu-style (if compact? 154 208) (+ 16 (* 31 (count reaction-commands))) compact?)
+             (menu-style (if compact? 154 208) (+ 16 (* 31 (count reaction-commands))) compact? 68)
              false reaction-commands])
           reverse fishhook follow
           (when (and typography? (not compact?) (nil? text-control))
@@ -6066,7 +6079,7 @@
                [selection-colour-menu session state document colour-items partial-colour?
                 (menu-style (if compact? 100 224) (if (and compact? partial-colour?) 189 173) compact?)])
              [selection-options-menu session document selected
-              (menu-style (if compact? 104 258) 310 compact?)
+              (menu-style (if compact? 104 258) 310 compact? 68)
               {:inspection-atoms inspection-atoms :text-counts (when (and compact? typography?) text-counts)}]])
           [charge-notation-control session document charge-ids]
           (when (= :lone-pair symbol)

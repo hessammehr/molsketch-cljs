@@ -64,10 +64,16 @@
           arrow-id (if explicit? (first arrows) (first (:arrows step)))]
       {:scheme scheme :arrow (get-in document [:objects arrow-id]) :source source :side side :sides sides})))
 
-(defn linked-selection? [document selection]
+(defn extendable-selection? [document selection]
   (when (and (seq (:schemes document)) (seq selection))
-    (try (some? (:scheme (source-for-selection document selection nil)))
-         (catch :default _ false))))
+    (let [items (m/expand-selection document selection)
+          arrows (edit/selected-arrows document items)
+          atom (some (fn [[kind id]] (when (= kind :nodes) id)) items)
+          whole? (and atom (every? #(contains? items [:nodes %]) (m/component document atom)))]
+      ;; A local atom or bond selection should offer local editing controls.
+      (when (or (seq arrows) whole?)
+        (try (some? (:scheme (source-for-selection document selection nil)))
+             (catch :default _ false))))))
 
 (defn- continuation-appearance [arrow]
   ;; The new step has its own direction and reaction outcome.

@@ -11479,7 +11479,7 @@ test("keep nearby reaction artwork reachable when selecting a bond in a short pa
     });
     await page.mouse.click(...point);
     await selectionAction(page, "Bond formatting").waitFor();
-    await selectedReaction(page).waitFor();
+    assert.equal(await selectedReaction(page).count(), 0);
     const box = await selection.boundingBox();
     assert.deepEqual(await drawingInkUnder(canvas, box,
       '[shape-rendering="geometricPrecision"] :is(line, polygon, path, text)'), []);
@@ -11493,6 +11493,15 @@ test("keep nearby reaction artwork reachable when selecting a bond in a short pa
   const before = await lineGeometry(canvas);
   assert.ok((await selectBond(20)).height < 40, "The toolbar fits in one row alongside the drawing");
   await screenshot(page, "fused-route-selection-clearance.png");
+  const localBond = canvas.locator('[data-bond="20"] line').first();
+  await page.mouse.dblclick(...await shaftMidpoint(localBond));
+  await selectedReaction(page).waitFor();
+  await chooseSelectedReaction(page, "Extend reaction…");
+  const extension = page.getByRole("region", { name: "Extend reaction", exact: true });
+  await extension.waitFor();
+  await extension.getByRole("button", { name: "Cancel", exact: true }).click();
+  await extension.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
   const caption = canvas.getByText("Heat", { exact: true });
   await page.mouse.click(...await svgGlyphPoint(caption));
   await selectionAction(page, "Caption text").click();
@@ -11515,8 +11524,8 @@ test("keep nearby reaction artwork reachable when selecting a bond in a short pa
 
   await page.setViewportSize({ width: 320, height: 210 });
   await open(resolve(import.meta.dirname, "../fixtures/transfer", name), name);
-  const stacked = await selectBond(34);
-  assert.ok(stacked.width < 90 && stacked.height <= 68, "The toolbar uses two rows in the available column");
+  const compact = await selectBond(34);
+  assert.ok(compact.height <= 38, "A local bond edit fits in one row at this width");
   await screenshot(page, "fused-route-selection-short-pane.png");
 
   await page.setViewportSize({ width: 360, height: 260 });
@@ -11585,7 +11594,6 @@ test("switch and dismiss crowded selection menus from their own toolbar", async 
   const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
   const trigger = name => toolbar.locator(`summary[aria-label="${name}"]`);
   const options = toolbar.getByRole("menu", { name: "Selection options", exact: true });
-  const reaction = toolbar.getByRole("menu", { name: "Reaction", exact: true });
   const colour = toolbar.getByRole("group", { name: "Selection colour", exact: true });
   const area = await canvas.boundingBox();
   async function verifyMenu(panel) {
@@ -11605,13 +11613,8 @@ test("switch and dismiss crowded selection menus from their own toolbar", async 
   await trigger("Selection options").click();
   assert.ok((await verifyMenu(options)).height >= 72, "Several commands remain visible without scrolling");
   await screenshot(page, "short-pane-selection-options-beside-toolbar.png");
-  await trigger("Reaction").click();
-  await options.waitFor({ state: "hidden" });
-  await verifyMenu(reaction);
-  await trigger("Reaction").click();
-  await reaction.waitFor({ state: "hidden" });
-
   await trigger("Selection colour").tap();
+  await options.waitFor({ state: "hidden" });
   await verifyMenu(colour);
   await trigger("Selection colour").tap();
   await colour.waitFor({ state: "hidden" });
@@ -11627,6 +11630,51 @@ test("switch and dismiss crowded selection menus from their own toolbar", async 
   assert.equal(await trigger("Selection options").evaluate(button => button === document.activeElement), true);
   assert.deepEqual(await lineGeometry(canvas), geometry);
   assert.deepEqual(await canvasMatrix(canvas), view);
+});
+
+test("keep reaction menus beside their toolbar when editing an arrow by touch", async t => {
+  const { page, canvas, tools } = await drawing(t, { viewport: { width: 280, height: 184 }, hasTouch: true });
+  const name = "fused-intermediate-caption.cdxml";
+  const source = resolve(import.meta.dirname, "../fixtures/transfer", name);
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const reaction = selectedReaction(page);
+  const options = toolbar.getByRole("button", { name: "Selection options", exact: true });
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]').first();
+  const menu = page.getByRole("menu", { name: "Reaction", exact: true });
+  const arrangement = page.getByRole("menu", { name: "Selection options", exact: true });
+  const scheme = page.getByRole("region", { name: "Reaction scheme editor", exact: true });
+
+  async function checkMenu(panel) {
+    await panel.waitFor();
+    const [box, bar, area] = await Promise.all([panel.boundingBox(), toolbar.boundingBox(), canvas.boundingBox()]);
+    assert.ok(box.x >= area.x && box.y >= area.y &&
+      box.x + box.width <= area.x + area.width && box.y + box.height <= area.y + area.height);
+    assert.ok(box.x + box.width <= bar.x || box.x >= bar.x + bar.width ||
+      box.y + box.height <= bar.y || box.y >= bar.y + bar.height, JSON.stringify({ box, bar }));
+  }
+
+  for (const width of [280, 250, 220]) {
+    await page.setViewportSize({ width, height: 184 });
+    await tools.getByLabel("File", { exact: true }).tap();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await page.touchscreen.tap(...await shaftMidpoint(shaft));
+    await reaction.tap();
+    await checkMenu(menu);
+    await screenshot(page, `compact-reaction-menu-${width}.png`);
+    await reaction.tap();
+    await menu.waitFor({ state: "hidden" });
+    await options.tap();
+    await checkMenu(arrangement);
+    await reaction.tap();
+    await arrangement.waitFor({ state: "hidden" });
+    await checkMenu(menu);
+    await menu.getByRole("menuitem", { name: "Edit reaction steps…", exact: true }).tap();
+    await scheme.waitFor();
+    assert.equal(await scheme.getByLabel("Reaction step", { exact: true }).inputValue(), "0");
+    await scheme.getByRole("button", { name: "Cancel", exact: true }).tap();
+    await scheme.waitFor({ state: "detached" });
+  }
 });
 
 test("edit an imported ecdysteroid from a pointed atom without replacing another selection", async t => {
@@ -24369,7 +24417,18 @@ test("open the selected reaction and add a condition by touch in a short pane", 
   const viewport = await canvas.boundingBox();
   assert.ok(panel.x >= viewport.x && panel.x + panel.width <= viewport.x + viewport.width);
   assert.ok(panel.y >= viewport.y && panel.y + panel.height <= viewport.y + viewport.height);
-  assert.equal(await menu.evaluate(panel => panel.scrollHeight <= panel.clientHeight), true);
+  const trigger = selectedReaction(page);
+  assert.ok(await trigger.evaluate(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), "The menu leaves its toggle available");
+  const extend = menu.getByRole("menuitem", { name: "Extend reaction…", exact: true });
+  await extend.scrollIntoViewIfNeeded();
+  const [command, scrolledPanel] = await Promise.all([extend.boundingBox(), menu.boundingBox()]);
+  assert.ok(command.y >= scrolledPanel.y && command.y + command.height <= scrolledPanel.y + scrolledPanel.height);
+  await trigger.tap();
+  await menu.waitFor({ state: "hidden" });
+  await trigger.tap();
   await screenshot(page, "reaction-selection-touch.png");
   await chooseSelectedReaction(page, "Edit reaction steps…", "tap");
   const scheme = page.getByRole("region", { name: "Reaction scheme editor", exact: true });
