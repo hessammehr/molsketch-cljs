@@ -1059,6 +1059,17 @@
 (defn import-placement? [state]
   (and (= :template (:tool state)) (some? (get-in state [:template :import-source]))))
 
+(defn disarm-template [state]
+  (-> state cancel (dissoc :template :template-point :template-modifiers)
+      (cond-> (import-placement? state) (dissoc :cursor :pointer-offset :pointer-modifiers))
+      (assoc :view (view-before-frame state :template) :tool :select :hover nil
+             :message (cond (get-in state [:template :relocate]) "Branch move cancelled"
+                            (get-in state [:template :branch]) "Branch copying finished"
+                            :else "Placement cancelled"))))
+
+(defn activate-tool [state tool]
+  (assoc (cond-> state (import-placement? state) disarm-template) :tool tool :message nil))
+
 (defn template-join-hint [kind]
   (case kind
     :share "Click a matching terminal atom to share it · Drag to aim · Alt places freely"
@@ -1086,8 +1097,8 @@
                        (boolean (some #(templates/fusion-site? fragment %) (keys (:bonds fragment)))))
         template (cond-> (assoc template :angle 0 :default-anchor (:default-anchor template anchor) :can-fuse? can-fuse?)
                    (not (contains? template :snap?)) (assoc :snap? (boolean (templates/join-sites? fragment))))]
-    (-> state cancel (dissoc :template-point :template-modifiers :reaction-edit)
-        (assoc :template template :tool :template :hover nil
+    (-> state cancel (activate-tool :template) (dissoc :template-point :template-modifiers :reaction-edit)
+        (assoc :template template :hover nil
                :message (str (template-join-hint (template-join-mode template))
                              (when (repeatable-template? template) " · Shift repeats"))))))
 
@@ -1109,13 +1120,6 @@
         (arm-template (cond-> template move? (assoc :relocate {:bond bond :root (:moving side)})))
         (assoc :message (if move? "Point at a new attachment atom · Esc cancels"
                            "Point at an atom to preview a copy · Esc finishes")))))
-
-(defn disarm-template [state]
-  (-> state cancel (dissoc :template :template-point :template-modifiers)
-      (assoc :view (view-before-frame state :template) :tool :select :hover nil
-             :message (cond (get-in state [:template :relocate]) "Branch move cancelled"
-                                                    (get-in state [:template :branch]) "Branch copying finished"
-                                                    :else "Placement cancelled"))))
 
 (defn forget-library-template [{:keys [tool template] :as state}]
   (cond-> (dissoc state :template-preset)
@@ -1259,8 +1263,9 @@
 (defn arm-arrow
   ([state type shape] (arm-arrow state type shape nil))
   ([state type shape head]
-   (assoc (dissoc state :blocked-arrow-message :arrow-preview-paused? :pending-arrow) :tool :arrow :arrow-style type :curve-shape shape
-          :arrow-head head :message nil)))
+   (-> (activate-tool state :arrow)
+       (dissoc :blocked-arrow-message :arrow-preview-paused? :pending-arrow)
+       (assoc :arrow-style type :curve-shape shape :arrow-head head))))
 
 (defn selected-fishhook [state]
   (let [id (selected-arrow state)]
@@ -2455,14 +2460,14 @@
                           :result (bridge-result state base start end modifiers result)))))
 
 (defn arm-chain [state]
-  (assoc (cancel state) :tool :chain :chain-mode :chain :message nil))
+  (assoc (activate-tool (cancel state) :chain) :chain-mode :chain))
 
 (defn arm-bridge [state]
   (let [state (cancel state)
         atoms (sort (keep bridge-atom (:selection state)))
         [start end] (when (and (= 2 (count atoms)) (= 2 (count (:selection state)))) atoms)]
-    (-> state (assoc :tool :bridge :chain-mode :bridge :bridge {:start start :end end}
-                     :hover nil :message nil :bridge-flip? false)
+    (-> (activate-tool state :bridge)
+        (assoc :chain-mode :bridge :bridge {:start start :end end} :hover nil :bridge-flip? false)
         (preview-bridge (:cursor state) {}))))
 
 (defn drag-bridge [state {:keys [base bridge-start start dragged? preview-bounds] previous :bridge-result} point modifiers]
@@ -2634,7 +2639,7 @@
     (handle-at state (pointer-position state))))
 
 (defn arm-shape [state shape]
-  (assoc (cancel state) :tool :shape :shape-brush shape :selection #{} :hover nil :message nil))
+  (assoc (activate-tool (cancel state) :shape) :shape-brush shape :selection #{} :hover nil))
 
 (declare pointer-move set-element begin-text-at begin-math-at curve-contact curve-reaction-participant)
 
@@ -2903,8 +2908,9 @@
             shape))))))
 
 (defn arm-ring-fill [state colour]
-  (assoc (dissoc (cancel state) :ring-preview-paused?) :tool :ring-fill :ring-fill-colour colour :hover nil
-         :message nil))
+  (-> (activate-tool (cancel state) :ring-fill)
+      (dissoc :ring-preview-paused?)
+      (assoc :ring-fill-colour colour :hover nil)))
 
 (defn- paint-rings [state segments]
   (if (ring-fill-sampling? state)
@@ -2942,7 +2948,7 @@
         :else (assoc (cancel state) :message "Click or drag through a bounded ring")))))
 
 (defn arm-eraser [state]
-  (assoc (cancel state) :tool :erase :hover nil :selection #{} :message nil))
+  (assoc (activate-tool (cancel state) :erase) :hover nil :selection #{}))
 
 (def ^:private eraser-reach 4) ;; Screen pixels for both picking and sweep sampling.
 
@@ -3035,15 +3041,15 @@
   {:formal-plus [1 false] :formal-minus [-1 false] :circle-plus [1 true] :circle-minus [-1 true]})
 
 (defn arm-annotation [state brush]
-  (assoc (cancel state) :tool :annotation :annotation-brush brush :selection #{} :hover nil
+  (assoc (activate-tool (cancel state) :annotation) :annotation-brush brush :selection #{} :hover nil
          :message (when (= brush :lone-pair) "Click an atom to add a lone pair · Drag to choose a side")))
 
 (defn- annotation-target [state point]
   (visible-atom-at (document state) point (pointer-radius (:view state)) nil))
 
 (defn begin-numbering [state]
-  (let [state (cancel state)]
-    (assoc state :tool :select :hover nil :message nil
+  (let [state (activate-tool (cancel state) :select)]
+    (assoc state :hover nil
            :number-edit {:base (document state) :start "1" :order []})))
 
 (defn- preview-numbering [state start order]
@@ -3162,8 +3168,8 @@
       state)))
 
 (defn arm-bracket-annotation [state brush]
-  (assoc (cancel state) :tool :bracket-annotation :bracket-annotation-brush brush
-         :selection #{} :hover nil :message nil))
+  (assoc (activate-tool (cancel state) :bracket-annotation) :bracket-annotation-brush brush
+         :selection #{} :hover nil))
 
 (defn- place-bracket-annotation [state point]
   (if-let [id (bracket-at state point)]
@@ -4037,8 +4043,9 @@
     (if (construction/ring-bond-room? document atom 2) :atom :attach-to)))
 
 (defn arm-ring [state size alternating?]
-  (assoc (dissoc state :ring-preview-paused?) :tool :ring :ring-size size
-         :alternating alternating? :message nil))
+  (-> (activate-tool state :ring)
+      (dissoc :ring-preview-paused?)
+      (assoc :ring-size size :alternating alternating?)))
 
 (defn- dragged-fusion-side [document bond start point zoom]
   (let [[a b] (mapv #(get-in document [:nodes % :pos]) (m/ends (get-in document [:bonds bond])))
@@ -4563,7 +4570,8 @@
          :hover nil :ring-preview-paused? true :message "Ring added"))
 
 (defn graft-ring [state size alternating? flip? & [target]]
-  (if-let [[kind id] (or target (some->> (pointer-position state) (ring-target state)))]
+  (if-let [[kind id] (or target (when-not (import-placement? state)
+                                 (some->> (pointer-position state) (ring-target state))))]
     (let [base (document state)]
       (try
         (let [options (merge {:size size :alternating? alternating?}
@@ -5723,18 +5731,18 @@
   (let [doc (document state)]
     (if-let [atom (first (m/selection-nodes doc #{target}))]
       (let [picked (molecule-selection doc atom)]
-        (assoc state :selection (if extend? (into (:selection state) picked) picked)
-                     :tool (if (= :lasso (:tool state)) :lasso :select) :hover nil :message nil))
+        (assoc (activate-tool state (if (= :lasso (:tool state)) :lasso :select))
+               :selection (if extend? (into (:selection state) picked) picked) :hover nil))
       (assoc state :message "Point at an atom or bond to select its molecule"))))
 
 (defn- choose-chemical-items [state items message]
-  (-> state
+  (-> (activate-tool state (if (= :lasso (:tool state)) :lasso :select))
       (dissoc :symbol-selection :symbol-hover)
-      (assoc :selection items :hover nil :tool (if (= :lasso (:tool state)) :lasso :select) :message message)))
+      (assoc :selection items :hover nil :message message)))
 
 (defn select-item [state item]
   (let [items (groups/item-selection (:groups (document state)) item)]
-    (choose-chemical-items (assoc state :tool :select) items nil)))
+    (choose-chemical-items (activate-tool state :select) items nil)))
 
 (defn ring-selection-scopes [document face]
   (let [items-for (partial selection/ring-items document)
@@ -6578,7 +6586,7 @@
 (defn text-shortcut [state]
   (let [point (pointer-position state)
         item (when point (text-target state point))
-        armed (assoc state :tool :text :message nil)
+        armed (activate-tool state :text)
         doc (document state)
         condition (caption-condition-at state point item)
         formula (math-id doc item)]
@@ -7020,7 +7028,7 @@
       (assoc state :message "Point at an atom to sprout branches or at a bond to add a ring"))))
 
 (defn bond-shortcut [state properties & [allow-overlap?]]
-  (let [selection (active-selection state)
+  (let [selection (when-not (import-placement? state) (active-selection state))
         [kind id] (when (= 1 (count selection)) (first selection))
         ids (when (and (#{:select :lasso} (:tool state)) (= :solid (:display properties)))
               (seq (bond-key-targets state (:hover state))))]
@@ -7029,4 +7037,4 @@
       (and (= :bonds kind) (:hover state)) (set-bond-at state id (pointer-position state) properties)
       (some #(= :bonds (first %)) selection) (set-bond state properties)
       (= :nodes kind) (sprout-bond state id properties allow-overlap?)
-      :else (assoc state :tool :bond :bond-properties properties :message nil))))
+      :else (assoc (activate-tool state :bond) :bond-properties properties))))

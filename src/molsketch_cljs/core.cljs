@@ -276,7 +276,9 @@
          :pan (or (= 1 (.-button event)) (:space @app-state))))
 
 (defn- transfer-details-path [state]
-  (if (get-in state [:template :import-details]) [:template :import-details] [:transfer-details]))
+  (if (and (editor/import-placement? state) (get-in state [:template :import-details]))
+    [:template :import-details]
+    [:transfer-details]))
 
 (defn- transfer-details [state]
   (get-in state (transfer-details-path state)))
@@ -285,7 +287,7 @@
   (update-in state (transfer-details-path state) dissoc :open?))
 
 (defn- reviewing-import? [state]
-  (get-in state [:template :import-details :open?]))
+  (and (editor/import-placement? state) (get-in state [:template :import-details :open?])))
 
 (defn canvas-wheel! [{:keys [app-state] :as session} event]
   (let [mode (.-deltaMode event)
@@ -1463,10 +1465,10 @@
             (and (= lower "v") (.-shiftKey event))
             (do (when-not (.-repeat event)
                   (swap! app-state editor/select-molecule (item-menu/keyboard-target state) false)) true)
-            (= lower "v") (do (swap! app-state assoc :tool :select) true)
-            (= lower "u") (do (swap! app-state assoc :tool :lasso) true)
+            (= lower "v") (do (swap! app-state editor/activate-tool :select) true)
+            (= lower "u") (do (swap! app-state editor/activate-tool :lasso) true)
             (and (= lower "b") (.-shiftKey event)) (do (swap! app-state editor/arm-bridge) true)
-            (= lower "b") (do (swap! app-state assoc :tool :bond :bond-properties {:order 1 :display :solid}) true)
+            (= lower "b") (do (swap! app-state #(assoc (editor/activate-tool % :bond) :bond-properties {:order 1 :display :solid})) true)
             (= lower "j") (do (swap! app-state editor/arm-chain) true)
             (= lower "a") (do (swap! app-state editor/arm-arrow (cond (.-shiftKey event) :equilibrium
                                                                      (.-altKey event) :wavy :else :normal) nil) true)
@@ -1476,7 +1478,10 @@
                   (let [point (editor/pointer-position state)
                         id (editor/math-id (editor/document state)
                                            (or (some->> point (editor/target state)) (item-menu/keyboard-target state)))]
-                    (swap! app-state (if id #(editor/begin-math-edit % point id) #(assoc % :tool :math)))))
+                    (swap! app-state
+                           (if id #(editor/begin-math-edit
+                                     (cond-> % (editor/import-placement? %) (editor/activate-tool :math)) point id)
+                               #(editor/activate-tool % :math)))))
                 true)
             (and (= lower "t") (.-shiftKey event))
             (do (template-panel/open! app-state) true)
@@ -2276,10 +2281,9 @@
                        region-colour))]))
 
 (defn select-tool [state tool]
-  (let [state (cond-> state (editor/import-placement? state) editor/disarm-template)]
-    (if (= tool :bridge)
-      (editor/arm-bridge state)
-      (assoc (dissoc state :pending-arrow) :tool tool :message nil))))
+  (if (= tool :bridge)
+    (editor/arm-bridge state)
+    (editor/activate-tool (dissoc state :pending-arrow) tool)))
 
 (defn adaptive-label [label compact]
   (if compact [:<> [:span.tool-label label] [:span.tool-compact {:aria-hidden true} compact]] label))
@@ -4467,10 +4471,10 @@
 (defn bond-tool [session state icon properties options]
   [toolbar-button session icon nil
    (and (= :bond (:tool state)) (= properties (:bond-properties state {:order 1 :display :solid})))
-   #(assoc % :tool :bond :bond-properties properties :message nil) options])
+   #(assoc (editor/activate-tool % :bond) :bond-properties properties) options])
 
 (defn arm-element [state element]
-  (assoc state :tool :element :element-tool element :message nil))
+  (assoc (editor/activate-tool state :element) :element-tool element))
 
 (defn element-active? [state element]
   (and (= :element (:tool state)) (= element (:element-tool state))))
@@ -4664,7 +4668,9 @@
         (for [[label properties shortcut] brush-options]
           ^{:key label}
           [menu-action session (brush-previews label)
-           #(swap! app-state assoc :tool :bond :bond-properties properties :bond-picker-properties properties :message nil)
+           #(swap! app-state (fn [state]
+                               (assoc (editor/activate-tool state :bond)
+                                      :bond-properties properties :bond-picker-properties properties)))
            {:aria-label label :title (if shortcut (str label " (" shortcut ")") label)
             :pressed (= properties chosen)}])
         (when compact? [chain-choices session (:tool state)])]

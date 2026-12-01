@@ -90,7 +90,7 @@ Plain MOL and SDF text data groups appear as captions. Edit them with **Text** o
 
 Use **File → Import into drawing…** to preview placing files into the current drawing. Click the canvas to place at the pointer, or press **Enter** to place the visible preview. On touch, **Place** accepts the preview at its current position. Use **Cancel** or **Esc** to discard it.
 
-Large imports zoom the view out so you can see where they will land. The artwork keeps its size. Use **Fit import preview** or **Shift-F** to bring the preview back into view. Cancelling an automatically framed preview restores the earlier view.
+Large imports zoom the view out so you can see where they will land. The artwork keeps its size. Use **Fit import preview** or **Shift-F** to bring the preview back into view. Choosing another drawing tool cancels the preview, including when you choose a bond or ring with a number key. The editor restores the earlier view after automatic framing and keeps any pan or zoom you make yourself.
 
 PNG, JPEG, GIF and WebP also work as embedded images. Drop a file or paste an image from the clipboard onto the canvas to place it at the pointer. A drag carrying SVG markup or an SVG data URL also places vector artwork. Select the image to move it or use the handles to resize and rotate it. With **Lasso**, start in transparent SVG space and draw around the visible marks to select the diagram. Images save with the drawing.
 

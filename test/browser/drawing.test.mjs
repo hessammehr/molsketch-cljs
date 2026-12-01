@@ -4793,6 +4793,82 @@ test("frame oversized PDF pages beside chemistry without rescaling the import", 
   await checkDimensions();
 });
 
+test("return to drawing when a tool replaces a fitted import preview", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 310 }, hasTouch: true,
+  });
+  const file = tools.getByLabel("File", { exact: true });
+  const options = page.locator(".import-placement-tools");
+  const ghost = canvas.locator("[data-template-free-preview]");
+  const pdf = resolve(import.meta.dirname, "../fixtures/transfer/vector-pages.pdf");
+  await tool("Benzene");
+  await click(100, 110);
+  await countBonds(6);
+  const ink = await lineGeometry(canvas);
+  const view = await canvasMatrix(canvas);
+
+  async function preview() {
+    await file.click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import into drawing…")]);
+    await chooser.setFiles(pdf);
+    await ghost.locator("[data-svg-artwork]").nth(2).waitFor({ timeout: 10000 });
+    assert.ok((await canvasMatrix(canvas))[0] < view[0]);
+    assert.equal(await file.getAttribute("data-transfer-notice"), "true");
+  }
+
+  const exits = [
+    ["Select shortcut", () => canvas.press("v")],
+    ["Chain shortcut", () => canvas.press("j")],
+    ["Ring size shortcut over the existing ring", async () => {
+      await page.mouse.move(...await lineEnd(canvas, 0, 1));
+      await canvas.press("5");
+    }],
+    ["Double bond shortcut over existing chemistry", async () => {
+      await page.mouse.move(...await lineEnd(canvas, 0, 1));
+      await canvas.press("2");
+    }],
+    ["Arrow shortcut", () => canvas.press("a")],
+    ["Text shortcut", () => canvas.press("t")],
+    ["Pyridine template", async () => {
+      await tools.getByLabel("Ring options", { exact: true }).tap();
+      await tools.getByRole("button", { name: "Pyridine", exact: true }).tap();
+    }],
+    ["Double bond preset", async () => {
+      await tools.getByLabel("Bond options", { exact: true }).tap();
+      assert.equal(await ghost.count(), 1, "Opening a drawer leaves the import available");
+      await tools.getByRole("button", { name: "Double", exact: true }).tap();
+    }],
+  ];
+  for (const [name, choose] of exits) {
+    await preview();
+    await choose();
+    await options.waitFor({ state: "detached" });
+    assert.equal(await ghost.count(), 0, name);
+    assert.deepEqual(await canvasMatrix(canvas), view, name);
+    assert.equal(await file.getAttribute("data-transfer-notice"), null, name);
+    assert.deepEqual(await lineGeometry(canvas), ink, name);
+    assert.equal(await canvas.locator("[data-svg-artwork]").count(), 0, name);
+  }
+
+  await click(235, 150);
+  await countBonds(7);
+  assert.equal((await lineGeometry(canvas)).length, ink.length + 2);
+  await screenshot(page, "drawing-after-import-tool-switch.png");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(6);
+  assert.deepEqual(await lineGeometry(canvas), ink);
+
+  await preview();
+  const automaticView = await canvasMatrix(canvas);
+  await canvas.press("ControlOrMeta+-");
+  await page.waitForFunction(zoom => document.querySelector("[data-canvas-layer]").getScreenCTM().a < zoom, automaticView[0]);
+  const manualView = await canvasMatrix(canvas);
+  await tools.getByRole("button", { name: "Select", exact: true }).tap();
+  await options.waitFor({ state: "detached" });
+  assert.deepEqual(await canvasMatrix(canvas), manualView, "Keep a deliberate zoom change");
+  assert.equal(await file.getAttribute("data-transfer-notice"), null);
+});
+
 test("read import notices before placing a mixed batch and after opening artwork", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
     viewport: { width: 360, height: 310 }, hasTouch: true,
@@ -33396,6 +33472,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   async function pickInterior(first, second) {
     await tool("Select");
     await page.mouse.click(...await lineEnd(canvas, first, 2));
+    await selectionAction(page, "Atom label").waitFor();
     await page.keyboard.down("Shift");
     await page.mouse.click(...await lineEnd(canvas, second, 2));
     await page.keyboard.up("Shift");
