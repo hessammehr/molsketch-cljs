@@ -427,7 +427,7 @@
         skipped (reduce + (keep :skipped results))
         notice (str/join " · " (cond-> []
                                  (some (complement :raster?) images) (conj "Recovered SVG cells")
-                                 (some :raster? images) (conj "Recovered raster cells")
+                                 (or (some :raster? images) (some :rendered-raster? results)) (conj "Recovered raster cells")
                                  (some :artwork? results) (conj "Preserved draw.io artwork")
                                  (pos? skipped) (conj (str "Skipped " skipped " diagram item" (when (> skipped 1) "s")))
                                  (some :omitted? results) (conj "Omitted hidden or collapsed diagram items")
@@ -450,7 +450,7 @@
   (let [symbols (into {} (for [symbol (array-seq (.getElementsByTagName element "symbol"))
                                :let [[image & others] (filter #(= 1 (.-nodeType %)) (array-seq (.-childNodes symbol)))]
                                :when (and (= "image" (some-> image .-localName)) (empty? others))]
-                           [(str "#" (attribute symbol "id")) (svg-href image)]))]
+                           [(str "#" (attribute symbol "id")) {:symbol symbol :image image}]))]
     (letfn [(painted [node parent-id matrix]
               (when (= 1 (.-nodeType node))
                 (let [id (or (attribute node "data-cell-id") parent-id)
@@ -461,19 +461,23 @@
                     (#{"svg" "g" "a"} tag) (mapcat #(painted % id matrix) (array-seq (.-childNodes node)))
                     ;; Desktop places its non-SVG text compatibility banner outside the cell tree.
                     (and (= "switch" tag) (nil? id) (identical? element (.-parentNode node))) nil
-                    :else [{:id id :node node :matrix matrix
-                            :source (case tag "image" (svg-href node) "use" (symbols (svg-href node)) nil)}]))))]
+                    :else (let [{:keys [image] :as reference} (when (= "use" tag) (symbols (svg-href node)))]
+                            [(merge reference {:id id :node node :matrix matrix
+                                               :source (svg-href (if (= "image" tag) node image))})])))))]
       (vec (painted element nil geometry/identity-matrix)))))
 
-(defn- rendered-frame [{:keys [node matrix]}]
+(defn- image-rect [node]
   (let [[x y w h] (mapv #(coordinate node %) ["x" "y" "width" "height"])]
-    (when (and (every? js/Number.isFinite [x y w h]) (pos? w) (pos? h))
-      (let [origin (geometry/project matrix [x y])
-            across (v/displacement origin (geometry/project matrix [(+ x w) y]))
-            down (v/displacement origin (geometry/project matrix [x (+ y h)]))]
-        {:centre (geometry/project matrix [(+ x (/ w 2)) (+ y (/ h 2))])
-         :size (mapv v/len [across down])
-         :axes (mapv #(v/normalize % 1) [across down])}))))
+    (when (and (every? js/Number.isFinite [x y w h]) (pos? w) (pos? h)) [x y w h])))
+
+(defn- rendered-frame [{:keys [node matrix]}]
+  (when-let [[x y w h] (image-rect node)]
+    (let [origin (geometry/project matrix [x y])
+          across (v/displacement origin (geometry/project matrix [(+ x w) y]))
+          down (v/displacement origin (geometry/project matrix [x (+ y h)]))]
+      {:centre (geometry/project matrix [(+ x (/ w 2)) (+ y (/ h 2))])
+       :size (mapv v/len [across down])
+       :axes (mapv #(v/normalize % 1) [across down])})))
 
 (defn- artwork-coordinates [images image-parts]
   (let [{origin :centre anchor :source-centre :as first-image} (first images)
@@ -497,6 +501,68 @@
       (cond-> node fallback (assoc :name "g" :children [fallback])))
     node))
 
+(defn- default-export-style? [declaration]
+  (boolean (re-matches #"(?i)\s*(?:color-scheme\s*:.*|background(?:-color)?\s*:\s*transparent)\s*" declaration)))
+
+(defn- view-box [source]
+  (let [[_ _ w h :as values] (mapv js/Number (str/split (str/trim (or source "")) #"[,\s]+"))]
+    (when (and (= 4 (count values)) (every? js/Number.isFinite values) (pos? w) (pos? h)) values)))
+
+(defn- only-attributes? [node names]
+  (every? #(names (.-name %)) (array-seq (.-attributes node))))
+
+(defn- raster-viewport [element]
+  (when (and (only-attributes? element #{"width" "height" "viewBox" "xmlns" "xmlns:xlink" "version" "content" "style"})
+             (zero? (.-length (.getElementsByTagName element "style")))
+             (every? default-export-style? (remove str/blank? (str/split (or (attribute element "style") "") #";"))))
+    (view-box (attribute element "viewBox"))))
+
+(def ^:private image-attributes
+  #{"x" "y" "width" "height" "href" "xlink:href" "preserveAspectRatio" "transform" "data-cell-id"})
+
+(defn- plain-image-part? [element node]
+  (and (only-attributes? node image-attributes)
+       ;; Keep effects on the image or its ancestors in the SVG artwork.
+       (loop [parent (.-parentNode node)]
+         (or (identical? parent element)
+             (and (= "g" (.-localName parent)) (only-attributes? parent #{"data-cell-id" "transform"})
+                  (recur (.-parentNode parent)))))))
+
+(defn- slices-image? [aspect] (some-> aspect str/trim (str/ends-with? "slice")))
+
+(defn- raster-image-placement [{:keys [node matrix symbol image]}]
+  (if symbol
+    ;; Desktop uses a symbol containing one image when several cells share the same payload.
+    (when-let [[x y w h] (image-rect node)]
+      (let [box (view-box (attribute symbol "viewBox"))
+            aspect (attribute symbol "preserveAspectRatio")]
+        (when (and box (= box (image-rect image)) (not (slices-image? aspect))
+                   (only-attributes? symbol #{"id" "viewBox" "preserveAspectRatio"})
+                   (only-attributes? image (disj image-attributes "transform")))
+          [image (-> matrix
+                     (geometry/multiply (geometry/translation x y))
+                     (geometry/multiply (geometry/viewport-map [w h] box aspect)))])))
+    [node matrix]))
+
+(defn- rendered-raster [element [l t w h] project {:keys [id node source] :as part}]
+  (when (and id source (raster/data-url? source) (plain-image-part? element node))
+    (try
+      (when-let [[image-node [a b c d :as matrix]] (raster-image-placement part)]
+        (when-let [[x y width height] (image-rect image-node)]
+          (let [aspect (attribute image-node "preserveAspectRatio")]
+            (when (and (> (abs (- (* a d) (* b c))) 1e-12) (not (slices-image? aspect)))
+              (let [{:keys [artwork] :as image} (raster/from-data-url source)
+                    [pw ph] (:pixels artwork)
+                    fit (-> matrix
+                            (geometry/multiply (geometry/translation x y))
+                            (geometry/multiply (geometry/viewport-map [width height] [0 0 pw ph] aspect)))
+                    [left top right bottom] (v/points-box (map #(geometry/project fit %) (v/box-corners [0 0 pw ph])))
+                    tolerance 1e-6]
+                (when (and (<= (- l tolerance) left right (+ l w tolerance))
+                           (<= (- t tolerance) top bottom (+ t h tolerance)))
+                  (m/transform-object image #(project (geometry/project fit (v/scale % (/ 1 0.75)))))))))))
+      (catch :default _ nil))))
+
 (defn- artwork-tree [element parts imported-symbols]
   (let [keep-paint (set (map :node parts))]
     (letfn [(prune [node]
@@ -518,7 +584,7 @@
                             (fn [inline]
                               (when inline
                                 (->> (str/split inline #";")
-                                     (remove #(re-matches #"(?i)\s*(?:color-scheme\s*:.*|background(?:-color)?\s*:\s*transparent)\s*" %))
+                                     (remove default-export-style?)
                                      (str/join ";")
                                      str/trim not-empty))))))))))
 
@@ -533,9 +599,9 @@
 (defn- import-artwork [document element parts symbols project band]
   (if (seq parts)
     (let [tree (artwork-tree element parts symbols)
-          [x y w h] (mapv js/Number (str/split (str/trim (get-in tree [:attrs "viewBox"] "")) #"[,\s]+"))
+          [x y w h :as viewport] (view-box (get-in tree [:attrs "viewBox"]))
           id (m/next-id document)]
-      (when-not (and (every? js/Number.isFinite [x y w h]) (pos? w) (pos? h))
+      (when-not viewport
         (throw (ex-info "The exported diagram has no usable SVG viewport." {})))
       (let [tree (update tree :attrs assoc "width" w "height" h)
             [object omitted?] (try (artwork/from-source (xml/write-tree tree))
@@ -572,23 +638,30 @@
 (defn- recover-with-artwork [{:keys [images] :as result} element parts image-parts]
   (when-let [project (artwork-coordinates images image-parts)]
     (let [recovered (into {} (map (fn [[id {:keys [node]}]] [node id])) image-parts)
+          rasters (when-let [viewport (raster-viewport element)]
+                    (into {} (keep (fn [{:keys [node] :as part}]
+                                      (when-let [image (rendered-raster element viewport project part)] [node image]))) parts))
           symbols (into #{} (keep (fn [node]
                                     (when (= "use" (.-localName node))
                                       (some-> (svg-href node) (subs 1))))) (keys recovered))
-          image-id (comp recovered :node)
+          break-at (fn [{:keys [node]}] (when (or (recovered node) (contains? rasters node)) node))
           cell-documents (into {} (map (juxt :id :document)) images)
           {:keys [cells artwork]}
           (reduce (fn [{:keys [band] :as order} run]
-                    (if-let [id (image-id (first run))]
+                    (if-let [id (recovered (:node (first run)))]
                       (let [[cell next-band] (place-cell-bands (cell-documents id) band)]
                         (-> order (assoc :band next-band) (assoc-in [:cells id] cell)))
                       (-> order (update :artwork conj [run (when (pos? band) band)]) (update :band inc))))
-                  {:band 0 :cells {} :artwork []} (partition-by image-id parts))
+                  {:band 0 :cells {} :artwork []} (partition-by break-at parts))
           original (place-on-page (map #(assoc % :document (cells (:id %))) images))
-          document (reduce (fn [canvas [run band]] (import-artwork canvas element run symbols project band))
+          document (reduce (fn [canvas [run band]]
+                             (if-let [image (get rasters (:node (first run)))]
+                               (assoc-in canvas [:objects (m/next-id canvas)]
+                                         (assoc image (if band :paint-band :layer) (or band -1)))
+                               (import-artwork canvas element run symbols project band)))
                            original artwork)
-          artwork? (> (count (:objects document)) (count (:objects original)))]
-      (assoc result :document document :artwork? artwork?))))
+          artwork? (> (count (:objects document)) (+ (count (:objects original)) (count rasters)))]
+      (assoc result :document document :artwork? artwork? :rendered-raster? (boolean (seq rasters))))))
 
 (defn- page-ink [element]
   (let [parts (rendered-parts element)
