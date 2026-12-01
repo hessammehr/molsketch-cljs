@@ -154,6 +154,29 @@
                                [(assoc command :double-side 2) #"double-side must be"]]]
       (is (thrown-with-msg? js/Error message (agent/execute context command))))))
 
+(deftest changing-order-replaces-incompatible-bond-strokes
+  (let [nodes (into {} (for [id (range 1 7)] [id {:pos [(* 15 id) 0]}]))
+        document (-> (assoc m/blank :nodes nodes)
+                     (m/connect 1 2 {:order 2 :display :wavy :mol-stereo 3})
+                     (m/connect 3 4 {:order 1 :display :dash})
+                     (m/connect 5 6 {:order 1 :display :wavy}))
+        [document selection] (m/group-items document #{[:bonds 7] [:bonds 8]})
+        context {:document document :selection selection}
+        changed (agent/execute context {:op "set-bonds" :properties {:order 3}})
+        legacy (assoc-in document [:bonds 7 :order] 3)
+        refreshed (:document (agent/execute {:document legacy :selection selection}
+                                            {:op "set-bond" :id 7 :properties {:order 3}}))
+        strokes (fn [d id] (mapv first (drawing/bond-primitives (drawing/bond d id))))]
+    (is (= selection (:selection changed)))
+    (is (= [[:order 3 :display :solid] [:order 3 :display :dash] [:order 1 :display :wavy]]
+           (mapv (fn [id] (let [{:keys [order display]} (get-in changed [:document :bonds id])]
+                            [:order order :display display])) [7 8 9])))
+    (is (nil? (get-in changed [:document :bonds 7 :mol-stereo])))
+    (doseq [document [(:document changed) legacy refreshed]]
+      (is (= [:line :line :line] (strokes document 7))))
+    (is (= [:path] (strokes (:document changed) 9)))
+    (is (= :solid (get-in refreshed [:bonds 7 :display])))))
+
 (deftest linked-arrow-appearance-commands-check-new-overlaps
   (let [arrow {:kind :arrow :from [10 0] :to [90 0]}
         frame (shapes/from-corners :rectangle [30 -18] [60 -3])

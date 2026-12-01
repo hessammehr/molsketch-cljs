@@ -319,15 +319,26 @@
           first-choice))
       first-choice)))
 
+(defn multiple-bond-displays [order]
+  (case order
+    1.5 #{:solid :dash :bold}
+    2 #{:solid :dash :bold :wavy}
+    #{:solid :dash}))
+
+(defn display-for-order [order display]
+  (if (and (> order 1) (not ((multiple-bond-displays order) (or display :solid))))
+    :solid
+    display))
+
 (defn- change-bond-shape [document id properties]
   (let [before (get-in document [:bonds id])
-        old-order (:order before 1)
-        order (:order properties old-order)
-        wedge? (m/wedged-atom (assoc (merge before properties) :order 1))
+        order (:order properties (:order before 1))
+        display (:display properties (:display before))
+        compatible (display-for-order order display)
         properties (cond-> properties
-                     (and (not= old-order order) (> order 1)
-                          (or wedge? (m/dative-bond? (merge before properties))))
-                     (assoc :display :solid))]
+                     (and (or (contains? properties :order) (contains? properties :display))
+                          (not= compatible display))
+                     (assoc :display compatible))]
     (m/edit-bond document id properties)))
 
 (defn change-bonds [document ids properties]

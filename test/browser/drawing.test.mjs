@@ -50084,6 +50084,94 @@ test("bond order keys follow the selection when pointing at a selected bond", as
   assert.equal(await chemicalIdentity(), "C=O.C=O.CO");
 });
 
+test("draw the same selected triple bonds through the inspector and Commands", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  for (const [name, x] of [["Double bond", 230], ["Bond", 470], ["Bond", 710]]) {
+    await tool(name);
+    await drag([x, 275], [x + 36, 275]);
+  }
+  await countBonds(3);
+  await tool("Select");
+  const bonds = canvas.locator("[data-bond]");
+  const pick = index => bonds.nth(index).locator("line").first().evaluate(line => {
+    const coordinate = key => line[key].baseVal.value;
+    const x = coordinate("x1") + 0.32 * (coordinate("x2") - coordinate("x1"));
+    const y = coordinate("y1") + 0.32 * (coordinate("y2") - coordinate("y1"));
+    const point = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [point.x, point.y];
+  });
+  const edit = page.getByRole("dialog", { name: "Edit bond", exact: true });
+  for (const [index, label] of [[0, "Crossed (unknown E/Z)"], [1, "Dashed"]]) {
+    await page.mouse.move(...await pick(index));
+    await canvas.press("Enter");
+    await openBondSettings(edit);
+    await edit.getByLabel("Stroke", { exact: true }).selectOption({ label });
+    await edit.getByRole("button", { name: "Apply", exact: true }).click();
+    await edit.waitFor({ state: "detached" });
+  }
+  await page.mouse.click(...await pick(0));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await pick(1));
+  await page.keyboard.up("Shift");
+  const format = selectionAction(page, "Bond formatting");
+  await format.getByText("2 bonds", { exact: true }).waitFor();
+  await chooseArrangement(page, "Group");
+  const status = page.getByRole("status");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  const original = await lineGeometry(canvas);
+  const triple = bonds.first().locator("line").nth(2);
+  await format.click();
+  const batch = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  await batch.getByRole("button", { name: "Triple bond", exact: true }).click();
+  await triple.waitFor({ state: "attached" });
+  assert.equal(await bonds.nth(1).locator("line[stroke-dasharray]").count(), 3);
+  assert.equal(await bonds.nth(2).locator("line").count(), 1);
+  const preview = await lineGeometry(canvas);
+  await batch.getByRole("button", { name: "Apply", exact: true }).click();
+  await batch.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await canvas.press("ControlOrMeta+Shift+k");
+  const panel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = async label => JSON.parse(await panel.getByRole("textbox", { name: label, exact: true }).inputValue());
+  const before = await snapshot("Drawing snapshot");
+  await panel.getByRole("textbox", { name: "Command plan", exact: true }).fill(JSON.stringify({
+    version: 1, base: before.revision, commands: [{ op: "set-bonds", properties: { order: 3 } }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands", exact: true }).click();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const after = await snapshot("Preview snapshot");
+  assert.deepEqual(after.selection, before.selection);
+  assert.deepEqual(after.bonds.map(bond => [bond.order, bond.display]), [[3, "solid"], [3, "dash"], [1, "solid"]]);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await panel.getByRole("button", { name: "Apply commands", exact: true }).click();
+  await status.getByText(/Applied 1 command/).waitFor();
+  await panel.getByRole("button", { name: "Close drawing commands", exact: true }).click();
+  await triple.waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  const save = format => saveChainFixture(page, tools, "grouped-triple-bonds", format);
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const file = await save(format);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await triple.waitFor({ state: "attached" });
+    assert.deepEqual(await lineGeometry(canvas), preview);
+  }
+  assert.equal((await save("smiles")).buffer.toString().trim(), "C#C.C#C.CC");
+});
+
 test("preview changing two selected bonds to carbonyls in a mapped route", async t => {
   const { page, canvas, tools, tool, point, click, drag, countBonds } = await drawing(t);
   for (const [name, x] of [["Ring", 210], ["Ring", 540], ["5-ring", 880]]) {

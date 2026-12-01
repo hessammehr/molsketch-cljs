@@ -1490,7 +1490,7 @@
                    (m/dative-bond? b) (coordinate-bond document b visible s attrs)
                    (or (filled-wedges display) (hashed-wedges display) (hollow-wedges display))
                    (stereo-bond document b visible s attrs)
-                   (and (= :wavy display) (not (m/crossed-double? b)))
+                   (and (= 1 order) (= :wavy display))
                    (wavy-bond document b visible s attrs)))
         [p q :as axis] (or (:axis shaped) visible [pa pa])
         direction (v/normalize (v/displacement p q) 1)

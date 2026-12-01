@@ -3420,7 +3420,7 @@
                        (= 1 order) bond-display-options
                        :else
                    (for [[type label] bond-display-options
-                         :when (or (= display type) ((editor/multiple-bond-displays order) type))]
+                         :when (or (= display type) ((construction/multiple-bond-displays order) type))]
                      [type (if (and (= 2 order) (= type :wavy)) "Crossed (unknown E/Z)" label)]))
         change! (if ids #(swap! app-state editor/preview-selected-bonds {%1 %2})
                     #(swap! app-state editor/preview-bond %1 %2))

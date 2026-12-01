@@ -6643,15 +6643,9 @@
     (positionable-bonds (document state)
                         (bond-key-targets state pointed))))
 
-(def ^:private bold-stroke-orders #{1 1.5 2})
-
 (defn bold-stroke? [{:keys [order display] :or {order 1 display :solid}}]
-  (and (bold-stroke-orders order) (#{:solid :bold} display)))
-
-(defn multiple-bond-displays [order]
-  (cond-> #{:solid :dash}
-    (bold-stroke-orders order) (conj :bold)
-    (= 2 order) (conj :wavy)))
+  (and (or (= order 1) ((construction/multiple-bond-displays order) :bold))
+       (#{:solid :bold} display)))
 
 (def bond-dimensions
   [[:hash-spacing "Hash spacing (pt)"] [:line-width "Line width (pt)"] [:bold-width "Bold width (pt)"]
@@ -6844,9 +6838,8 @@
                  (if (m/bond-order-queries value)
                    (cond-> (assoc fields :order 1 :query-order value :display2 nil :double-side nil)
                      (not (m/query-bond-displays (:display fields))) (assoc :display :solid))
-                   (cond-> (assoc fields :order value :query-order nil)
-                     (and (not= value 1) (not ((multiple-bond-displays value) (:display fields))))
-                     (assoc :display :solid)))
+                   (-> fields (assoc :order value :query-order nil)
+                       (update :display #(construction/display-for-order value %))))
                  (assoc fields field value))
         properties (into {} (remove (fn [[key value]] (= value (initial key))))
                          (select-keys fields edited-bond-keys))
