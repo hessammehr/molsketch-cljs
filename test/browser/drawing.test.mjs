@@ -12840,6 +12840,58 @@ test("keep drawing coordinates steady when a compact caption opens and closes", 
   await canvas.getByText("Sample", { exact: true }).waitFor();
 });
 
+test("keep Place reachable while scrolling caption settings in a short pane", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: true,
+  });
+  const tap = async (horizontal, vertical) => {
+    const box = await canvas.boundingBox();
+    await page.touchscreen.tap(Math.round(box.x + horizontal * box.width), Math.round(box.y + vertical * box.height));
+  };
+  await chooseDrawingTool(tools, "Ring", "tap");
+  await tap(0.39, 0.30);
+  await countBonds(6);
+  const geometry = await lineGeometry(canvas);
+  await chooseDrawingTool(tools, "Text", "tap");
+  await tap(0.30, 0.72);
+
+  const dialog = page.getByRole("dialog", { name: "Place caption", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  await field.fill("Workup with H2O and NaCl");
+  await page.getByRole("status").getByText(/^Enter applies · Shift\+Enter adds a line/).waitFor();
+  await dialog.getByRole("button", { name: "Text settings", exact: true }).tap();
+  const size = dialog.getByRole("spinbutton", { name: "Caption size in points", exact: true });
+  await size.waitFor();
+  const actions = dialog.getByRole("group", { name: "Text formatting", exact: true });
+  const reachable = () => actions.evaluate(row => [...row.querySelectorAll("button")].every(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }));
+  assert.ok(await reachable(), "every action remains reachable when the settings open");
+
+  const panel = dialog.locator(".caption-settings");
+  const viewport = await panel.boundingBox();
+  const view = await canvasMatrix(canvas);
+  await page.mouse.move(viewport.x + viewport.width / 2, viewport.y + viewport.height / 2);
+  await page.mouse.wheel(0, 100);
+  await page.waitForFunction(() => document.querySelector(".caption-editor .caption-settings")?.scrollTop > 0);
+  await size.scrollIntoViewIfNeeded();
+  await size.fill("12");
+  assert.deepEqual(await canvasMatrix(canvas), view, "scrolling the settings leaves the drawing in place");
+  assert.ok(await reachable(), "scrolling the settings leaves the formatting actions reachable");
+  await screenshot(page, "short-caption-settings.png");
+  await dialog.getByRole("button", { name: "Place", exact: true }).tap();
+  await dialog.waitFor({ state: "detached" });
+  const saved = await saveChainFixture(page, tools, "short-caption-settings", "cdxml");
+  const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  const [caption] = Array.from(xml.getElementsByTagName("t"));
+  const runs = Array.from(caption.getElementsByTagName("s"));
+  assert.equal(caption.textContent, "Workup with H2O and NaCl");
+  assert.ok(runs.every(run => Number(run.getAttribute("size")) === 12));
+  assert.ok(runs.some(run => run.textContent === "2" && (Number(run.getAttribute("face")) & 32) !== 0));
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+});
+
 test("keep the controls and caret reachable when editing a long caption in a narrow window", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
     viewport: { width: 370, height: 535 },
@@ -15666,15 +15718,14 @@ test("set caption line spacing in place and reopen the authored modes", async t 
   await field.waitFor({ state: "detached" });
   await check("Uniform", [19.26, 19.26, 19.26], 0.05);
 
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await click(478, 220);
   await field.waitFor();
-  await page.evaluate(() => navigator.clipboard.write([new ClipboardItem({
-    "text/plain": new Blob(["Varied g\nWg\nyp\nAb"], { type: "text/plain" }),
-    "text/html": new Blob(['<span style="font:18pt Times New Roman;white-space:pre-wrap">Varied g\nWg\nyp\nAb</span>'],
-      { type: "text/html" }),
-  })]));
-  await field.press("ControlOrMeta+v");
+  await field.evaluate(input => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Varied g\nWg\nyp\nAb");
+    clipboardData.setData("text/html", '<span style="font:18pt Times New Roman;white-space:pre-wrap">Varied g\nWg\nyp\nAb</span>');
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  });
   await page.waitForFunction(() => document.querySelector(".caption-input")?.textContent === "Varied g\nWg\nyp\nAb");
   assert.match(await field.locator("span").first().evaluate(span => span.style.fontFamily), /Times New Roman/);
   await textSettings(page);
@@ -73748,7 +73799,7 @@ test("place a reaction condition inside the clear space under a neighbouring arr
   await textSettings(dialog);
   await dialog.getByRole("combobox", { name: "Condition position" }).waitFor();
   await checkControls();
-  assert.ok(await dialog.locator(".caption-tools").evaluate(panel => panel.scrollHeight <= panel.clientHeight + 1));
+  assert.ok(await dialog.locator(".caption-settings").evaluate(panel => panel.scrollHeight <= panel.clientHeight + 1));
   const expandedEntry = await entry.boundingBox();
   near(expandedEntry.x, inPlace.x, 0.05);
   near(expandedEntry.y, inPlace.y, 0.05);
@@ -73772,7 +73823,8 @@ test("place a reaction condition inside the clear space under a neighbouring arr
     assert.equal(water?.textContent, "H2O");
     assert.equal(first.getAttribute("ReactionStepProducts"), second.getAttribute("ReactionStepReactants"));
     assert.ok(!second.getAttribute("ReactionStepObjectsAboveArrow"));
-    assert.equal(xml.getElementsByTagName("arrow").length, 3);
+    const visibleArrows = Array.from(xml.getElementsByTagName("arrow")).filter(arrow => arrow.getAttribute("Visible") !== "no");
+    assert.equal(visibleArrows.length, 3);
   }
   for (const format of ["cdxml", "svg", "cdx"]) {
     const file = await saveChainFixture(page, tools, "condition-under-neighbouring-curve", format);

@@ -347,6 +347,9 @@
 :where(.molsketch-editor) .docked-bridge-tools :is(select, button) { min-height: 23px; height: 23px; padding-block: 0; }
 :where(.molsketch-editor) .docked-bridge-tools .caption-controls button { width: 24px; min-width: 24px; }
 :where(.molsketch-editor) .caption-settings { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 5px 3px 2px; border-top: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .caption-editor .caption-tools:has(> .caption-settings) { display: flex; flex-direction: column; overflow: hidden; }
+:where(.molsketch-editor) .caption-editor .caption-tools > .caption-controls { flex: none; }
+:where(.molsketch-editor) .caption-editor .caption-tools > .caption-settings { min-height: 0; overflow: auto; overscroll-behavior: contain; }
 :where(.molsketch-editor) .caption-settings select, :where(.molsketch-editor) .caption-settings input { font: inherit; color: inherit; padding: 3px; background: white; border: 1px solid #d5ded9; border-radius: 3px; }
 :where(.molsketch-editor) :is(.caption-type-controls, .caption-colour) { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
 :where(.molsketch-editor) .caption-type-controls select { max-width: 100%; }

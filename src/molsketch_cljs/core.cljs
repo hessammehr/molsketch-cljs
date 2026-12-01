@@ -2848,7 +2848,9 @@
                                     :control-height (if settings? 196 35)
                                     :control-width (if settings? 336 246)
                                     :control-obstacles (inline-control-boxes base id)
-                                    :compact-control-widths (when settings? [246 218 172 132 104])
+                                    ;; Keep the eight fixed actions within two rows
+                                    ;; so settings can scroll beneath them.
+                                    :compact-control-widths (when settings? [246 218 172 132])
                                     :entry-clears-artwork? true
                                     :fixed-left? (and (= alignment :left) (not condition-caption?) (not rotated-caption)
                                                       (not (or (:wrap-width positioned) (seq (:wrap-breaks positioned)))))
@@ -7608,6 +7610,11 @@
                (if (= :chain (get-in state [:gesture :mode]))
                  "Release to join · Shift flips · Alt allows overlap · Esc cancels"
                  "Release to connect to this atom"))
+             (when caption-draft
+               (or (:error caption-draft)
+                   (if (caption-enter-applies? caption-draft)
+                     "Enter applies · Shift+Enter adds a line · Esc cancels"
+                     "⌘/Ctrl+Enter applies · Enter adds a line · Esc cancels")))
              (when-let [message (editor/open-message state)]
                (or (when (and (not (:pending-open state)) (not (:item-menu state))
                               (#{:select :lasso} (:tool state)) (nil? (:gesture state))
