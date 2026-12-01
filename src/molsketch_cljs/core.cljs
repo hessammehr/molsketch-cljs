@@ -4115,20 +4115,30 @@
 
 (defn colour-menu [{:keys [svg-element]}
                    {:keys [label trigger class colours current mixed? recent clear? scope apply! preview! panel-style position!]}]
-  (r/with-let [draft (r/atom nil)]
+  (r/with-let [draft (r/atom nil)
+               shown (volatile! nil)]
     (let [value (or @draft (when-not mixed? (or (when (ring-fills/colour? current) current) recent (first colours))) "")
           hex (ring-fills/hex-colour value)
           swatches (distinct (cond-> (vec colours)
                                (ring-fills/colour? current) (conj current)
                                recent (conj recent)
                                clear? (conj nil)))
-          show! #(when preview! (preview! %))
+          show! (fn [colour]
+                  (when (and preview! (not= @shown colour))
+                    (vreset! shown colour)
+                    (preview! colour)))
           hover! (fn [event colour]
                    (let [panel (.closest (.-currentTarget event) ".colour-popover")]
-                     ;; Opening or repositioning the palette can move a swatch under a stationary pointer.
+                     ;; Scrolling can move a different swatch under the pointer while typing.
                      (when-not (.querySelector panel ".custom-colour input:focus")
                        (show! colour))))
           restore! (fn [_] (show! (some-> @draft ring-fills/hex-colour)))
+          leave! (fn [event]
+                   (let [panel (.closest (.-currentTarget event) ".colour-popover")
+                         focused (.querySelector panel ".colour-swatch:focus")]
+                     (if focused
+                       (show! (.getAttribute focused "data-colour"))
+                       (restore! event))))
           clear! (fn []
                    (reset! draft nil)
                    (show! nil))
@@ -4151,16 +4161,15 @@
         [:div.colour-swatches
          (for [colour swatches]
            ^{:key (or colour "clear")}
-           [:button.colour-swatch {:type "button" :aria-label (or colour "Clear fill")
+           [:button.colour-swatch {:type "button" :aria-label (or colour "Clear fill") :data-colour colour
                                    :aria-pressed (= colour current) :title (or colour "Clear fill")
-                                   :on-pointer-enter (when preview! #(hover! % colour))
-                                   :on-pointer-leave (when preview! restore!)
+                                   :on-pointer-move (when preview! #(hover! % colour))
+                                   :on-pointer-leave (when preview! leave!)
                                    :on-focus (when preview! #(show! colour))
                                    :on-blur (when preview! restore!)
                                    :on-click #(choose! % colour false)}
             [colour-chip colour (when-not colour "clear-colour")]])]
         [:form.custom-colour {:on-submit submit!}
-         [:span.custom-colour-label "Custom"]
          [:input {:type "color" :aria-label "Custom colour" :title "Choose a custom colour"
                   :value (or hex (first colours))
                   :on-input #(change! (.-value (.-currentTarget %)))}]
@@ -4168,7 +4177,8 @@
                   :auto-capitalize "none" :auto-complete "off" :value value
                   :on-change #(change! (.-value (.-currentTarget %)))
                   :on-key-down #(when (= "Enter" (.-key %)) (submit! %))}]
-         [:button {:type "submit" :disabled (nil? hex)} "Apply"]]]
+         [:button {:type "submit" :aria-label "Apply" :title "Apply custom colour · Enter" :disabled (nil? hex)}
+          (tool-icons/icon :apply)]]]
        {:aria-label label :aria-description (when mixed? "Mixed colours")
         :title (if mixed? (str label " · Mixed colours") label)
         :on-click (when position!
@@ -4208,7 +4218,8 @@
         (if (> left-room right-room) 6 (- canvas-width width 6))))))
 
 (defn- selection-popover-style [[canvas-width canvas-height :as size] [left top right bottom :as toolbar]
-                                artwork ink selection protected-point width preferred-height dock? & [minimum-width anchor]]
+                                artwork ink selection protected-point width preferred-height dock?
+                                & [minimum-width anchor {:keys [minimum-height leave-trigger?]}]]
   (let [width (max 0 (min width (- canvas-width 12)))
         height (max 0 (min preferred-height (- canvas-height 12)))
         room-below (- canvas-height bottom 11)
@@ -4220,15 +4231,17 @@
         preferred-top (if below? (+ bottom 5) (- top height 5))
         preferred {:left left-edge :top (max 6 (min preferred-top (- canvas-height height 6))) :max-height height}
         ;; A short action menu can fit where a longer list would show only one command.
-        readable-height (if (<= preferred-height 80) 46 72)
+        readable-height (or minimum-height (if (<= preferred-height 80) 46 72))
+        obstacle (if leave-trigger? anchor toolbar)
         compact-gap 4
         locate (fn [boxes minimum-height & [compact-widths]]
-                 (let [boxes (cond-> boxes protected-point (conj protected-point))
-                       position (clear-inline-controls size preferred [width height] toolbar boxes
+                 (let [boxes (cond-> boxes (and protected-point (not leave-trigger?)) (conj protected-point))
+                       position (clear-inline-controls size preferred [width height] obstacle boxes
                                                        (cond-> {:minimum-height minimum-height :top-positioned? true}
                                                          anchor-centre (assoc :proximity-point anchor-centre
                                                                              :maximum-separation (if (< canvas-height 132) 86 54)
                                                                              :nearby-gaps 8)
+                                                         leave-trigger? (assoc :gap 2)
                                                          compact-widths
                                                          (assoc :compact-widths compact-widths :gap compact-gap)))]
                    (when (:max-width position) position)))
@@ -4242,16 +4255,18 @@
                        ;; Keep the selected item and the menu trigger visible when space is tight.
                        (locate @selection readable-height)
                        (locate [] readable-height)
-                       (locate [] 46)
+                       (when-not minimum-height (locate [] 46))
                        ;; Let labels wrap in a short pane before covering the
                        ;; toolbar that opens and dismisses the menu.
                        (when compact-widths
-                         (or (locate @ink 38 compact-widths)
-                             (locate @selection 38 compact-widths)
-                             (locate [] 38 compact-widths)))
-                       (when-let [left (when-not anchor (side-of-face canvas-width width protected-point))]
+                         (let [minimum (or minimum-height 38)]
+                           (or (locate @ink minimum compact-widths)
+                               (locate @selection minimum compact-widths)
+                               (locate [] minimum compact-widths))))
+                       (when-let [left (when-not (or minimum-height anchor)
+                                         (side-of-face canvas-width width protected-point))]
                          (assoc preferred :left left))))]
-    (when (or position (nil? anchor))
+    (when (or position (not (or minimum-height anchor)))
       (merge {:width (:max-width position width)
               :left (- (if position (:left position) left-edge) left) :right "auto"}
              (if position
@@ -4277,14 +4292,14 @@
             selection (delay (mapv screen (conj grips bounds)))
             selected-centre (when bounds (let [[x y] (v/box-center bounds)] [x y x y]))
             styles (memoize
-                    (fn [width height dock? & [minimum-width measured-toolbar anchor]]
+                    (fn [width height dock? & [minimum-width measured-toolbar anchor rules]]
                       (selection-popover-style size (or measured-toolbar toolbar) artwork ink selection
                                                (some-> (or face-centre (when anchor selected-centre)) screen)
-                                               width height dock? minimum-width anchor)))]
+                                               width height dock? minimum-width anchor rules)))]
         (.set selection-popover-cache document [layout styles])
         styles))))
 
-(defn- position-selection-popup! [layout width height compact? minimum-width menu]
+(defn- position-selection-popup! [layout width height compact? minimum-width menu & [minimum-height]]
   (let [bar (.closest menu ".selection-toolbar")
         ;; Opening a sibling drawer changes the toolbar box before placement.
         _ (when-let [options (.querySelector bar ".selection-arrange-menu[open]")]
@@ -4297,7 +4312,14 @@
         toolbar (screen-box bar)
         anchor (screen-box (.-firstElementChild menu))
         style (.-style (.-lastElementChild menu))
-        placement (or (layout width height compact? minimum-width toolbar anchor)
+        fit (when minimum-height {:minimum-height minimum-height})
+        beside-trigger (min width (- (max (first anchor) (- (.-width pane) (nth anchor 2))) 4))
+        placement (or (when fit
+                        (or (layout width height compact? minimum-width toolbar anchor fit)
+                            (layout width height compact? minimum-width toolbar nil fit)
+                            ;; When the whole bar cannot be spared, keep its toggle accessible.
+                            (layout beside-trigger height compact? minimum-width toolbar anchor (assoc fit :leave-trigger? true))))
+                      (layout width height compact? minimum-width toolbar anchor)
                       (layout width height compact? minimum-width toolbar))]
     (doseq [key [:left :right :top :bottom :width :max-height]]
       (if-let [value (placement key)]
@@ -4317,15 +4339,19 @@
           current (when (= 1 (count colours)) (first colours))
           mixed? (> (count colours) 1)
           chip (colour-chip (or current (first palette)) (when mixed? "mixed-colour"))
-          width (if compact? 100 224)
-          height (if (and compact? partial?) 189 173)]
+          compact? (or compact? (< (first (:size state)) 400))
+          width (if compact? 112 224)
+          height (if (and compact? partial?) 154 137)
+          minimum (cond (not compact?) 90 partial? 82 :else 70)]
       [colour-menu session {:label "Selection colour"
-                            :class (cond-> "selection-colour-menu" partial? (str " ink-colour-menu"))
+                            :class (cond-> "selection-colour-menu"
+                                     partial? (str " ink-colour-menu")
+                                     compact? (str " compact-colour-menu"))
                             :scope (if partial? "Drawing ink" "Selected artwork")
                             :trigger [:<> chip [:span.selection-action-label "Colour"]]
                             :colours palette :current current :mixed? mixed?
                             :panel-style (layout width height compact?)
-                            :position! (partial position-selection-popup! layout width height compact? nil)
+                            :position! #(position-selection-popup! layout width height compact? nil % minimum)
                             :preview! #(preview-selection-colour! session %)
                             :recent (:custom-drawing-colour state)
                             :apply! (fn [colour custom?]

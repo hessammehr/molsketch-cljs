@@ -1207,6 +1207,20 @@ async function openSelectionColours(page) {
   return openColours(actions, "Selection colour");
 }
 
+async function assertColourControlsInView(palette, preset) {
+  await palette.waitFor();
+  assert.deepEqual(await palette.evaluate((panel, preset) => {
+    const bounds = panel.getBoundingClientRect();
+    const controls = [panel.querySelector(`button[aria-label="${preset}"]`),
+      ...panel.querySelectorAll(".custom-colour :is(input, button)")];
+    return controls.filter(control => {
+      const rect = control.getBoundingClientRect();
+      const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+      return rect.top < bounds.top || rect.bottom > bounds.bottom || !control.contains(hit);
+    }).map(control => control.getAttribute("aria-label") ?? control.textContent);
+  }, preset), [], "the preset, picker, hex field and Apply should be reachable as soon as the palette opens");
+}
+
 async function openMixedSelectionColours(page) {
   const trigger = page.locator('summary[aria-label="Selection colour"]');
   await trigger.locator(".mixed-colour").waitFor();
@@ -17052,7 +17066,18 @@ test("style a selected range in a linked caption and preserve it on reopen", asy
     ["font-family", "font-size", "font-style", "font-weight", "text-decoration"].map(attr => run.getAttribute(attr))));
   const originalTypography = await typography();
   const palette = await openMixedSelectionColours(page);
+  await assertColourControlsInView(palette, "#21773F");
   await screenshot(page, "mixed-caption-colour-selection.png");
+  const swatches = palette.locator(".colour-swatches");
+  const hexField = palette.getByRole("textbox", { name: "Hex colour", exact: true });
+  const fieldPosition = await hexField.boundingBox();
+  const camera = await canvasMatrix(canvas);
+  await swatches.hover();
+  await page.mouse.wheel(0, 72);
+  await page.waitForFunction(element => element.scrollTop > 0, await swatches.elementHandle());
+  await assertColourControlsInView(palette, "#536876");
+  assert.deepEqual(await hexField.boundingBox(), fieldPosition);
+  assert.deepEqual(await canvasMatrix(canvas), camera);
   const green = "#21773F";
   const swatch = palette.getByRole("button", { name: green, exact: true });
   const greenText = caption.locator(`tspan[fill="${green}" i]`).first();
@@ -26675,6 +26700,11 @@ test("use the selection colour palette by touch in a short editor pane", async t
     const area = svg.getBoundingClientRect();
     return svg.contains(document.elementFromPoint(area.x + 135, area.y + 42));
   }), "the ring remains reachable while the palette is open");
+  assert.ok(await trigger.evaluate(control => {
+    const rect = control.getBoundingClientRect();
+    return control.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }), "the colour trigger should remain reachable to close its palette");
+  await assertColourControlsInView(palette, "#E54438");
   await screenshot(page, "short-pane-selection-colour.png");
   await palette.getByRole("button", { name: "#E54438", exact: true }).tap();
   await palette.waitFor({ state: "hidden" });
@@ -26687,6 +26717,36 @@ test("use the selection colour palette by touch in a short editor pane", async t
   await tools.locator('summary[aria-label="Drawing colour"]').tap();
   const drawingPalette = tools.getByRole("group", { name: "Drawing colour", exact: true });
   assert.equal(await drawingPalette.getByRole("button", { name: "#000000", exact: true }).getAttribute("aria-pressed"), "true");
+  await assertColourControlsInView(drawingPalette, "#E54438");
+
+  await tools.locator('summary[aria-label="Ring fill colours"]').tap();
+  const fillPalette = tools.getByRole("group", { name: "Ring fill colours", exact: true });
+  await assertColourControlsInView(fillPalette, "#E1ECF3");
+  await fillPalette.getByRole("textbox", { name: "Hex colour", exact: true }).fill("#E8DEEF");
+  await fillPalette.getByRole("button", { name: "Apply", exact: true }).tap();
+  await fillPalette.waitFor({ state: "hidden" });
+  await canvas.tap({ position: { x: 135, y: 42 } });
+  await canvas.locator('[data-ring-fill][fill="#E8DEEF" i]').waitFor();
+  assert.equal(await canvas.locator('[data-bond] line[stroke="#19486F" i]').count(), 6);
+});
+
+test("keep presets and the colour trigger reachable beside rings in shallow panes", async t => {
+  for (const [width, height, x] of [[220, 184, 110], [280, 184, 210], [360, 244, 180]]) {
+    const { page, canvas, tools, countBonds } = await drawing(t, {
+      viewport: { width, height }, hasTouch: true, isMobile: true,
+    });
+    await tools.getByRole("button", { name: "Ring", exact: true }).tap();
+    const area = await canvas.boundingBox();
+    await canvas.tap({ position: { x, y: Math.round(area.height / 2) } });
+    await countBonds(6);
+    await tools.getByRole("button", { name: "Select", exact: true }).tap();
+    const trigger = page.locator('summary[aria-label="Selection colour"]');
+    await trigger.tap();
+    const palette = page.getByRole("group", { name: "Selection colour", exact: true });
+    await assertColourControlsInView(palette, "#000000");
+    await trigger.tap();
+    await palette.waitFor({ state: "hidden" });
+  }
 });
 
 test("keep the colour palette attached while formatting a selected fused face", async t => {
@@ -26826,6 +26886,7 @@ test("colour a whole molecule, one bond, and a ring interior from the two palett
 
   const customFill = await fillPalette();
   await verifySwatches(customFill);
+  await assertColourControlsInView(customFill, "#E7EEE1");
   await hex(customFill).fill("dfc9ef");
   await customFill.locator('input[type=text][value="dfc9ef"]').waitFor();
   await screenshot(page, "custom-ring-fill-palette.png");
