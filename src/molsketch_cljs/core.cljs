@@ -2180,7 +2180,7 @@
      (with-meta (update stroke 1 assoc :stroke "#367d80" :opacity 0.35
                         :stroke-width (+ (:line-width style) (/ 3 zoom)))
        {:key id}))
-   (when-let [points (when (and (= :select (:tool state)) (not (or menu editing? (:gesture state))))
+   (when-let [points (when (and (#{:select :lasso} (:tool state)) (not (or menu editing? (:gesture state))))
                        (get-in state [:ring-interior-hover :points]))]
      [:polygon {:points (drawing/points points) :stroke-opacity 0.6 :data-ring-interior-hover true}])
    [selected-group-outlines document roots]
@@ -7210,7 +7210,7 @@
                                  (= :blocked (get-in reaction [:role-preview :action])) "reaction-blocked-pick"
                                  (or (:reaction-edit state) (:reaction-extension state) (:alternative-edit state) alignment branch) "reaction-pick"
                                  (= :erase (:tool state)) "erase"
-                                 (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state))) "ring-interior"
+                                 (and (#{:select :lasso} (:tool state)) (:ring-interior-hover state) (nil? (:gesture state))) "ring-interior"
                                  (and (editor/hover-symbol state) (nil? (:gesture state))) "symbol-grip"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :ring-fill (:tool state)) "ring-fill"
@@ -7652,10 +7652,12 @@
                (if (:finish-after-preview draft)
                  "Typesetting formula…"
                  "Enter applies · Shift+Enter adds a line · Esc cancels"))
-             (when (and (= :select (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
-               (if (editor/ring-face-selected? document (:selection state) (get-in state [:ring-interior-hover :face]))
+             (when (and (#{:select :lasso} (:tool state)) (:ring-interior-hover state) (nil? (:gesture state)))
+               (cond
+                 (= :lasso (:tool state)) "Drag to move selection"
+                 (editor/ring-face-selected? document (:selection state) (get-in state [:ring-interior-hover :face]))
                  "Drag to move selection · Enter edits ring fill"
-                 "Drag to move molecule · Enter edits ring fill · Right-click for ring options"))
+                 :else "Drag to move molecule · Enter edits ring fill · Right-click for ring options"))
              (when start? "Paste SMILES or drop a file")
              (tool-hint state))
       details]]))

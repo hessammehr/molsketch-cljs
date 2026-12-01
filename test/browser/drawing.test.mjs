@@ -27923,7 +27923,7 @@ test("select and fill one fused face inside grouped artwork", async t => {
   assert.deepEqual(await savedBonds(), face);
 });
 
-test("drag only the selected lactone from inside its purple fill", async t => {
+test("drag only the selected lactone from its purple fill with Select or Lasso", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const file = tools.getByLabel("File", { exact: true });
   const status = page.getByRole("status");
@@ -27983,6 +27983,27 @@ test("drag only the selected lactone from inside its purple fill", async t => {
   assert.notDeepEqual(moved.slice(6), initial.slice(6));
   await screenshot(page, "selected-lactone-moved-from-fill.png");
 
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.ok(before.equals((await save("cdx")).buffer));
+
+  await tool("Lasso");
+  await page.mouse.move(...await screen([91, 150]));
+  await canvas.locator("[data-ring-interior-hover]").waitFor({ state: "detached" });
+  assert.equal(await canvas.evaluate(svg => getComputedStyle(svg).cursor), "crosshair");
+  await page.mouse.move(...centre);
+  await status.getByText(/^Drag to move selection/).waitFor();
+  await canvas.locator("[data-ring-interior-hover]").waitFor();
+  assert.equal(await canvas.evaluate(svg => getComputedStyle(svg).cursor), "grab");
+  await page.mouse.down();
+  await page.mouse.move(...target, { steps: 5 });
+  await status.getByText(/^Rotating branch/).waitFor();
+  await screenshot(page, "selected-lactone-lasso-preview.png");
+  await canvas.press("Escape");
+  await page.mouse.up();
+  assert.ok(before.equals((await save("cdx")).buffer), "Escape cancels the move");
+  await drag(centre, target);
+  assert.deepEqual(await geometry(), moved, "Lasso moves the selected face by the same amount as Select");
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
   assert.ok(before.equals((await save("cdx")).buffer));

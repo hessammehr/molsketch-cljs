@@ -1070,7 +1070,8 @@
                             :else "Placement cancelled"))))
 
 (defn activate-tool [state tool]
-  (assoc (cond-> state (import-placement? state) disarm-template) :tool tool :message nil))
+  (cond-> (assoc (cond-> state (import-placement? state) disarm-template) :tool tool :message nil)
+    (not= (:tool state) tool) (dissoc :ring-interior-hover)))
 
 (defn template-join-hint [kind]
   (case kind
@@ -1749,6 +1750,13 @@
 
 (defn ring-face-selected? [document selection face]
   (and (seq selection) (every? (m/selection-nodes document selection) face)))
+
+(defn- grabbable-ring-interior [state point item]
+  (when (#{:select :lasso} (:tool state))
+    (when-let [{:keys [colour face] :as ring} (ring-interior-at state point item)]
+      (when (or (= :select (:tool state))
+                (and colour (ring-face-selected? (document state) (:selection state) face)))
+        ring))))
 
 (defn circle-face-at [state point [kind] ring-face]
   (let [doc (document state)]
@@ -2838,8 +2846,8 @@
                       handle [:objects (first handle)]
                       (= :ring (:tool state)) (ring-target state point)
                       :else (target state point))
-        ring (when (and (= :select (:tool state)) (not (or grip handle (:pan modifiers))))
-               (ring-interior-at state point pressed))
+        ring (when-not (or grip handle (:pan modifiers))
+               (grabbable-ring-interior state point pressed))
         ring-selected? (and ring (ring-face-selected? doc (:selection state) (:face ring)))
         covered (when-not (or pending handle ring) (selected-overlap state doc pressed point modifiers))
         pointed (when-not ring (or covered pressed))
@@ -5053,8 +5061,7 @@
                           (bracket-target state point)
                           (when-let [id (annotation-target state point)] [:nodes id]))
                         (hover-target state point)))
-                ring (when (and (= :select (:tool state)) (not symbol))
-                       (ring-interior-at state point hit))]
+                ring (when-not symbol (grabbable-ring-interior state point hit))]
             (assoc state :cursor point :symbol-hover symbol
                    :ring-interior-hover ring :hover (when-not ring hit)))
           :plus (assoc state :cursor point :hover nil)
