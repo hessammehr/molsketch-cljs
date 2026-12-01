@@ -8526,6 +8526,14 @@ test("expand selection options and flip only the selected branch", async t => {
   assert.ok(panelHeight >= contentHeight,
     `the branch commands need ${contentHeight}px and have ${panelHeight}px in a full-height canvas`);
   assert.equal(await options.getByRole("menuitem", { name: /Flip (horizontally|vertically)/ }).count(), 0);
+  const moleculeData = options.getByRole("group", { name: "Molecule data", exact: true });
+  assert.equal(await moleculeData.getByRole("menuitem", { name: "SDF data…", exact: true }).count(), 1);
+  const properties = moleculeData.getByRole("menuitem", { name: "Molecular properties…", exact: true });
+  assert.equal(await properties.evaluate(button => {
+    const label = document.createRange();
+    label.selectNodeContents(button);
+    return label.getClientRects().length;
+  }), 1, "a long label gets a whole row when it does not fit in half a row");
   const flip = options.getByRole("group", { name: "Transform", exact: true })
     .getByRole("menuitem", { name: "Flip branch", exact: true });
   await screenshot(page, "selection-options-expand-for-branch.png");

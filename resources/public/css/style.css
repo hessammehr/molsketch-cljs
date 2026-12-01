@@ -58,7 +58,6 @@
 :where(.molsketch-editor) .file-submenu[open] > summary { position: sticky; top: 0; z-index: 1; background: #e6ede8; }
 :where(.molsketch-editor) .file-submenu[open] > summary::after { transform: rotate(135deg); }
 :where(.molsketch-editor) .arrange-command-group { display: flex; flex-wrap: wrap; gap: 2px; }
-:where(.molsketch-editor) .arrange-command-group > button { flex: 1 0 calc((100% - 2px) / 2); min-width: 0; }
 :where(.molsketch-editor) .arrange-commands button { min-height: 28px; padding: 4px 7px; }
 :where(.molsketch-editor) .arrange-commands button:focus-visible { outline-offset: -2px; background: #edf3ef; }
 :where(.molsketch-editor) .file-submenu-actions { display: grid; gap: 2px; margin: 3px 0 4px 10px; padding-inline-start: 6px; border-inline-start: 1px solid #cdd6d2; }
@@ -548,6 +547,9 @@
 :where(.molsketch-editor[data-short-pane]) .selection-arrange-menu .arrange-commands button { min-height: 24px; line-height: 16px; padding-block: 2px; }
 :where(.molsketch-editor) .selection-arrange-menu .arrange-commands button {
   text-align: left; white-space: normal; overflow-wrap: anywhere;
+}
+:where(.molsketch-editor) .arrange-command-group > button {
+  flex: 1 0 max-content; min-width: calc((100% - 2px) / 2); max-width: 100%;
 }
 :where(.molsketch-editor) .arrange-command-group > .reference-alignment-command { flex-basis: 100%; }
 :where(.molsketch-editor) .selection-toolbar[data-options-up] .selection-arrange-menu .arrange-commands {
