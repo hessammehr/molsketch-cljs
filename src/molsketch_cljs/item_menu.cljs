@@ -6,10 +6,12 @@
             [molsketch-cljs.alternative-groups :as alternatives]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.reaction-edit :as reaction-edit]
             [molsketch-cljs.reaction-geometry :as reaction-geometry]
             [molsketch-cljs.reactions :as reactions]
+            [molsketch-cljs.repeat-units :as repeat-units]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shortcuts :as shortcuts]
@@ -55,7 +57,38 @@
 (defn- select-item? [{:keys [selection tool]} target targets]
   (or (next targets) (not= #{target} selection) (not (#{:select :lasso} tool))))
 
-(defn- pointed-actions? [state document target targets]
+(defn- selection-with-bonds [document items]
+  (let [items (groups/roots (:groups document) items)]
+    (into items (map #(vector :bonds %)) (m/bonds-in-selection document items))))
+
+(defn- select-molecule? [{:keys [selection tool symbol-selection]} document picked]
+  (or symbol-selection (not (#{:select :lasso} tool))
+      (not= (selection-with-bonds document picked) (selection-with-bonds document selection))))
+
+(defn- ring-choices [document {:keys [ring partial-ring? system]} selection]
+  (let [scope (selection-with-bonds document selection)
+        expanded (m/expand-selection document selection)
+        add? (and (seq expanded) (not-every? #(editor/in-selection? document expanded %) ring))]
+    (filter (fn [[_ _ items]] (and items (not= scope (selection-with-bonds document items))))
+            [["Select ring" "Select the atoms and bonds of this ring" (when partial-ring? ring) "Ring selected"]
+             ["Add ring to selection" "Keep the existing selection and add this ring"
+              (when add? (selection/add-members document expanded ring)) "Ring added to selection"]
+             ["Select ring system" "Select fused, spiro and bridged rings without their branches"
+              system "Ring system selected"]])))
+
+(defn- ring-actions? [state document face scopes]
+  (let [target [:nodes (first face)]]
+    (or (seq (ring-choices document scopes (:selection state)))
+        (select-molecule? state document (editor/molecule-selection document target))
+        (:route (reactions/artwork-scopes document target))
+        (reaction-geometry/linked-reagent document target))))
+
+(defn- pointed-repeat-removal? [{:keys [selection tool]} document target]
+  (when-let [peers (seq (get-in document (conj target :bracket-peers)))]
+    (or (not (#{:select :lasso} tool))
+        (not= #{(set peers)} (repeat-units/removable-units document (m/expand-selection document selection))))))
+
+(defn- pointed-actions? [state document target targets remove-repeat?]
   (let [{:keys [kind] :as object} (get-in document target)
         id (second target)]
     (or (select-item? state target targets)
@@ -64,6 +97,7 @@
           :text (or (:route (reactions/artwork-scopes document target))
                     (reaction-geometry/linked-caption document id)
                     (and (reactions/plus-sign? object) (seq (reactions/plus-links document id))))
+          :bracket (or remove-repeat? (not (seq (:bracket-peers object))))
           (not (m/layerable-artwork? object))))))
 
 (defn open! [state targets point & [allow-overlap?]]
@@ -79,11 +113,14 @@
               pointed (first targets)
               ring (when point
                      (:face (editor/ring-interior-at snapshot point pointed)))
-              target (when-not ring pointed)]
-          (when (or ring (and target (pointed-actions? snapshot document target targets)))
+              ring-scopes (when ring (editor/ring-selection-scopes document ring))
+              target (when-not ring pointed)
+              remove-repeat? (when target (pointed-repeat-removal? snapshot document target))]
+          (when (or (and ring (ring-actions? snapshot document ring ring-scopes))
+                    (and target (pointed-actions? snapshot document target targets remove-repeat?)))
             (when-let [anchor (or point (target-position document target))]
               (swap! state assoc :item-menu {:target target :targets (when target targets) :ring ring
-                                            :ring-scopes (when ring (editor/ring-selection-scopes document ring))
+                                            :ring-scopes ring-scopes :remove-repeat? remove-repeat?
                                             :allow-overlap? allow-overlap?
                                             :crossings (when target (nearby-crossings document targets point (:view snapshot)))
                                             :anchor anchor :branch-preview-box (branch-preview-box document target)})
@@ -428,31 +465,21 @@
                           (choose (fn [] (swap! app-state editor/add-branches atom (.-altKey event))) false))}
      "Add branches"]))
 
-(defn- ring-selection-actions [{:keys [app-state] :as session} document
-                               {:keys [ring partial-ring? system]} selection]
-  (let [selection (m/expand-selection document selection)
-        add? (and (seq selection) (not-every? #(editor/in-selection? document selection %) ring))]
-    [:<>
-     (for [[label title items message]
-           [["Select ring" "Select the atoms and bonds of this ring" (when partial-ring? ring) "Ring selected"]
-            ["Add ring to selection" "Keep the existing selection and add this ring"
-             (when add? (selection/add-members document selection ring)) "Ring added to selection"]
-            ["Select ring system" "Select fused, spiro and bridged rings without their branches"
-             system "Ring system selected"]]
-           :when items]
-       ^{:key label}
-       [:button (assoc (selection-preview-attrs app-state items)
-                       :type "button" :role "menuitem" :title title
-                       :on-click #(choose! session nil
-                                           (fn [] (swap! app-state editor/select-ring-items items message)) false))
-        label])]))
+(defn- ring-selection-actions [{:keys [app-state] :as session} document scopes selection]
+  [:<>
+   (for [[label title items message] (ring-choices document scopes selection)]
+     ^{:key label}
+     [:button (assoc (selection-preview-attrs app-state items)
+                     :type "button" :role "menuitem" :title title
+                     :on-click #(choose! session nil
+                                         (fn [] (swap! app-state editor/select-ring-items items message)) false))
+      label])])
 
 (defn- molecule-actions [{:keys [app-state] :as session} document target]
-  (let [{:keys [selection tool symbol-selection]} @app-state
-        picked (editor/molecule-selection document target)
+  (let [picked (editor/molecule-selection document target)
         preview (m/molecular-items document (m/selection-nodes document picked))]
     [:<>
-     (when (or (not= picked selection) symbol-selection (not (#{:select :lasso} tool)))
+     (when (select-molecule? @app-state document picked)
        [:button (assoc (selection-preview-attrs app-state preview)
                        :type "button" :role "menuitem" :class "item-inspector" :title "Shift+V"
                        :on-click #(choose! session nil (fn [] (swap! app-state editor/select-molecule target false)) false))
@@ -628,7 +655,7 @@
              :on-click #(choose! session nil (fn [] (swap! app-state editor/edit-reaction-caption reaction-caption point)) true)}
     "Edit condition…"]])
 
-(defn panel [{:keys [app-state] :as session} {:keys [target targets ring ring-scopes crossings section] :as menu}
+(defn panel [{:keys [app-state] :as session} {:keys [target targets ring ring-scopes crossings section remove-repeat?] :as menu}
              branch-preview!]
   (let [{:keys [selection] :as state} @app-state
         document (editor/document state)
@@ -655,7 +682,7 @@
        (:atom :bond) [atom-bond-actions session menu label (when (= :bond kind) (crossing-actions session document target crossings))
                       branch-preview!]
        :arrow [arrow-actions session document menu]
-       :bracket (when repeat?
+       :bracket (when remove-repeat?
                   [:button {:type "button" :role "menuitem" :title "Remove repeat brackets and keep the atoms and bonds"
                             :on-click #(choose! session nil (fn [] (swap! app-state editor/remove-repeat #{target})) false)}
                    "Remove repeat unit"])

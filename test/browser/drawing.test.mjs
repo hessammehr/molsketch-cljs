@@ -28160,6 +28160,14 @@ test("select a fused steroid scaffold without its branches", async t => {
   await rightClick(first);
   await action("Select ring").click();
   await status.getByText("Ring selected", { exact: true }).waitFor();
+  await rightClick(first);
+  await menu.waitFor();
+  await action("Select molecule").waitFor();
+  assert.equal(await action("Select ring").count(), 0);
+  assert.equal(await action("Add ring to selection").count(), 0);
+  await system.waitFor();
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
   await rightClick(last);
   const add = action("Add ring to selection");
   await add.focus();
@@ -28174,6 +28182,11 @@ test("select a fused steroid scaffold without its branches", async t => {
   await rightClick(last);
   await system.click();
   await status.getByText("Ring system selected", { exact: true }).waitFor();
+  await rightClick(last);
+  await action("Select ring").waitFor();
+  assert.equal(await system.count(), 0);
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
   const separated = parse(await save("selected-steroid-scaffold", "cdxml", true));
   assert.equal(separated.getElementsByTagName("n").length, 17);
   assert.deepEqual(bondIds(separated), scaffold);
@@ -34423,7 +34436,7 @@ test("fit, duplicate and delete a ring by touch in a short pane", async t => {
 });
 
 test("browse arrangement commands before applying them explicitly", async t => {
-  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   page.setDefaultTimeout(10000);
   const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
   const trigger = actions.getByRole("button", { name: "Selection options", exact: true });
@@ -34441,6 +34454,13 @@ test("browse arrangement commands before applying them explicitly", async t => {
   assert.equal(await trigger.count(), 0);
   await tool("Ring");
   await click(225, 300);
+  await countBonds(6);
+  await tool("Select");
+  await click(225, 300);
+  await selectionAction(page, "Ring fill").waitFor();
+  await page.mouse.click(...await point([225, 300]), { button: "right" });
+  assert.equal(await page.getByRole("menu", { name: "Ring options", exact: true }).count(), 0);
+  await tool("Ring");
   await click(530, 415);
   await countBonds(12);
   await tool("5-ring");
@@ -34467,12 +34487,12 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await focusIs(action("Molecular properties…"));
   const sections = menu.getByRole("group");
   assert.deepEqual(await sections.evaluateAll(groups => groups.map(group => group.getAttribute("aria-label"))),
-    ["Edit", "Transform", "Grouping", "Align & space", "View & inspect"]);
+    ["Edit", "Transform", "Grouping", "Alignment", "Spacing", "View & inspect"]);
   const inSection = (section, name) => menu.getByRole("group", { name: section, exact: true })
     .getByRole("menuitem", { name, exact: true });
   for (const [section, label] of [
     ["Edit", "Duplicate"], ["Transform", "Flip horizontally"], ["Grouping", "Group"],
-    ["Align & space", "Align centres"], ["Align & space", "Space vertically"], ["View & inspect", "Fit selection"],
+    ["Alignment", "Align centres"], ["Spacing", "Space vertically"], ["View & inspect", "Fit selection"],
   ]) assert.equal(await inSection(section, label).count(), 1);
   assert.equal(await menu.getByRole("menuitem", { name: /^Scale/ }).count(), 0);
   assert.equal(await action("Ungroup").count(), 0);
@@ -35044,7 +35064,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     if (format !== "native.cdxml") await charge.getByText("‡ −", { exact: true }).waitFor();
     await page.getByRole("status").getByText(`Opened repeat-units.${format}`, { exact: false }).waitFor();
     await page.mouse.move(...await svgGlyphPoint(repeatLabel));
-    await page.getByRole("status").getByText(/^Right-click to remove repeat unit/).waitFor();
+    await page.getByRole("status").getByText(/^Click to select brackets/).waitFor();
     await canvas.press("Enter");
     await label.waitFor();
     assert.equal(await label.inputValue(), "m", format);
@@ -35056,10 +35076,12 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   const beforeRemoval = await lineGeometry(canvas);
   const labelPoint = await svgGlyphPoint(repeatLabel);
   await page.mouse.move(...labelPoint);
-  await page.getByRole("status").getByText(/^Right-click to remove repeat unit/).waitFor();
+  await page.getByRole("status").getByText(/^Click to select brackets/).waitFor();
   await page.mouse.click(...labelPoint);
   const remove = selectionAction(page, "Remove repeat unit");
   await remove.waitFor();
+  await page.mouse.click(...labelPoint, { button: "right" });
+  assert.equal(await bracketOptions.getByRole("menuitem", { name: "Remove repeat unit", exact: true }).count(), 0);
   await screenshot(page, "remove-repeat-unit-pointer.png");
   await remove.click();
   await repeatLabel.waitFor({ state: "detached" });

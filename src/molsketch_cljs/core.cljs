@@ -4567,12 +4567,12 @@
      ["Flip horizontally" :reflect :x "X"] ["Flip vertically" :reflect :y "Y"]]]
    ["Grouping"
     [["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]]]
-   ["Align & space"
+   ["Alignment"
     [["Align to artwork…" :align-to nil]
      ["Align left" :align :left] ["Align top" :align :top]
      ["Align centres" :align :center] ["Align middles" :align :middle]
-     ["Align right" :align :right] ["Align bottom" :align :bottom]
-     ["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]]
+     ["Align right" :align :right] ["Align bottom" :align :bottom]]]
+   ["Spacing" [["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]]
    ["Layer order" [["Bring to front" :layer :front] ["Send to back" :layer :back]]]])
 
 (defn- molecule-commands [{:keys [app-state] :as session} document selection atoms]
@@ -6409,7 +6409,7 @@
       (next removable) (str "Remove clears " (count removable) " repeat units")
       (seq removable) "Remove keeps the atoms and bonds"
       (and (seq (:bracket-peers bracket)) (= 1 (count items)))
-      "Right-click to remove repeat unit · Enter to edit"
+      "Click to select brackets · Enter to edit"
       (and (:bracket-members bracket) (= 1 (count items)))
       (str "Enter edits the repeat unit · " bracket-annotation-hint)
       bracket bracket-annotation-hint)))
@@ -7939,8 +7939,8 @@
                    "Click to add branches · Alt allows overlap"))
              (when (get-in state [:item-menu :selection-preview])
                "Choose the command to select the highlighted artwork")
-             (when-let [target (or (get-in state [:item-menu :target]) (get-in state [:item-menu :atom-mark]))]
-               (if (and (vector? target) (seq (get-in document (conj target :bracket-peers))))
+             (when (or (get-in state [:item-menu :target]) (get-in state [:item-menu :atom-mark]))
+               (if (get-in state [:item-menu :remove-repeat?])
                  "Remove repeat unit leaves the atoms and bonds in place"
                  "Delete removes the teal item"))
              (when (:blocked? spacing) "Adjust spacing or allow the overlap · Esc cancels")
