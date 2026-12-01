@@ -66957,6 +66957,86 @@ test("select, copy and duplicate a reaction through its attached mechanism arrow
   }
 });
 
+test("constrain a caption drag inside a group without moving its reaction", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 960, height: 650 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(resolve(import.meta.dirname, "../fixtures/transfer/crowded-route.cdxml"));
+  await status.getByText(/Opened crowded-route.cdxml/).waitFor();
+  await countBonds(26);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Select all", exact: true }).click();
+  await chooseArrangement(page, "Group");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  await canvas.press("Escape");
+
+  const label = "Comparison standard";
+  const caption = canvas.getByText(label, { exact: true });
+  const position = () => caption.evaluate(node => {
+    const text = node.closest("text");
+    return [text.getAttribute("x"), text.getAttribute("y")];
+  });
+  const stationaryInk = async () => ({
+    bonds: await lineGeometry(canvas),
+    shafts: await canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]')
+      .evaluateAll(paths => paths.map(path => path.getAttribute("d"))),
+    otherText: await canvas.locator("[data-canvas-layer] text").evaluateAll((items, label) =>
+      items.filter(text => text.textContent !== label).map(text => text.outerHTML), label),
+  });
+  const original = await stationaryInk();
+  const start = await position();
+  const at = await caption.evaluate(text => {
+    const box = text.getExtentOfChar(3);
+    const p = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(text.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const destination = [at[0] - 25, at[1] - 100];
+  const save = () => saveChainFixture(page, tools, "grouped-caption-drag", "cdx");
+  const before = await save();
+  let moved;
+  for (const shiftFirst of [true, false]) {
+    await page.mouse.click(...at, { button: "right" });
+    await page.getByRole("menu", { name: "Caption options", exact: true })
+      .getByRole("menuitem", { name: "Select this caption", exact: true }).click();
+    const action = selectionAction(page, "Caption text");
+    await action.waitFor();
+    await page.mouse.move(...at);
+    if (shiftFirst) await page.keyboard.down("Shift");
+    await page.mouse.down();
+    await page.mouse.move(...destination, { steps: 5 });
+    if (!shiftFirst) await page.keyboard.down("Shift");
+    await page.waitForFunction(({ label, start, dy }) => Array.from(document.querySelectorAll("svg.canvas text")).some(text =>
+      text.textContent === label && text.getAttribute("x") === start[0] &&
+      Math.abs((Number(text.getAttribute("y")) - Number(start[1])) * text.getScreenCTM().d - dy) < 2),
+    { label, start, dy: destination[1] - at[1] });
+    const preview = await position();
+    assert.deepEqual(await stationaryInk(), original);
+    await screenshot(page, shiftFirst ? "shift-before-caption-drag.png" : "shift-during-caption-drag.png");
+    await page.mouse.up();
+    await page.keyboard.up("Shift");
+    await action.waitFor();
+    assert.deepEqual(await position(), preview);
+    assert.deepEqual(await stationaryInk(), original);
+    if (shiftFirst) moved = preview;
+    else assert.deepEqual(preview, moved);
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone", { exact: true }).waitFor();
+    assert.deepEqual(await position(), start);
+    assert.deepEqual((await save()).buffer, before.buffer);
+    await canvas.press("Escape");
+  }
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await position(), moved);
+  const saved = await save();
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(26);
+  (await position()).forEach((coordinate, axis) => near(Number(coordinate), Number(moved[axis]), 0.0001));
+});
+
 test("invert a mapped route selection and move only the grouped artwork outside it", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, point, drag, countBonds } = session;

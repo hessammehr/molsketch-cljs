@@ -2673,6 +2673,11 @@
       (and (= kind :bonds)
            (every? #(contains? selection [:nodes %]) (get-in document [:bonds id :nodes])))))
 
+(defn- selected-item-scope [state item]
+  (if (contains? (groups/selected-members (:selection state)) item)
+    (groups/select-member item)
+    #{item}))
+
 (defn selection-padding? [state point item]
   (and point item (#{:select :lasso} (:tool state))
        (not (in-selection? (document state) (:selection state) item))
@@ -2761,7 +2766,7 @@
         arrow-body? (arrow-item? doc target)
         target-items (cond
                        ring (molecule-selection doc (first (:face ring)))
-                       target (m/expand-selection doc #{target})
+                       target (m/expand-selection doc (selected-item-scope state target))
                        :else #{})
         already-selected? (if ring (set/subset? target-items (:selection state))
                             (contains? (:selection state) target))
@@ -5499,11 +5504,6 @@
       (assoc state :transform-edit (assoc draft :preview (when allow?
                                                            (arrange/reflect base selection axis {:allow-overlap? true}))))
       (preview-transform-draft state draft (or (:size-field draft) (:error-field draft))))))
-
-(defn- selected-item-scope [state item]
-  (if (contains? (groups/selected-members (:selection state)) item)
-    (groups/select-member item)
-    #{item}))
 
 (defn begin-artwork-size [state [_ id :as item]]
   (let [state (cancel state)
