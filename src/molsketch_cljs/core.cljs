@@ -3079,14 +3079,15 @@
    [:wavy "Wavy"] [:hollow "Hollow wedge from 1"] [:hollow-end "Hollow wedge from 2"]
    [:dative "Coordinate 1 → 2"] [:dative-end "Coordinate 2 → 1"]])
 
-(defn bond-choice [{:keys [app-state]} field label value options & [preview!]]
+(defn bond-choice [{:keys [app-state]} field label value options & [{:keys [preview! focus?]
+                                                                   :or {focus? (= field :order)}}]]
   [:label [:span label]
-   [:select {:value (str value) :auto-focus (= field :order) :aria-label label
+   [:select {:value (str value) :auto-focus focus? :aria-label label
              :on-change #(let [choice (.-value (.-target %))
                                value (ffirst (filter (fn [[key]] (= choice (str key))) options))]
                            (if preview! (preview! value)
                              (swap! app-state editor/preview-bond field value)))}
-    (for [[key text] options] ^{:key (str key)} [:option {:value (str key)} text])]])
+    (for [[key text disabled?] options] ^{:key (str key)} [:option {:value (str key) :disabled disabled?} text])]])
 
 (def ^:private bond-order-options
   [[1 "Single"] [1.5 "Aromatic (1.5)"] [2 "Double"] [3 "Triple"]
@@ -3097,13 +3098,14 @@
   (if apply? (swap! app-state editor/apply-bond-edit) (swap! app-state dissoc :bond-edit))
   (when-not (:bond-edit @app-state) (events/focus-canvas! @svg-element)))
 
-(defn dimension-inputs [dimensions fields {:keys [defaults error-field help-id focus change!]}]
+(defn dimension-inputs [dimensions fields {:keys [defaults error-field help-id focus change! labels]}]
   [:div.atom-properties
    (for [[field label] dimensions]
      ^{:key field}
-     [:label [:span label]
+     [:label [:span (get labels field label)]
       [:input {:type "text" :auto-complete "off" :spell-check false
                :auto-focus (= field focus)
+               :aria-label (when (contains? labels field) label)
                :input-mode (when-not (= field :spacing) "decimal")
                :value (fields field) :placeholder (defaults field)
                :aria-describedby help-id :aria-invalid (= field error-field)
@@ -3410,30 +3412,29 @@
       (when error [:p.atom-error {:role "alert"} error])]]))
 
 (defn- selected-bond-settings [{:keys [app-state id-prefix] :as session}
-                               {:keys [ids base fields error-field order double-ids initial-side shown-side]}]
+                               {:keys [ids base fields error-field order focus-drawer?]}]
   (let [help-id (str id-prefix "-selected-bond-dimensions-help")
-        defaults (editor/dimension-fields editor/bond-dimensions (drawing/style base {}))
+        defaults (editor/dimension-fields editor/bond-dimensions (drawing/style base {})
+                                         #(str (js/Number (.toPrecision % 4))))
         defaults (into defaults (keep (fn [[key value]] (when (= :mixed value) [key "Mixed"]))) fields)
         values (update-vals fields #(if (= :mixed %) "" %))
-        hashed? (some #(#{:hash :hash-end} (get-in base [:bonds % :display])) ids)]
-    [:div.atom-label-settings.bond-settings
-      [:p.dimension-help (str (count ids) " bonds")]
-      [:div.atom-properties.bond-position
-       [bond-choice session :order "Order" order (into [[nil "Keep current orders"]] bond-order-options)
-        #(swap! app-state editor/preview-selected-bonds {:order %})]]
-      (when (seq double-ids)
-        [:div.bond-position
-         [bond-choice session :double-side "Second stroke position" shown-side
-          (cond-> [[nil "Automatic"] [-1 "Left of each bond"] [0 "Centred"] [1 "Right of each bond"]]
-            (= :mixed initial-side) (conj [:mixed "Mixed (as drawn)"]))
-          #(swap! app-state editor/preview-selected-bonds {:double-side %})]])
-      [dimension-inputs (visible-bond-dimensions hashed?) values
-       {:defaults defaults :error-field error-field :help-id help-id
+        hashed? (some #(#{:hash :hash-end} (get-in base [:bonds % :display])) ids)
+        dimensions (sort-by (comp {:line-width 0 :spacing 1 :bold-width 2 :margin 3 :hash-spacing 4} first)
+                            (visible-bond-dimensions hashed?))
+        regular-orders #{1 2 3}
+        order-options (into [[nil "Original orders"]] (remove (comp regular-orders first)) bond-order-options)]
+    [:div.atom-label-settings.bond-settings.selected-bond-settings
+      [dimension-inputs dimensions values
+       {:defaults defaults :error-field error-field :help-id help-id :focus (when focus-drawer? :line-width)
+        :labels {:spacing "Spacing (pt / %)"}
         :change! #(swap! app-state editor/preview-selected-bonds {:dimensions {%1 %2}})}]
-      [:p.dimension-help {:id help-id} "Dimensions apply to every selected bond. Clear an edited field to inherit."]
+      [:p.dimension-help {:id help-id} "Clear an edited field to inherit its drawing default."]
       [:button {:type "button"
                 :on-click #(swap! app-state editor/preview-selected-bonds {:dimensions (zipmap (keys fields) (repeat ""))})}
-       "Use drawing defaults"]]))
+       "Use drawing defaults"]
+      [bond-choice session :order "Aromatic or query order" order
+       (cond-> order-options (regular-orders order) (conj [order "Standard order chosen above" true]))
+       {:focus? false :preview! #(swap! app-state editor/preview-selected-bonds {:order %})}]]))
 
 (defn- bond-preview-icon [properties]
   (let [document (assoc m/blank :nodes {1 {:pos [2 6]} 2 {:pos [20 6]}}
@@ -3482,7 +3483,7 @@
         (.preventDefault event)
         (if-let [options (.querySelector form (str "[data-format-options=" drawer "]"))]
           (some-> (or (.querySelector options "button[aria-pressed=true]:not([disabled])")
-                      (.querySelector options "button:not([disabled])"))
+                      (.querySelector options "input:not([disabled]), button:not([disabled])"))
                   .focus)
           (open! (keyword drawer) true))
         true)
@@ -3623,9 +3624,11 @@
                         (when (and (= panel :positions) (not= 2 order)) (toggle! :positions)))
         side (if ids shown-side (:double-side fields))
         shown-side (when side? (if bond (drawing/double-side document bond) side))
+        side-scope (when (and ids side?) (str (count double-ids) " of " (count ids) " selected bonds"))
         style (bond-toolbar-style @app-state edit button-count)]
     [:form.inline-text-editor.bond-editor
      {:role "dialog" :aria-label (if ids "Edit selected bonds" "Edit bond")
+      :aria-description (when ids (str (count ids) " bonds"))
       :on-submit #(do (.preventDefault %) (finish-bond! session true))
       :on-key-down #(bond-editor-keys! session change! choose-order! side? toggle! %)}
      [:div.inline-text-tools.bond-tools
@@ -3658,7 +3661,9 @@
           (if (#{:solid :bold} display) (tool-icons/icon :wedge)
             (bond-preview-icon {:order order :display display}))])
        [:button {:type "button" :aria-label "Second stroke position"
-                 :title (str "Second stroke position" (when (and side? (nil? side)) " (automatic)") " · L / C / R")
+                 :title (str "Second stroke position" (when (and side? (nil? side)) " (automatic)")
+                             (when side-scope (str " · " side-scope)) " · L / C / R")
+                 :aria-description side-scope
                  :aria-keyshortcuts "L C R"
                  :data-format-drawer "positions" :aria-expanded (and (boolean side?) (= panel :positions))
                  :disabled (not side?) :on-click #(toggle! :positions)}
@@ -3667,6 +3672,7 @@
           :mixed (tool-icons/icon :parallel)
           (item-menu/second-stroke-icon angle shown-side))]
        [:button {:type "button" :aria-label "Bond settings" :title "Bond settings" :aria-expanded (= panel :settings)
+                 :data-format-drawer (when ids "settings")
                  :on-click #(toggle! :settings)}
         (tool-icons/icon :more)]
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish-bond! session false)}
@@ -3685,7 +3691,7 @@
       (when (and side? (= panel :positions))
         [bond-editor-positions angle side initial-side change! focus-drawer?])
       (when (= panel :settings)
-        [:div.bond-settings-drawer
+        [:div.bond-settings-drawer {:data-format-options (when ids "settings")}
          (if ids [selected-bond-settings session edit] [bond-editor-settings session edit displays])])]]))
 
 (defn finish-arrow! [{:keys [app-state svg-element]} apply?]

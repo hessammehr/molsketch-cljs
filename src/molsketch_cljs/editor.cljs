@@ -6945,12 +6945,14 @@
 (def drawing-dimension-defaults
   (select-keys m/reference-style (conj (mapv first drawing-dimensions) :bond-spacing)))
 
-(defn dimension-fields [dimensions style]
-  (assoc (into {} (map (fn [[key _]] [key (str (get style key))]) dimensions))
-         :spacing (cond
-                    (:bond-spacing-abs style) (str (:bond-spacing-abs style) " pt")
-                    (m/relative-spacing? (:bond-spacing style)) (str (* 100 (:bond-spacing style)) "%")
-                    :else "")))
+(defn dimension-fields
+  ([dimensions style] (dimension-fields dimensions style str))
+  ([dimensions style format-value]
+   (assoc (into {} (map (fn [[key _]] [key (if-some [value (get style key)] (format-value value) "")]) dimensions))
+          :spacing (cond
+                     (:bond-spacing-abs style) (str (format-value (:bond-spacing-abs style)) " pt")
+                     (m/relative-spacing? (:bond-spacing style)) (str (format-value (* 100 (:bond-spacing style))) "%")
+                     :else ""))))
 
 (defn read-dimension [key input]
   (let [[_ number unit] (re-matches #"([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(pt|%)?"

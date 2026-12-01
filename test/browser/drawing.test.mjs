@@ -33435,17 +33435,30 @@ test("edit dimensions of selected bonds together on a two-step route", async t =
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
 
-  await page.setViewportSize({ width: 360, height: 620 });
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
   await canvas.press("ControlOrMeta+a");
-  await tools.locator('summary[aria-label="Tools"]').click();
-  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
   await selectionAction(page, "Bond formatting").click();
-  await openBondSettings(batch);
+  const settings = batch.getByRole("button", { name: "Bond settings", exact: true });
+  await settings.press("ArrowDown");
   await width.waitFor();
-  const compact = await batch.locator(".bond-tools").boundingBox();
-  assert.ok(compact.x >= 0 && compact.x + compact.width <= 360);
+  assert.ok(await width.evaluate(field => field === document.activeElement));
+  const drawer = batch.locator(".bond-settings-drawer");
+  const [compact, area, body, widthBox, gapBox] = await Promise.all([
+    batch.locator(".bond-tools").boundingBox(), canvas.boundingBox(), drawer.boundingBox(), width.boundingBox(), spacing.boundingBox(),
+  ]);
+  assert.ok(compact.x >= area.x && compact.x + compact.width <= area.x + area.width + 0.1);
+  assert.ok(compact.y >= area.y && compact.y + compact.height <= area.y + area.height + 0.1);
+  for (const field of [widthBox, gapBox])
+    assert.ok(field.y >= body.y && field.y + field.height <= body.y + body.height + 0.1,
+      "the common dimensions are fully visible when Bond settings opens");
+  await screenshot(page, "selected-bond-dimensions-short-pane.png");
+  await width.fill("1.1");
+  await preview(1.1);
   await batch.getByRole("button", { name: "Cancel", exact: true }).click();
   await batch.waitFor({ state: "detached" });
+  await preview(1.45);
 });
 
 test("place the second strokes of several selected bonds in one edit", async t => {
@@ -33519,7 +33532,9 @@ test("place the second strokes of several selected bonds in one edit", async t =
   const rightButton = placement.getByRole("button", { name: "Right of bond", exact: true });
   await selectTargets();
   await selectionAction(page, "Bond formatting").click();
-  await batch.getByRole("button", { name: "Second stroke position", exact: true }).focus();
+  const placeStroke = batch.getByRole("button", { name: "Second stroke position", exact: true });
+  assert.equal(await placeStroke.getAttribute("aria-description"), "2 of 3 selected bonds");
+  await placeStroke.focus();
   await page.keyboard.press("ArrowDown");
   await placement.waitFor();
   assert.equal(await restore.getAttribute("aria-pressed"), "true");
@@ -52923,28 +52938,37 @@ test("preview changing two selected bonds to carbonyls in a mapped route", async
   await page.keyboard.up("Shift");
   await selectionAction(page, "Bond formatting").click();
   const inspector = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
-  const order = inspector.getByRole("combobox", { name: "Order", exact: true });
-  const side = inspector.getByRole("combobox", { name: "Second stroke position", exact: true });
+  const order = inspector.getByRole("combobox", { name: "Aromatic or query order", exact: true });
+  const double = inspector.getByRole("button", { name: "Double bond", exact: true });
+  const placement = inspector.getByRole("button", { name: "Second stroke position", exact: true });
+  const centre = async () => {
+    await placement.click();
+    await inspector.getByRole("button", { name: "Centred on bond", exact: true }).click();
+    await inspector.getByRole("button", { name: "Centred on bond", exact: true, pressed: true }).waitFor();
+  };
   await openBondSettings(inspector);
   assert.equal(await order.inputValue(), "");
-  assert.equal(await order.evaluate(field => field === document.activeElement), true);
-  await order.selectOption("2");
+  const queryMarks = canvas.locator("[data-bond-query-order]");
+  await order.selectOption({ label: "Any bond order" });
+  await queryMarks.nth(1).waitFor({ state: "attached" });
+  await order.selectOption({ label: "Original orders" });
+  await queryMarks.first().waitFor({ state: "detached" });
+  await double.click();
   await oxygen.nth(1).waitFor();
-  await side.selectOption("0");
-  await page.waitForFunction(() => document.querySelector('select[aria-label="Second stroke position"]')?.value === "0");
+  await centre();
   await screenshot(page, "selected-carbonyl-orders.png");
-  await order.selectOption("");
+  await openBondSettings(inspector);
+  await order.selectOption({ label: "Original orders" });
   await hydroxyl.nth(1).waitFor();
-  await side.waitFor({ state: "detached" });
-  await order.selectOption("2");
+  assert.equal(await placement.isDisabled(), true);
+  await double.click();
   await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
   await hydroxyl.nth(1).waitFor();
 
   await canvas.press("Enter");
-  await openBondSettings(inspector);
-  await order.selectOption("2");
-  await side.selectOption("0");
+  await double.click();
+  await centre();
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
   await oxygen.nth(1).waitFor();
@@ -53268,8 +53292,8 @@ test("match atoms and bond types in a selected reaction without changing the con
   await status.getByText("2 matching bonds selected", { exact: true }).waitFor();
   await canvas.press("Enter");
   const bonds = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
-  await openBondSettings(bonds);
-  await bonds.getByRole("combobox", { name: "Second stroke position", exact: true }).selectOption("1");
+  await bonds.getByRole("button", { name: "Second stroke position", exact: true }).click();
+  await bonds.getByRole("button", { name: "Right of bond", exact: true }).click();
   await bonds.getByRole("button", { name: "Apply", exact: true }).click();
   await bonds.waitFor({ state: "detached" });
   const parsed = buffer => new DOMParser().parseFromString(buffer.toString(), "application/xml");
