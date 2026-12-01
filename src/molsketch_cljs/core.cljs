@@ -2424,7 +2424,9 @@
                     (sort-by second))
         gap-boxes (cond search-gaps? padded
                         nearby-gaps (let [centre (v/box-center field)]
-                                      (take nearby-gaps (sort-by #(picking/box-distance % centre) padded))))
+                                      ;; A clear column can also begin at the edge of a dense drawing.
+                                      (cons (v/points-box (mapcat v/box-corners padded))
+                                            (take nearby-gaps (sort-by #(picking/box-distance % centre) padded)))))
         field-gap (fn [column row width height]
                     (let [horizontal-gap (max 0 (- left column width) (- column right))
                           vertical-gap (max 0 (- top row height) (- row bottom))]
@@ -3184,8 +3186,10 @@
         preferred {:left (max gap (min (+ x gap) (- canvas-width width gap)))
                    (if above? :bottom :top) (- (+ edge gap) inset)
                    :max-height height}
+        viewport [0 0 canvas-width canvas-height]
         fit (fn [boxes nearby-gaps]
-              (let [layout (clear-inline-controls size preferred [width height] ink (mapv screen boxes)
+              (let [visible (into [] (comp (map screen) (filter #(v/boxes-intersect? viewport %))) boxes)
+                    layout (clear-inline-controls size preferred [width height] ink visible
                                                   {:gap gap :nearby-gaps nearby-gaps
                                                    :minimum-height (if (next targets) 105 (or bond-row 45))})]
                 (when (:max-width layout) layout)))

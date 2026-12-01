@@ -67122,6 +67122,7 @@ test("select one molecule inside a grouped reaction figure", async t => {
 
   await page.mouse.click(...at, { button: "right" });
   const box = await menu.boundingBox();
+  assert.ok(box.width < 190, `The three-action menu took ${Math.round(box.width)} px`);
   const gap = Math.hypot(Math.max(box.x - at[0], at[0] - box.x - box.width, 0),
     Math.max(box.y - at[1], at[1] - box.y - box.height, 0));
   assert.ok(gap <= 32, `Bond menu opened ${Math.round(gap)} px from the bond`);
