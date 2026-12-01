@@ -6003,9 +6003,11 @@
             ;; a shallow pane visible. Keep the dedicated ring and arrow layouts.
             short-row? (and short? (next selected) (not face-centre)
                             (empty? equilibrium-boxes) (> icon-width compact-width))
-            icon-position (or (when (:row? ink-layout) (:style ink-layout)) tight-icon-position
-                              (when (or (:max-width icon-candidate) short-row? (and measured-height (not compact-pane?)))
-                                icon-candidate))
+            icon-position (if ink-layout
+                            (when (:row? ink-layout) (:style ink-layout))
+                            (or tight-icon-position
+                                (when (or (:max-width icon-candidate) short-row? (and measured-height (not compact-pane?)))
+                                  icon-candidate)))
             ;; When the ink cannot all be cleared, keep the adjacent ring faces
             ;; and the visible parts of the frame handles available to the pointer.
             face-height (if shallow? compact-height 64)

@@ -603,6 +603,48 @@ test("fit a narrow molecule beside the toolbar in a shallow pane at the original
   await screenshot(page, "fit-ecdysteroid-beside-toolbar.png");
 });
 
+test("keep every selection action on the canvas when a wide row cannot fit", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 280, height: 184 } });
+  const open = async source => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(37);
+  };
+  await open(resolve(import.meta.dirname, "../fixtures/transfer/standalone-ecdysteroid.cdxml"));
+  const geometry = await lineGeometry(canvas);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Select all");
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  await toolbar.waitFor();
+  const layout = await toolbar.evaluate(bar => {
+    const canvas = bar.closest(".canvas-wrap").querySelector("svg.canvas");
+    const area = canvas.getBoundingClientRect();
+    const box = bar.getBoundingClientRect();
+    const actions = [...bar.querySelectorAll(":scope > .caption-controls > button, :scope > .caption-controls > details > summary")];
+    const blocked = actions.filter(action => {
+      const { x, y, width, height } = action.getBoundingClientRect();
+      return !action.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+    }).map(action => action.getAttribute("aria-label"));
+    return { actions: actions.length, blocked, right: box.right, edge: area.right, height: box.height };
+  });
+  assert.equal(layout.actions, 6);
+  assert.deepEqual(layout.blocked, []);
+  assert.ok(layout.right <= layout.edge && layout.height < 68, JSON.stringify(layout));
+  assert.deepEqual(await drawingInkUnder(canvas, await toolbar.boundingBox()), []);
+  await screenshot(page, "ecdysteroid-wrapped-selection-toolbar.png");
+
+  const palette = await openSelectionColours(page);
+  await palette.getByRole("button", { name: "#355CAB", exact: true }).click();
+  const blue = canvas.locator('[data-bond] line[stroke="#355CAB" i]');
+  await palette.waitFor({ state: "hidden" });
+  await blue.first().waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  const saved = await saveChainFixture(page, tools, "coloured-ecdysteroid", "cdx");
+  await open(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await blue.first().waitFor({ state: "attached" });
+});
+
 test("draw and transfer a reaction using the two-row toolbar at 220 pixels", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, {
     viewport: { width: 220, height: 180 },
