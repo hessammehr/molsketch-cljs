@@ -5809,7 +5809,9 @@
               (:rotate :scale) [(arrange/pivot-transform doc selection {:operation operation :value argument} nil) selection])
             message (case operation
                       :group "Selection grouped"
-                      :ungroup "Selection ungrouped"
+                      :ungroup (if (= (:group-opacity doc) (:group-opacity result))
+                                 "Selection ungrouped"
+                                 "Selection ungrouped · Removed group opacity")
                       :layer (if (= :front argument) "Artwork brought to front" "Artwork sent to back")
                       :reflect "Selection reflected"
                       :duplicate "Selection duplicated"

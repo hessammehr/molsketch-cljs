@@ -1775,7 +1775,7 @@
       (concat back fills artwork))
     shapes))
 
-(defn grouped-shapes [groups shapes fills]
+(defn grouped-shapes [groups shapes fills opacity]
   (let [positions (reduce (fn [positions [order [item shape]]]
                             (update positions item (fnil conj []) [order shape])) {} (map-indexed vector shapes))]
     (letfn [(shapes-for [items]
@@ -1787,8 +1787,9 @@
                                                                 (some #(#{:nodes :bonds} (first %)) (groups/leaves groups item)))
                                                 [order anchor] (or (when chemistry? (first (drop-while rear? children)))
                                                                    (first children))
-                                                content (with-ring-fills (map second children) (fills item))]
-                                            [[order (with-meta [:g {:data-group-id id} content]
+                                                content (with-ring-fills (map second children) (fills item))
+                                                attrs (cond-> {:data-group-id id} (contains? opacity id) (assoc :opacity (opacity id)))]
+                                            [[order (with-meta [:g attrs content]
                                                       {:key (str "g" id) ::layer (shape-layer anchor)})]]))
                                         (positions item))) items)))]
       (map second (shapes-for (groups/roots groups (keys positions)))))))
@@ -2300,19 +2301,22 @@
                  (sort-by #(paint-position layers bands (first %)) shapes) shapes)
         shapes (if index-items?
                  (map (fn [[item shape]] [item (vary-meta shape assoc ::item item)]) shapes) shapes)]
-    (if-let [groups (not-empty (:groups document))] (grouped-shapes groups shapes fills) (map second shapes))))
+    (if-let [groups (not-empty (:groups document))]
+      (grouped-shapes groups shapes fills (:group-opacity document))
+      (map second shapes))))
 
 (defonce ^:private paint-order-cache (js/WeakMap.))
 
 (defn- ring-fill-owner [document layers]
-  (when (and (seq (:groups document)) (some neg? (vals layers)))
+  (when (and (seq (:groups document)) (or (some neg? (vals layers)) (seq (:group-opacity document))))
     (let [parents (groups/parent-index (:groups document))
           with-backdrops (into #{} (mapcat (fn [[id layer]]
-                                             (when (neg? layer) (groups/parent-chain parents [:objects id])))) layers)]
-      (when (seq with-backdrops)
+                                             (when (neg? layer) (groups/parent-chain parents [:objects id])))) layers)
+          owners (into with-backdrops (map #(vector :groups %)) (keys (:group-opacity document)))]
+      (when (seq owners)
         (fn [face]
           (when-let [group (groups/common-parent parents (map #(vector :nodes %) face))]
-            (when (some with-backdrops (cons group (groups/parent-chain parents group))) group)))))))
+            (when (some owners (cons group (groups/parent-chain parents group))) group)))))))
 
 (defn- painted-items [document layers bands fill-owner]
   ;; A group takes the depth of its first visible member and paints its children together.
@@ -2834,6 +2838,10 @@
 (defn artwork-placeholder-notice [document]
   (when (seq (embedded-artwork-items document))
     ["ChemDraw shows embedded artwork as dashed frames. Save SVG for the complete drawing."]))
+
+(defn chemdraw-opacity-notice [document]
+  (when (seq (:group-opacity document))
+    ["ChemDraw shows translucent groups at full opacity. Save SVG to preserve their appearance."]))
 
 (defn artwork-warnings [document]
   (let [depictions (keep :bracket-members (vals (:objects document)))]

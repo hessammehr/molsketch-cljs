@@ -3347,6 +3347,68 @@ test("round-trip a reaction through draw.io vector image cells", async t => {
   await countBonds(12);
   await canvas.locator("[data-svg-artwork]").getByText("Archived route", { exact: true }).waitFor();
 
+  const faded = parse(copied);
+  const fadedCell = faded.getElementsByTagName("mxCell")[2];
+  fadedCell.setAttribute("style", fadedCell.getAttribute("style") + "opacity=42;");
+  const fadedModel = new XMLSerializer().serializeToString(faded);
+  const fadedSVG = rendered.cloneNode(true);
+  const archived = fadedSVG.getElementsByTagName("g")[1];
+  archived.parentNode.removeChild(archived);
+  fadedSVG.getElementsByTagName("use")[0].setAttribute("opacity", "0.42");
+  fadedSVG.documentElement.setAttribute("content", fadedModel);
+  const fadedGroup = canvas.locator('g[data-group-id][opacity="0.42"]');
+  const checkFaded = async () => {
+    assert.equal(await fadedGroup.locator("[data-bond]").count(), 12);
+    assert.equal(await fadedGroup.locator("[data-ring-fill]").count(), 1);
+    await fadedGroup.locator("text").filter({ hasText: /^H2O$/ }).waitFor();
+  };
+  const openFaded = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await checkFaded();
+  };
+  for (const [name, content] of [
+    ["faded-route.drawio", fadedModel],
+    ["faded-route.svg", new XMLSerializer().serializeToString(fadedSVG)],
+  ]) await openFaded({ name, mimeType: "application/xml", buffer: Buffer.from(content) });
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await page.evaluate(source => navigator.clipboard.writeText(encodeURIComponent(source)), fadedModel);
+  await canvas.press("ControlOrMeta+v");
+  await countBonds(12);
+  await checkFaded();
+  const bond = fadedGroup.locator("[data-bond] line").first();
+  await page.mouse.click(...await shaftMidpoint(bond), { button: "right" });
+  await selectPointedItem(page, "bond");
+  const selectedFade = parse((await save("svg", true)).buffer);
+  const selectedInk = [...selectedFade.getElementsByTagName("g")].find(group => group.getAttribute("opacity") === "0.42");
+  assert.equal([...selectedInk.getElementsByTagName("g")].filter(group => group.hasAttribute("data-bond")).length, 1);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Select all");
+  await chooseArrangement(page, "Duplicate");
+  await fadedGroup.nth(1).waitFor();
+  await countBonds(24);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Undo");
+  await countBonds(12);
+  await checkFaded();
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Select all");
+  await chooseArrangement(page, "Ungroup and remove fade");
+  await fadedGroup.waitFor({ state: "detached" });
+  await status.getByText("Selection ungrouped · Removed group opacity", { exact: true }).waitFor();
+  await countBonds(12);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Undo");
+  await fadedGroup.waitFor();
+  await checkFaded();
+  await save("cdx");
+  await status.getByText("ChemDraw shows translucent groups at full opacity", { exact: false }).waitFor({ state: "attached" });
+  await openFaded(await save("svg"));
+  await openFaded(await save("drawio"));
+
   // A drawing positioned beside a separate SVG in a draw.io group.
   const cells = selected.getElementsByTagName("root")[0];
   const art = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="24" viewBox="0 0 40 24"><path fill="#366d77" d="M0 0H40V24H0Z"/></svg>');

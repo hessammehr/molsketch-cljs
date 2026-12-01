@@ -1798,6 +1798,7 @@
                          (mol-annotation-warnings document) (labels/warnings document) (literal-labels/warnings document tree)
                          (curve-warnings document)
                          (source/definition-warnings tree) (drawing/artwork-placeholder-notice document)
+                         (drawing/chemdraw-opacity-notice document)
                          (xml-conversion-warnings tree)))
       (:rebased-page? tree) (conj page-origin-notice))))
 

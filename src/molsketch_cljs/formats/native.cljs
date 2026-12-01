@@ -19,6 +19,11 @@
     (when-let [data (:groups document)]
       (when-not (and (map? data) (every? set? (vals data)) (groups/valid? data (model/all-items document)))
         (throw (ex-info "The drawing contains invalid group membership" {}))))
+    (when-some [data (:group-opacity document)]
+      (when-not (and (map? data)
+                     (every? (fn [[id value]]
+                               (and (contains? (:groups document) id) (number? value) (< 0 value 1))) data))
+        (throw (ex-info "The drawing contains invalid group opacity" {}))))
     (when-not (ring-fills/valid? document)
       (throw (ex-info "The drawing contains an invalid ring fill" {})))
     (run! svg-artwork/validate (vals (:objects document)))

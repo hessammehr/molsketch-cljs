@@ -702,8 +702,11 @@
           (update-in document item #(if (seq after) (assoc % :style after) (dissoc % :style))))))))
 
 (defn retain-groups [document]
-  (if-let [groups (not-empty (groups/retain (:groups document) (all-items document)))]
-    (assoc document :groups groups) (dissoc document :groups)))
+  (let [groups (not-empty (groups/retain (:groups document) (all-items document)))
+        opacity (not-empty (select-keys (:group-opacity document) (keys groups)))]
+    (cond-> (dissoc document :groups :group-opacity)
+      groups (assoc :groups groups)
+      opacity (assoc :group-opacity opacity))))
 
 (defn synchronize-groups [document]
   (if-not (seq (:groups document)) document
@@ -1496,12 +1499,15 @@
                                                            [query (mapv #(ids [:bonds %]) bonds)]))) orders)))))
                           (:alternative-definitions fragment))
         schemes (into {} (map (fn [[id steps]] [(ids [:schemes id]) (mapv #(remap-step % ids) steps)])) (:schemes fragment))
+        opacity (into {} (keep (fn [[id opacity]]
+                                 (when-let [copied (ids [:groups id])] [copied opacity]))) (:group-opacity fragment))
         records (or (drawing-records fragment) [(drawing-record fragment)])]
     [(-> result
          (cond-> (seq aromatic) (update :aromatic (fnil into []) aromatic))
          (cond-> (seq fills) (update :ring-fills merge fills))
          (cond-> (seq definitions) (update :alternative-definitions (fnil into []) definitions))
          (cond-> (seq schemes) (update :schemes merge schemes))
+         (cond-> (seq opacity) (update :group-opacity merge opacity))
          (cond-> (or (:cdx-source fragment) (seq (:cdx-imports fragment)))
            (update :cdx-imports (fnil conj []) (cond-> {:document fragment :ids ids :offset offset}
                                                 (import-style-mode fragment) (assoc :inherit-drawing-style? true)

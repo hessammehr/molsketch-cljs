@@ -4469,11 +4469,13 @@
 (defn- selection-options-menu [{:keys [app-state svg-element] :as session} document selection style
                                {:keys [inspection-atoms text-counts]}]
   (let [layout? (arrange/spacing-available? document selection)
+        outer-groups (filter #(= :groups (first %)) (groups/roots (:groups document) selection))
+        faded? (some #(contains? (:group-opacity document) (second %)) outer-groups)
         eligible? (fn [[_ operation]]
                     (case operation
                       (:align :distribute) layout?
                       :group (next (m/group-members document selection))
-                      :ungroup (some #(= :groups (first %)) (groups/roots (:groups document) selection))
+                      :ungroup (seq outer-groups)
                       :layer (m/artwork-layer-items document selection)
                       true))]
     [command-menu/menu
@@ -4487,7 +4489,8 @@
          ^{:key (ffirst options)}
          [:<>
           [:div.arrange-command-group {:role "group" :aria-label (when (= :layer (second (first options))) "Layer order")}
-           (for [[label operation argument shortcut] available]
+           (for [[label operation argument shortcut] available
+                 :let [label (if (and (= :ungroup operation) faded?) "Ungroup and remove fade" label)]]
              ^{:key label}
              [:button {:type "button" :role "menuitem" :tab-index -1
                        :title (if (= :layer operation)

@@ -339,7 +339,14 @@
                    (update :objects update-vals
                            (fn [item]
                              (cond-> item (= :text (:kind item))
-                               (update :rotation #(v/signed-angle (+ (or % 0) angle))))))))]
+                               (update :rotation #(v/signed-angle (+ (or % 0) angle))))))))
+        alpha (opacity fields "opacity")
+        placed (if (< 0 alpha 1)
+                 (let [id (m/next-id placed)]
+                   (-> placed
+                       (assoc-in [:groups id] (m/group-members placed (m/all-items placed)))
+                       (assoc-in [:group-opacity id] alpha)))
+                 placed)]
     {:document placed :source-centre centre :centre (:centre frame) :editable? editable? :raster? raster? :angle angle
      :render-size (mapv #(* %1 (abs %2)) size [sx sy])
      :proportional? (and editable? stretched?)
