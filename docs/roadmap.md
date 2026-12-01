@@ -1145,6 +1145,7 @@ Recreate representative reference structures using the editor, including complex
 - [x] Keep atom edits responsive beside multi-line vector formulas. Check nearby contour edges before testing containment, and use the endpoints of straight arrow strokes for clearance. In the standalone walkthrough an atom edit dropped from about 2.7 seconds to 0.35 seconds. The obstructed arrow stays in place, and the unit controls verify crossing edges, enclosed ink and transparent holes.
 - [x] Export dashed ChemDraw frames for embedded vector and raster artwork, with an export notice. ChemDraw 18 displays three frames and the original benzene in the standalone CDXML control.
 - [x] Use dashed ChemDraw frames for mathematical formulas in CDX and CDXML. Report the placeholder on export.
+- [x] Show **Artwork as frames** before copying for ChemDraw or saving CDX and CDXML. The note follows the drawing or selection and fits beside the command at 280 × 184. Both ChemDraw re-saves of the selected mixed figure retain 17 bonds, two steps and three dashed frames. Inkscape and Word retain the SVG's vector strokes and original image bytes. Word rewrites the paths, with no pixel differing by more than 16 RGB levels at 1200 px when both SVGs are rendered in Inkscape.
 
 ## Ring interior colours
 

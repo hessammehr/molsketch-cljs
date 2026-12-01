@@ -12,6 +12,8 @@ With **File** focused, press **↓** to open it. Use **↑ / ↓** to move betwe
 
 When an open, import, save or copy has notices, the status bar points to **File → Transfer details…**. During import, review the notices before placing the preview. The preview holds its position while you read. **Esc** or a click on the canvas closes the details and leaves placement pending. After placement, the details describe the completed transfer until the next transfer or drawing.
 
+The **ChemDraw** copy command and **CDX** and **CDXML** saves show **Artwork as frames** when the drawing or selection includes embedded graphics or formulas. Choose SVG at the same scope to keep the complete artwork.
+
 When saving CDX from a CDXML source, transfer details name the unmapped fields and elements in the exported artwork. The selection matters. Fields attached to excluded artwork stay outside the selection’s notice.
 
 Drag the **SVG** row under **Save** or **Save selection** to an editor that accepts SVG drag data. A drop back into Molsketch keeps the chemistry editable. Click the same row to download the SVG for desktop file import. If embedded artwork needs preparation, the status line tells you when the SVG is ready to drag. [Browser drag data](https://html.spec.whatwg.org/multipage/dnd.html)

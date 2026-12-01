@@ -663,13 +663,48 @@ test("review a ChemDraw copy notice by touch and save the complete vector artwor
   await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
   const graphic = canvas.locator("[data-svg-artwork]");
   await graphic.waitFor();
-  await canvas.press("ControlOrMeta+a");
   const chromiumClipboard = process.env.MOLSKETCH_BROWSER_ENGINE !== "webkit";
   if (chromiumClipboard) await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const file = tools.getByLabel("File", { exact: true });
+  const artworkEffect = "Artwork as frames";
+  const copyForChemDraw = tools.getByRole("button", { name: "ChemDraw", exact: true });
+  const checkCopy = async (scope, includesArtwork) => {
+    await file.tap();
+    await openFileSubmenu(tools, scope, "tap");
+    await copyForChemDraw.waitFor();
+    if (includesArtwork) await copyForChemDraw.getByText(artworkEffect, { exact: true }).waitFor();
+    assert.equal(await copyForChemDraw.getAttribute("aria-description"), includesArtwork ? artworkEffect : null);
+  };
+  await canvas.press("Escape");
+  await click(63, 45);
+  await selectionAction(page, "Ring fill").waitFor();
+  await checkCopy("Copy selection", false);
+  await file.press("Escape");
+  await file.press("Escape");
+  await checkCopy("Copy", true);
+  await file.press("Escape");
+  await file.press("Escape");
+  await canvas.press("ControlOrMeta+a");
   await file.tap();
-  await openFileSubmenu(tools, "Copy selection", "tap");
-  await tools.getByRole("button", { name: "ChemDraw", exact: true }).tap();
+  await openFileSubmenu(tools, "Save selection", "tap");
+  for (const format of ["CDX", "CDXML"]) {
+    const button = tools.getByRole("button", { name: `Save selection as ${format}`, exact: true });
+    assert.equal(await button.getAttribute("aria-description"), artworkEffect);
+  }
+  const svg = tools.getByRole("button", { name: "Save selection as SVG", exact: true });
+  assert.equal(await svg.getAttribute("aria-description"), null);
+  await file.press("Escape");
+  await file.press("Escape");
+  await checkCopy("Copy selection", true);
+  const effect = copyForChemDraw.getByText(artworkEffect, { exact: true });
+  assert.ok(await effect.evaluate(node => {
+    const bounds = node.getBoundingClientRect();
+    const menu = node.closest(".file-popover").getBoundingClientRect();
+    return bounds.top >= menu.top && bounds.bottom <= menu.bottom &&
+      node.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
+  }), "the art treatment is visible before tapping the command");
+  await screenshot(page, "chemdraw-copy-artwork-effect-touch.png");
+  await copyForChemDraw.tap();
   await page.locator(".editor-status").getByText("CDXML notices in File", { exact: true }).waitFor();
   await file.tap();
   await tools.getByRole("button", { name: "Transfer details…", exact: true }).tap();

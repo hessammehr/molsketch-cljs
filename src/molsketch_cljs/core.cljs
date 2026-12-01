@@ -4000,14 +4000,16 @@
                             (.closest target "button, summary"))))
       (set! (.-open menu) false))))
 
-(defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog? pressed aria-label shortcut drag-start drag-end]}]]
+(defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog? pressed aria-label shortcut drag-start drag-end note]}]]
   [:button {:type "button" :disabled (boolean disabled) :title title :aria-label aria-label :aria-pressed pressed
+            :aria-description note
             :draggable (when drag-start true) :on-drag-start drag-start :on-drag-end drag-end
             :on-click (fn [event]
                         (command-menu/close! (.closest (.-currentTarget event) "details.toolbox-menu"))
                         (run)
                         (when-not dialog? (events/focus-canvas! @svg-element)))}
-   label (when shortcut [:kbd.toolbox-narrowcut {:aria-hidden true} shortcut])])
+   label (when note [:span.file-transfer-effect {:aria-hidden true} note])
+   (when shortcut [:kbd.toolbox-narrowcut {:aria-hidden true} shortcut])])
 
 (defn menu-choice [label value choices change!]
   [:label.toolbox-choice [:span label]
@@ -4432,11 +4434,12 @@
     {:on-key-down #(navigate-file-menu! "button:not(:disabled), input:not(:disabled)" %)}
     content]])
 
-(defn- copy-submenu [session selection?]
+(defn- copy-submenu [session selection? artwork-note]
   [file-submenu (if selection? "Copy selection" "Copy")
    (for [[format label] [[:svg "Vector artwork"] [:cdxml "ChemDraw"] [:drawio "draw.io"] [:smiles "SMILES"]]]
      ^{:key format}
-     [menu-action session label #(copy! session format selection?)])])
+     [menu-action session label #(copy! session format selection?)
+      {:note (when (= format :cdxml) artwork-note)}])])
 
 (defn- svg-drag-action [{:keys [app-state] :as session} selection? action save]
   (r/with-let [prepared (volatile! nil)]
@@ -4486,7 +4489,7 @@
                       (set! (.-open menu) false)))}])
     (finally (vreset! prepared nil))))
 
-(defn- save-submenu [{:keys [app-state] :as session} selection?]
+(defn- save-submenu [{:keys [app-state] :as session} selection? artwork-note]
   (let [chemdraw-stereobonds? (:chemdraw-stereobonds? @app-state)
         save (fn [format]
                (if (= :pdf format) (print! session selection?)
@@ -4501,7 +4504,25 @@
        (if (= format :svg)
          [svg-drag-action session selection? action #(save :svg)]
          [menu-action session label #(save format)
-          {:aria-label action :title (when (and (= :native format) (not selection?)) "Save editable drawing (⌘/Ctrl-S)")}]))]))
+          {:aria-label action :note (when (#{:cdx :cdxml} format) artwork-note)
+           :title (when (and (= :native format) (not selection?)) "Save editable drawing (⌘/Ctrl-S)")}]))]))
+
+(defn- file-transfer-actions [session state document open?]
+  (let [selection (not-empty (:selection state))
+        artwork-note (when (and open? (seq (drawing/embedded-artwork-items document)))
+                       "Artwork as frames")
+        selected-note (when (and artwork-note selection
+                                 (seq (drawing/embedded-artwork-items (m/copy-document document selection))))
+                        artwork-note)]
+    [:<>
+     [copy-submenu session false artwork-note]
+     (when selection
+       [:<>
+        [copy-submenu session true selected-note]
+        [menu-action session "Cut selection" #(cut! session)
+         {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]])
+     [save-submenu session false artwork-note]
+     (when selection [save-submenu session true selected-note])]))
 
 (defn- chemdraw-save-options [{:keys [app-state]} state document]
   (let [stereo? (some :tetrahedral-order (vals (:nodes document)))
@@ -4521,7 +4542,8 @@
            "Keep circles in ChemDraw saves"])]])))
 
 (defn file-menu [{:keys [app-state svg-element] :as session} state document]
-  (r/with-let [hover (volatile! nil)]
+  (r/with-let [hover (volatile! nil)
+               open? (r/atom false)]
     [toolbox-menu [tool-icons/icon :file] "file-menu"
      [:div.toolbox-popover.file-popover
       {:on-pointer-move #(hover-file-submenu! hover %)
@@ -4555,14 +4577,7 @@
                                                        "Could not import: "))
                                   (load-file! session (first files))))))}]
       [:div.toolbox-rule]
-      [copy-submenu session false]
-      (when (seq (:selection state))
-        [:<>
-         [copy-submenu session true]
-         [menu-action session "Cut selection" #(cut! session)
-          {:disabled (not (editor/cut-ready? state)) :title "⌘/Ctrl-X"}]])
-      [save-submenu session false]
-      (when (seq (:selection state)) [save-submenu session true])
+      [file-transfer-actions session state document @open?]
       [chemdraw-save-options session state document]]
      {:aria-label "File" :title "File"
       :data-transfer-notice (when (transfer-details state) true)
@@ -4572,6 +4587,8 @@
       :on-key-down-capture #(clear-file-hover! hover)
       :on-toggle (fn [event]
                    (let [menu (.-currentTarget event)]
+                     (when (= menu (.-target event))
+                       (reset! open? (.-open menu)))
                      (when-not (.-open menu)
                        (clear-file-hover! hover)
                        (doseq [branch (array-seq (.querySelectorAll menu ".file-submenu[open]"))]
