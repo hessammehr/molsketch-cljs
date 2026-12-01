@@ -53298,6 +53298,84 @@ test("keep the full head joined to a thick shaft on a tight curve", async t => {
   }
 });
 
+test("fit full heads to both shafts of a tight equilibrium curve", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  await arrowStyle(tools, "Equilibrium arrows");
+  await drag([330, 320], [360, 320]);
+  await tool("Select");
+  await click(345, 320);
+  const centre = await canvas.locator('[data-arrow-handle=":bend"]').evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...centre);
+  await page.mouse.down();
+  await page.mouse.move(centre[0], centre[1] - 6, { steps: 3 });
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const bend = document.querySelector('[data-arrow-handle=":bend"]');
+    const tail = document.querySelector('[data-arrow-handle=":from"]');
+    return bend?.cy.baseVal.value < tail?.cy.baseVal.value;
+  });
+
+  const parts = canvas.locator("[data-canvas-layer] path[d]");
+  const geometry = () => parts.evaluateAll(items => items.map(item => item.getAttribute("d")));
+  const measure = () => parts.evaluateAll(paths => paths.slice(0, 2).map((shaft, index) => {
+    const head = paths[index + 2];
+    const width = Number(shaft.getAttribute("stroke-width"));
+    const length = shaft.getTotalLength();
+    const cap = shaft.getPointAtLength(length);
+    const back = shaft.getPointAtLength(length - 0.02);
+    const dx = cap.x - back.x, dy = cap.y - back.y;
+    const lengthOfStep = Math.hypot(dx, dy);
+    const covered = [-0.49, -0.25, 0, 0.25, 0.49].every(part => {
+      const point = new DOMPoint(cap.x - dy * width * part / lengthOfStep, cap.y + dx * width * part / lengthOfStep);
+      return head.isPointInFill(point) || head.isPointInStroke(point);
+    });
+    return { width, length, covered };
+  }));
+  const original = await geometry();
+  assert.equal(original.length, 4);
+  await selectionAction(page, "Arrow formatting").click();
+  const editor = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await editor.getByRole("button", { name: "Arrowhead options", exact: true }).click();
+  await editor.getByRole("group", { name: "Arrowhead shapes", exact: true })
+    .getByRole("button", { name: "Full", exact: true }).click();
+  await editor.getByRole("button", { name: "Full tail head", exact: true }).click();
+  await editor.getByRole("button", { name: "Arrow settings", exact: true }).click();
+  await editor.getByLabel("Shaft gap (pt)", { exact: true }).fill("8");
+  await editor.getByRole("spinbutton", { name: "Line width (pt)", exact: true }).fill("3");
+  await canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width="3"]').nth(1).waitFor({ state: "attached" });
+  const fitted = await measure();
+  assert.deepEqual(fitted.map(({ width, covered }) => [width, covered]), [[3, true], [3, true]]);
+  const preview = await geometry();
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  const status = page.getByRole("status");
+  await canvas.press("Control+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), original);
+  await canvas.press("Control+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await geometry(), preview);
+  await screenshot(page, "tight-equilibrium-full-heads.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "tight-equilibrium-full-heads", format);
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    assert.equal(await parts.count(), 4);
+    const reopened = await measure();
+    assert.deepEqual(reopened.map(({ covered }) => covered), [true, true]);
+    reopened.forEach(({ length, width }, index) => {
+      near(length, fitted[index].length, 0.02);
+      near(width, 3, 0.001);
+    });
+  }
+});
+
 test("reopen a long shallow bend from CDX and CDXML", async t => {
   const { page, canvas, tools, tool, drag } = await drawing(t);
   await tool("Arrow");

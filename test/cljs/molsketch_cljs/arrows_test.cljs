@@ -502,24 +502,48 @@
     (is (= (count straight) (count bent)))
     (is (every? #(<= 0.87 % 1.16) (map / bent straight)) (str type " at " span " pt and " angle "°: " bent))))
 
+(defn- full-head-covers-cap? [{:keys [contour]} path width]
+  (when-let [segment (peek path)]
+    (let [edges (partition 2 1 (curves/samples contour))
+          cap (peek segment)
+          across (arrows/normal (v/normalize (curves/direction segment 1) width))]
+      (every? (fn [fraction]
+                (let [point (v/translate cap (v/scale across fraction))]
+                  (or (v/inside-polygon? edges point)
+                      (some (fn [[a b]] (<= (v/distance-line-section a b point) 0.026)) edges))))
+              [-0.49 -0.25 0 0.25 0.49]))))
+
 (deftest full-heads-cover-curved-shaft-caps
   (doseq [[type span] (concat (map #(vector :normal %) [12 20 34]) [[:both 20] [:both 34]])
           rise [-1 -0.5 -0.25 0.25 0.5 1]
+          curve [:arc :bezier]
           width [(:line-width m/reference-style) 2 3]
           :let [from [0 0] to [span 0] bend [(/ span 2) (* span rise)]
                 style (assoc (arrows/head-style m/reference-style) :line-width width)
-                object (assoc (editor/arrow-draft type from to) :arc (arrows/arc-through from bend to))
+                draft (editor/arrow-draft type from to)
+                object (if (= curve :arc) (assoc draft :arc (arrows/arc-through from bend to))
+                           (assoc draft :control bend))
                 {:keys [heads shafts]} (arrows/layout object style)
                 shaft (:path (first shafts))]
-          [head path] (map vector heads [shaft (curves/reverse-path shaft)])
-          :let [edges (partition 2 1 (curves/samples (:contour head)))
-                cap (peek (peek path))
-                across (arrows/normal (v/normalize (curves/direction (peek path) 1) width))]
-          fraction [-0.49 -0.25 0 0.25 0.49]
-          :let [point (v/translate cap (v/scale across fraction))]]
-    (is (or (v/inside-polygon? edges point)
-            (some (fn [[a b]] (<= (v/distance-line-section a b point) 0.026)) edges))
-        (str type " " span "pt, rise " rise ", width " width ", shaft fraction " fraction))))
+          [head path] (map vector heads [shaft (curves/reverse-path shaft)])]
+    (is (full-head-covers-cap? head path width)
+        (str type " " curve " " span "pt, rise " rise ", width " width))))
+
+(deftest full-heads-cover-both-curved-equilibrium-shafts
+  (doseq [span [20 36 58]
+          angle [-175 -90 -45 45 90 175]
+          curve [:arc :bezier]
+          ratio [0.55 1 1.8]
+          width [(:line-width m/reference-style) 2 3]
+          :let [style (assoc (arrows/head-style m/reference-style) :line-width width)
+                draft (-> (editor/arrow-draft :equilibrium [0 0] [span 0])
+                          (assoc :head :full :tail :full :shaft-spacing 8 :equilibrium-ratio ratio))
+                object (if (= curve :arc) (assoc draft :arc (arrows/fit-arc-sweep draft angle))
+                           (assoc draft :control [(/ span 2) (* span (/ angle -160))]))
+                {:keys [heads shafts]} (arrows/layout object style)]]
+    (is (= 2 (count heads) (count shafts)))
+    (is (every? true? (map (fn [head shaft] (full-head-covers-cap? head (:path shaft) width)) heads shafts))
+        (str curve " " span "pt, bend " angle "°, ratio " ratio ", width " width))))
 
 (deftest single-barbs-meet-the-painted-edge-of-the-shaft
   (doseq [shape [:half-left :half-right]
@@ -1858,6 +1882,26 @@
         (is (< (abs (- 3 (get-in restored [:style :line-width]))) tolerance))
         (is (every? #(< % tolerance)
                     (map path-difference expected (arrows/painted-paths restored (drawing/style document restored)))))))))
+
+(deftest both-fitted-equilibrium-joins-are-written-as-editable-curves
+  (let [file "test/fixtures/transfer/tight-equilibrium-full-heads.cdxml"
+        document (cdxml/read (fs/readFileSync file "utf8"))
+        painted-paths (fn [doc] (let [[arrow] (vals (:objects doc))]
+                                  (vec (arrows/painted-paths arrow (drawing/style doc arrow)))))
+        expected (painted-paths document)
+        binary (chemdraw/read (cdx/read (chemdraw/write-binary document)))
+        xml (cdxml/read (cdxml/write-for-transfer document))]
+    (is (= 4 (count expected)))
+    (doseq [reopened [document binary xml]
+            :let [tree (get-in reopened [:cdx-source :tree])
+                  shapes (filter #(= 0x8008 (:tag %)) (source/objects tree))
+                  curves (mapv arrow-curves/unpacked-path shapes)
+                  [arrow] (vals (:objects reopened))]]
+      (is (= 1 (count (:objects reopened))))
+      (is (= [:equilibrium :full :full] ((juxt :arrow-type arrows/head-shape arrows/tail-shape) arrow)))
+      (is (= (mapv count expected) (mapv count curves)))
+      (is (every? #(< % 0.001) (map path-difference expected curves)))
+      (is (every? #(< % 0.001) (map path-difference expected (painted-paths reopened)))))))
 
 (deftest independent-native-arc-shafts-and-heads
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/arc-controls.cdxml" "utf8"))

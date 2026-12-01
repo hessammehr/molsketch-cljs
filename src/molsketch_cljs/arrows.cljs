@@ -425,9 +425,10 @@
 (defn single-layout [object style]
   (let [layout (or (when (:arc object) (arc-layout object style))
                    (when (:outer-controls object) (legacy-curve-layout object style))
-                   (spline-layout object style))]
+                   (spline-layout object style))
+        curved? (or (:arc object) (:control object) (seq (:beziers object)))]
     (if (:outer-controls object) layout
-      (fit-solid-heads layout style [[(head-shape object) false] [(tail-shape object) true]] (:arc object)))))
+      (fit-solid-heads layout style [[(head-shape object) false] [(tail-shape object) true]] curved?))))
 
 (defn shaft-spacing [object style]
   (:shaft-spacing object (if (= :retrosynthetic (:arrow-type object))
@@ -660,7 +661,7 @@
     (if (native-straight-barbs? object)
       (native-barb-layout object style spacing ratio)
       (let [[a b] (if (or (:arc object) (:control object) (seq (:beziers object)))
-                    (mapv #(fit-solid-heads %1 style [[%2 false]] false)
+                    (mapv #(fit-solid-heads %1 style [[%2 false]] true)
                           (or (circular-equilibrium object style spacing ratio)
                               (curved-equilibrium object style spacing ratio))
                           [(head-shape object) (tail-shape object)])
