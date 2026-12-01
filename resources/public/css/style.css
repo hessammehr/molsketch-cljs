@@ -58,7 +58,7 @@
 :where(.molsketch-editor) .file-submenu[open] > summary { position: sticky; top: 0; z-index: 1; background: #e6ede8; }
 :where(.molsketch-editor) .file-submenu[open] > summary::after { transform: rotate(135deg); }
 :where(.molsketch-editor) .arrange-command-group { display: flex; flex-wrap: wrap; gap: 2px; }
-:where(.molsketch-editor) .arrange-command-group > button { flex: 0 0 calc((100% - 2px) / 2); min-width: 0; }
+:where(.molsketch-editor) .arrange-command-group > button { flex: 1 0 calc((100% - 2px) / 2); min-width: 0; }
 :where(.molsketch-editor) .arrange-commands button { min-height: 28px; padding: 4px 7px; }
 :where(.molsketch-editor) .arrange-commands button:focus-visible { outline-offset: -2px; background: #edf3ef; }
 :where(.molsketch-editor) .file-submenu-actions { display: grid; gap: 2px; margin: 3px 0 4px 10px; padding-inline-start: 6px; border-inline-start: 1px solid #cdd6d2; }

@@ -4601,14 +4601,14 @@
    ["Transform"
     [["Flip branch" :flip-branch nil] ["Transform…" :transform nil "Shift-D"]
      ["Flip horizontally" :reflect :x "X"] ["Flip vertically" :reflect :y "Y"]]]
-   ["Grouping"
-    [["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]]]
-   ["Alignment"
+   ["Align & space"
     [["Align to artwork…" :align-to nil]
      ["Align left" :align :left] ["Align top" :align :top]
      ["Align centres" :align :center] ["Align middles" :align :middle]
-     ["Align right" :align :right] ["Align bottom" :align :bottom]]]
-   ["Spacing" [["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]]
+     ["Align right" :align :right] ["Align bottom" :align :bottom]
+     ["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]]
+   ["Grouping"
+    [["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]]]
    ["Layer order" [["Bring to front" :layer :front] ["Send to back" :layer :back]]]])
 
 (defn- molecule-commands [{:keys [app-state] :as session} document selection atoms]
@@ -4745,12 +4745,12 @@
                                    (when-not (:transform-edit @app-state) (events/focus-canvas! @svg-element)))}
               text])]))
      (when text-counts
-       [selection-command-section "Typography" (selection-menu-actions session (typography-options session text-counts) false)])
-     [selection-command-section "View & inspect"
-      (selection-menu-actions session
-                              (into [["Fit selection" #(fit! session true) "Shift-F"]]
-                                    (when inspection-atoms
-                                      (molecule-commands session document expanded inspection-atoms))))]]))
+       [selection-command-section "Text size" (selection-menu-actions session (typography-options session text-counts) false)])
+     [selection-command-section "View"
+      (selection-menu-actions session [["Fit selection" #(fit! session true) "Shift-F"]])]
+     (when inspection-atoms
+       [selection-command-section "Molecule data"
+        (selection-menu-actions session (molecule-commands session document expanded inspection-atoms))])]))
 
 (defn- open-tools-menu! [event]
   (when (= "ArrowDown" (.-key event))

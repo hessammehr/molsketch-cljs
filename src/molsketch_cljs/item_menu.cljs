@@ -54,8 +54,13 @@
                    (and (bonds over) (bonds under) (<= (v/distance at point) radius)))
                  (drawing/bond-crossings document))))))
 
-(defn- select-item? [{:keys [selection tool]} target targets]
-  (or (next targets) (not= #{target} selection) (not (#{:select :lasso} tool))))
+(defn- select-item? [{:keys [selection tool]} document target targets]
+  (or (next targets)
+      (not (#{:select :lasso} tool))
+      (and (not= #{target} selection)
+           (or (not (m/layerable-artwork? (get-in document target)))
+               (contains? (groups/parent-index (:groups document)) target)
+               (:route (reactions/artwork-scopes document target))))))
 
 (defn- selection-with-bonds [document items]
   (let [items (groups/roots (:groups document) items)]
@@ -91,7 +96,7 @@
 (defn- pointed-actions? [state document target targets remove-repeat?]
   (let [{:keys [kind] :as object} (get-in document target)
         id (second target)]
-    (or (select-item? state target targets)
+    (or (select-item? state document target targets)
         (case kind
           :arrow (:route (reactions/artwork-scopes document target))
           :text (or (:route (reactions/artwork-scopes document target))
@@ -455,7 +460,7 @@
         scopes (reactions/artwork-scopes document target)
         links (reaction-link-actions session document target)
         scope-buttons (reaction-scope-buttons session document target scopes true)
-        select-arrow? (select-item? state target targets)]
+        select-arrow? (select-item? state document target targets)]
     (if section
       [section-panel app-state "Arrow options" links]
       [:<>
@@ -722,7 +727,7 @@
     [:div.item-menu (menu-attrs session (get section-labels section label) context menu)
      (when (and (not section) multiple?) [target-choices app-state document menu])
      (when (and (not section) target (not (#{:arrow :ring} kind))
-                (select-item? state target targets))
+                (select-item? state document target targets))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/select-item target)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :text "caption" :shape "shape"

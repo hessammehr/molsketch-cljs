@@ -13068,7 +13068,14 @@ test("rotate newly drawn caption text directly on the canvas", async t => {
   });
   const [x, y] = await centre();
   await tool("Select");
+  await click(500, 420);
+  const captionMenu = page.getByRole("menu", { name: "Caption options", exact: true });
+  await page.mouse.click(x, y, { button: "right" });
+  assert.equal(await captionMenu.count(), 0, "an ordinary caption selects directly");
+  await canvas.press("Shift+F10");
+  assert.equal(await captionMenu.count(), 0, "the keyboard follows the same scope rule");
   await page.mouse.click(x, y);
+  await selectionAction(page, "Caption text").waitFor();
   const frame = canvas.locator("[data-transform-frame] polygon");
   const grip = canvas.locator('[data-transform-handle="rotate"]');
   await grip.waitFor();
@@ -28051,6 +28058,8 @@ test("open molecule actions from a ring through the transparent part of foregrou
   await selectMolecule.waitFor();
   assert.equal(await menu.getByRole("menuitem", { name: "Switch aromatic depiction", exact: true }).count(), 0);
   const selectRing = menu.getByRole("menuitem", { name: "Select ring", exact: true });
+  assert.equal(await menu.evaluate(element => element.ownerDocument.activeElement === element), true);
+  await page.keyboard.press("ArrowDown");
   assert.equal(await selectRing.evaluate(button => button.ownerDocument.activeElement === button), true);
   await screenshot(page, "fused-ring-molecule-menu.png");
   await selectMolecule.press("Enter");
@@ -31896,11 +31905,16 @@ test("select chemistry through a transparent PNG and move its painted artwork in
   };
   await throughGap();
 
-  await page.mouse.click(...await ink([40, 48]), { button: "right" });
+  const patch = await ink([40, 48]);
+  await page.mouse.click(...patch, { button: "right" });
   const objectMenu = page.getByRole("menu", { name: "Drawing object options", exact: true });
-  await objectMenu.getByRole("menuitem", { name: "Select this graphic", exact: true }).waitFor();
-  await page.keyboard.press("Escape");
-  await objectMenu.waitFor({ state: "detached" });
+  assert.equal(await objectMenu.count(), 0, "the opaque patch has a single selection target");
+  await page.mouse.click(...patch);
+  await selectionAction(page, "Size artwork").waitFor();
+  const selectedArtwork = (await save("svg", true)).buffer.toString();
+  assert.match(selectedArtwork, /data:image\/png/);
+  assert.doesNotMatch(selectedArtwork, /data-bond=/);
+  await canvas.press("Escape");
   const transform = await raster.getAttribute("transform");
   await tool("Lasso");
   const lasso = [[398, 335], [398, 280], [500, 280], [500, 390], [398, 390], [398, 335]];
@@ -34870,7 +34884,7 @@ test("browse arrangement commands before applying them explicitly", async t => {
   assert.equal(await page.getByRole("menu", { name: "Ring options", exact: true }).count(), 0);
   await open();
   assert.deepEqual(await menu.getByRole("group").evaluateAll(groups => groups.map(group => group.getAttribute("aria-label"))),
-    ["Edit", "Transform", "Grouping", "View & inspect"], "a single ring has nothing to align or space against");
+    ["Edit", "Transform", "Grouping", "View", "Molecule data"], "a single ring has nothing to align or space against");
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
   await tool("Ring");
@@ -34909,13 +34923,17 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await screenshot(page, "arrange-commands-scrolled.png");
   const sections = menu.getByRole("group");
   assert.deepEqual(await sections.evaluateAll(groups => groups.map(group => group.getAttribute("aria-label"))),
-    ["Edit", "Transform", "Grouping", "Alignment", "Spacing", "View & inspect"]);
+    ["Edit", "Transform", "Align & space", "Grouping", "View", "Molecule data"]);
   const inSection = (section, name) => menu.getByRole("group", { name: section, exact: true })
     .getByRole("menuitem", { name, exact: true });
   for (const [section, label] of [
     ["Edit", "Duplicate"], ["Transform", "Flip horizontally"], ["Grouping", "Group"],
-    ["Alignment", "Align centres"], ["Spacing", "Space vertically"], ["View & inspect", "Fit selection"],
+    ["Align & space", "Align centres"], ["Align & space", "Space vertically"],
+    ["View", "Fit selection"], ["Molecule data", "Molecular properties…"],
   ]) assert.equal(await inSection(section, label).count(), 1);
+  const viewSection = menu.getByRole("group", { name: "View", exact: true });
+  assert.equal(await action("Fit selection").evaluate(button => button.offsetWidth),
+    await viewSection.locator(".arrange-command-group").evaluate(row => row.clientWidth));
   assert.equal(await action("Align to artwork…").count(), 0, "all artwork is selected");
   assert.equal(await menu.getByRole("menuitem", { name: /^Scale/ }).count(), 0);
   assert.equal(await action("Ungroup").count(), 0);
