@@ -37157,6 +37157,37 @@ test("copy a drawing or selection as a picture without a text clipboard represen
   await countBonds(12);
 });
 
+test("copy a whole drawing and a selection as embedded SVG in clipboard HTML", async t => {
+  const { page, tools, tool, click, countBonds } = await drawing(t);
+  const engine = browser.browserType().name();
+  await page.context().grantPermissions(engine === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"]);
+  await tool("Benzene");
+  await click(240, 210);
+  await click(610, 210);
+  await countBonds(12);
+  const file = tools.getByLabel("File", { exact: true });
+  const copyVector = async (scope, bonds) => {
+    await file.click();
+    await tools.getByLabel(scope, { exact: true }).hover();
+    await tools.getByRole("button", { name: "Vector artwork", exact: true }).click();
+    await page.getByRole("status").getByText("SVG artwork copied", { exact: true }).waitFor();
+    const item = await page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+      const html = await (await item.getType("text/html")).text();
+      const image = new DOMParser().parseFromString(html, "text/html").querySelector("img");
+      return { url: image?.getAttribute("src"), text: await (await item.getType("text/plain")).text() };
+    });
+    assert.equal(item.url, item.text);
+    assert.match(item.url, /^data:image\/svg\+xml;base64,/);
+    const svg = Buffer.from(item.url.split(",")[1], "base64").toString();
+    assert.equal((svg.match(/data-bond=/g) ?? []).length, bonds);
+  };
+  await copyVector("Copy", 12);
+  await tool("Select");
+  await click(240, 210);
+  await copyVector("Copy selection", 6);
+});
+
 test("copy and place selected SVG when the clipboard only exposes text", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const clipboardPermissions = browser.browserType().name() === "webkit"
@@ -37164,7 +37195,7 @@ test("copy and place selected SVG when the clipboard only exposes text", async t
   await page.context().grantPermissions(clipboardPermissions);
   await page.evaluate(() => {
     const supports = ClipboardItem.supports;
-    ClipboardItem.supports = type => type !== "image/svg+xml" && supports.call(ClipboardItem, type);
+    ClipboardItem.supports = type => !["image/svg+xml", "text/html"].includes(type) && supports.call(ClipboardItem, type);
     navigator.clipboard.read = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
   });
 

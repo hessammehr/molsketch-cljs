@@ -498,18 +498,26 @@
                       (-> (write-deferred-text clipboard url)
                           (.then (constantly {:message "SVG link copied for draw.io or molsketch"
                                              :svg-link? true}))))
-          write (if (and (exists? js/ClipboardItem) (.-supports js/ClipboardItem)
-                         (.supports js/ClipboardItem "image/svg+xml"))
-                  (try
-                    ;; Start the write during the click and let the browser
-                    ;; wait for the PNG transcodes. draw.io reads the text URL.
-                    (let [item (js/ClipboardItem.
-                                #js {"image/svg+xml" (.then source #(js/Blob. #js [%] #js {:type "image/svg+xml"}))
-                                     "text/plain" (.then url #(js/Blob. #js [%] #js {:type "text/plain"}))})]
-                      (-> (.write clipboard #js [item])
-                          (.then (constantly {:message "SVG artwork copied"}))
-                          (.catch (fn [_] (copy-link)))))
-                    (catch :default _ (copy-link)))
+          write (if (and (exists? js/ClipboardItem) (.-supports js/ClipboardItem) (.-write clipboard))
+                  (let [svg? (.supports js/ClipboardItem "image/svg+xml")
+                        html? (.supports js/ClipboardItem "text/html")
+                        data #js {"text/plain" (.then url #(js/Blob. #js [%] #js {:type "text/plain"}))}]
+                    (when svg?
+                      (aset data "image/svg+xml"
+                            (.then source #(js/Blob. #js [%] #js {:type "image/svg+xml"}))))
+                    (when html?
+                      ;; PowerPoint imports an SVG embedded in an HTML image.
+                      (aset data "text/html"
+                            (.then url #(js/Blob. #js [(str "<html><body><img src=\"" % "\"></body></html>")]
+                                                  #js {:type "text/html"}))))
+                    (if (or svg? html?)
+                      (try
+                        ;; Start during the click so browsers can defer encoding the artwork.
+                        (-> (.write clipboard #js [(js/ClipboardItem. data)])
+                            (.then (constantly {:message "SVG artwork copied"}))
+                            (.catch (fn [_] (copy-link))))
+                        (catch :default _ (copy-link)))
+                      (copy-link)))
                   (copy-link))]
       (-> (js/Promise.all #js [write export prepared])
           (.then (fn [[result {:keys [warnings]} document]]

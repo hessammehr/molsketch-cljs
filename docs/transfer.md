@@ -2,7 +2,7 @@
 
 ## Save, copy and print
 
-**Save SVG** exports the whole drawing. Use **Save selection as SVG** for selected artwork. The other export formats offer the same scope choices. SVG includes explicit styles and point dimensions. **Copy vector artwork** writes native SVG where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch. If only the link can be copied, the status bar points to the SVG save command for the same scope.
+**Save SVG** exports the whole drawing. Use **Save selection as SVG** for selected artwork. The other export formats offer the same scope choices. SVG includes explicit styles and point dimensions. **Copy vector artwork** offers native SVG where the browser supports it, an embedded SVG in HTML for PowerPoint, and a self-contained SVG URL for draw.io and editable paste back into molsketch. If only the link can be copied, the status bar points to the SVG save command for the same scope.
 
 Downloads keep the name of the opened file with the new format’s extension. **Save selection** adds “selection” to the name. The browser’s autosave keeps the opened name when you reload.
 
@@ -42,7 +42,9 @@ An SVG exported from draw.io with **Include a copy of my diagram** also reopens 
 
 In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Word stores it as an embedded, scalable graphic.
 
-For PowerPoint and DeckCraft, use **File → Copy → Picture**, or **File → Copy selection → Picture** to copy just the selected artwork. Wait for **Picture copied**, then paste onto a slide with **⌘V**. Both apps use the high-resolution transparent PNG from the clipboard. To keep vectors in the deck, insert the saved SVG using **Insert → Picture from File**.
+In PowerPoint for Mac, use **File → Copy → Vector artwork** or **File → Copy selection → Vector artwork**. Wait for **SVG artwork copied**, then paste onto a slide with **⌘V**. PowerPoint keeps the SVG in the saved presentation.
+
+DeckCraft accepts **Copy → Picture** and **Copy selection → Picture** as transparent PNGs. Place the saved SVG with **Insert → Picture from File** for a vector graphic.
 
 For WordCraft, choose **File → Save → EMF**, then **Insert → Pictures** in WordCraft. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
 

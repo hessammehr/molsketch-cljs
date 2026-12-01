@@ -388,7 +388,10 @@
         label (if (= :picture format) "picture" (transfer-format-names format))
         scoped? (and selection? (seq (:selection @app-state)))
         heading (str (if scoped? "Copied selection as " "Copied ") label)
-        request (begin-transfer! session (when (= :picture format) "Copying picture…"))
+        request (begin-transfer! session (case format
+                                           :svg "Copying vector artwork…"
+                                           :picture "Copying picture…"
+                                           nil))
         failed! #(transfer-failed! session base (str "Could not " action ": ") % request)]
     (try
       (let [document (cond
