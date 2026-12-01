@@ -4609,6 +4609,20 @@
                           (events/focus-canvas! @svg-element))}
      (if (and (not= false icons?) glyph) (tool-icons/icon glyph) name)]))
 
+(defn- sync-selection-scroll! [^js panel]
+  (let [viewport (.-clientHeight panel)
+        hidden-scrollbar? (= (.-clientWidth panel) (.-offsetWidth panel))]
+    (when (.toggleAttribute panel "data-scroll-indicator"
+                           (and hidden-scrollbar? (> (.-scrollHeight panel) viewport)))
+      (let [content (.-scrollHeight panel)
+            thumb (max 10 (* viewport (/ viewport content)))
+            travel (max 0 (- viewport thumb))
+            fraction (min 1 (max 0 (/ (.-scrollTop panel) (- content viewport))))
+            offset (* travel fraction)
+            style (.-style panel)]
+        (.setProperty style "--selection-scroll-thumb" (str thumb "px"))
+        (.setProperty style "--selection-scroll-offset" (str offset "px"))))))
+
 (defn- expand-selection-toolbar! [^js menu]
   (let [bar (.closest menu ".selection-toolbar")
         pane (.getBoundingClientRect (.closest bar ".canvas-wrap"))
@@ -4642,7 +4656,8 @@
           desired-top (- (.-top box) (if up? (+ panel-height 2) 0))
           top (max ceiling (min desired-top (- floor (.-offsetHeight bar))))]
       (.setProperty style "--selection-expanded-shift-x" (str shift-x "px"))
-      (.setProperty style "--selection-expanded-shift-y" (str (- top (.-top box)) "px")))))
+      (.setProperty style "--selection-expanded-shift-y" (str (- top (.-top box)) "px"))
+      (sync-selection-scroll! panel))))
 
 (defn- selection-command-section [title controls]
   [:div.selection-command-section {:role "group" :aria-label title}
@@ -4676,15 +4691,18 @@
       :nested? true
       :position! expand-selection-toolbar!
       :focus-scope ".selection-toolbar"
-      :panel {:class "arrange-commands" :on-mouse-down focus-pressed-button!}}
+      :panel {:class "arrange-commands" :on-mouse-down focus-pressed-button!
+              :on-scroll #(sync-selection-scroll! (.-currentTarget %))}}
      (for [[title options] selection-options]
        (when-let [available (seq (filter eligible? options))]
          ^{:key title}
          [selection-command-section title
            (for [[label operation argument shortcut] available
-                 :let [label (if (and (= :ungroup operation) faded?) "Ungroup and remove fade" label)]]
+                 :let [label (if (and (= :ungroup operation) faded?) "Ungroup and remove fade" label)
+                       text (if (= :delete operation) "Delete" label)]]
              ^{:key label}
              [:button {:type "button" :role "menuitem" :tab-index -1
+                       :aria-label (when (not= text label) label)
                        :class (when (= :align-to operation) "reference-alignment-command")
                        :title (if (= :layer operation)
                                 (if (= :front argument)
@@ -4699,7 +4717,7 @@
                                      :flip-branch (begin-branch-preview! session attachment :reflect fixed)
                                      (arrange! session operation argument))
                                    (when-not (:transform-edit @app-state) (events/focus-canvas! @svg-element)))}
-              label])]))
+              text])]))
      (when text-counts
        [selection-command-section "Typography" (selection-menu-actions session (typography-options session text-counts) false)])
      [selection-command-section "View & inspect"

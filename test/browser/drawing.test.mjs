@@ -34555,7 +34555,31 @@ test("fit, duplicate and delete a ring by touch in a short pane", async t => {
   assert.ok(box.x >= area.x && box.x + box.width <= area.x + area.width);
   assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height);
   await assertSelectionOptionsExpandedInPlace(actions, menu);
+  const pane = await menu.evaluate(panel => {
+    const box = panel.getBoundingClientRect();
+    const firstGroup = panel.querySelector("[role=group]");
+    const row = [...firstGroup.querySelectorAll("button")];
+    return {
+      scrollTop: panel.scrollTop,
+      scrollable: panel.scrollHeight > panel.clientHeight,
+      rail: panel.offsetWidth > panel.clientWidth ||
+        (panel.hasAttribute("data-scroll-indicator") && getComputedStyle(panel).backgroundImage !== "none"),
+      headingVisible: firstGroup.getBoundingClientRect().top >= box.top,
+      rowVisible: row.every(button => {
+        const item = button.getBoundingClientRect();
+        return item.top >= box.top && item.bottom <= box.bottom;
+      }),
+    };
+  });
+  assert.equal(pane.scrollTop, 0, "opening options starts at the first section");
+  assert.ok(pane.scrollable && pane.rail > 0, "more options have a visible scroll rail");
+  assert.ok(pane.headingVisible && pane.rowVisible, "Edit, Duplicate and Delete fit on opening");
   await screenshot(page, "arrange-short-pane.png");
+  await page.keyboard.press("End");
+  await page.waitForFunction(panel => panel.scrollTop > 0 && (!panel.hasAttribute("data-scroll-indicator") ||
+    Number.parseFloat(panel.style.getPropertyValue("--selection-scroll-offset")) > 0), await menu.elementHandle());
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
   const original = await lineGeometry(canvas);
   await chooseArrangement(page, "Fit selection", "tap");
   assert.deepEqual(await lineGeometry(canvas), original);
@@ -34653,8 +34677,17 @@ test("browse arrangement commands before applying them explicitly", async t => {
   assert.equal(await menu.isVisible(), false);
   assert.deepEqual(await lineGeometry(canvas), original);
   await open();
+  assert.ok(await menu.evaluate(panel => panel.offsetWidth > panel.clientWidth ||
+    getComputedStyle(panel).backgroundImage !== "none"), "a visible scroll rail shows that the menu has more sections");
+  const view = await canvasMatrix(canvas);
+  const clip = await menu.boundingBox();
+  await page.mouse.move(clip.x + clip.width / 2, clip.y + clip.height / 2);
+  await page.mouse.wheel(0, 112);
+  await page.waitForFunction(element => element.scrollTop > 0, await menu.elementHandle());
+  assert.deepEqual(await canvasMatrix(canvas), view, "the menu scroll leaves the drawing in place");
   await page.keyboard.press("End");
   await focusIs(action("Molecular properties…"));
+  await screenshot(page, "arrange-commands-scrolled.png");
   const sections = menu.getByRole("group");
   assert.deepEqual(await sections.evaluateAll(groups => groups.map(group => group.getAttribute("aria-label"))),
     ["Edit", "Transform", "Grouping", "Alignment", "Spacing", "View & inspect"]);
@@ -34693,6 +34726,7 @@ test("browse arrangement commands before applying them explicitly", async t => {
   assert.deepEqual((await save("cdx")).buffer, before);
 
   await open();
+  assert.equal(await menu.evaluate(panel => panel.scrollTop), 0, "the Edit heading is visible on reopening");
   await page.keyboard.press("Tab");
   await menu.waitFor({ state: "hidden" });
   const layer = canvas.locator("[data-canvas-layer]");

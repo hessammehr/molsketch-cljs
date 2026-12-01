@@ -57,8 +57,8 @@
 :where(.molsketch-editor) .file-submenu > summary::after { content: ''; width: 6px; height: 6px; margin-inline-end: 3px; border: solid currentColor; border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
 :where(.molsketch-editor) .file-submenu[open] > summary { position: sticky; top: 0; z-index: 1; background: #e6ede8; }
 :where(.molsketch-editor) .file-submenu[open] > summary::after { transform: rotate(135deg); }
-:where(.molsketch-editor) .arrange-command-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; }
-:where(.molsketch-editor) .arrange-command-group + .arrange-command-group { margin-top: 3px; padding-top: 3px; border-top: 1px solid #dce2de; }
+:where(.molsketch-editor) .arrange-command-group { display: flex; flex-wrap: wrap; gap: 2px; }
+:where(.molsketch-editor) .arrange-command-group > button { flex: 0 0 calc((100% - 2px) / 2); min-width: 0; }
 :where(.molsketch-editor) .arrange-commands button { min-height: 28px; padding: 4px 7px; }
 :where(.molsketch-editor) .arrange-commands button:focus-visible { outline-offset: -2px; background: #edf3ef; }
 :where(.molsketch-editor) .file-submenu-actions { display: grid; gap: 2px; margin: 3px 0 4px 10px; padding-inline-start: 6px; border-inline-start: 1px solid #cdd6d2; }
@@ -504,10 +504,28 @@
   margin-top: 2px; padding: 3px 1px; border-top: 1px solid #dce2de; overflow-y: auto;
   overscroll-behavior: contain; pointer-events: auto;
 }
+:where(.molsketch-editor) .selection-arrange-menu .arrange-commands::-webkit-scrollbar { width: 7px; }
+:where(.molsketch-editor) .selection-arrange-menu .arrange-commands::-webkit-scrollbar-track { background: #edf2ee; border-radius: 6px; }
+:where(.molsketch-editor) .selection-arrange-menu .arrange-commands::-webkit-scrollbar-thumb { background: #81988c; border: 1px solid #edf2ee; border-radius: 6px; }
+@supports not selector(::-webkit-scrollbar) {
+  :where(.molsketch-editor) .selection-arrange-menu .arrange-commands { scrollbar-width: thin; scrollbar-color: #81988c #edf2ee; }
+}
+@media (pointer: coarse) {
+  :where(.molsketch-editor) .selection-arrange-menu .arrange-commands { scrollbar-width: none; }
+}
+:where(.molsketch-editor) .selection-arrange-menu .arrange-commands[data-scroll-indicator] {
+  padding-inline-end: 8px;
+  background:
+    linear-gradient(#81988c, #81988c) right 2px top var(--selection-scroll-offset) / 4px var(--selection-scroll-thumb) no-repeat,
+    linear-gradient(#edf2ee, #edf2ee) right 2px top / 4px 100% no-repeat;
+}
+:where(.molsketch-editor[data-short-pane]) .selection-arrange-menu .arrange-commands { padding-block: 1px; }
+:where(.molsketch-editor[data-short-pane]) .selection-arrange-menu .selection-command-heading { padding-block: 0; line-height: 1.1; }
+:where(.molsketch-editor[data-short-pane]) .selection-arrange-menu .arrange-commands button { min-height: 24px; line-height: 16px; padding-block: 2px; }
 :where(.molsketch-editor) .selection-arrange-menu .arrange-commands button {
   text-align: left; white-space: normal; overflow-wrap: anywhere;
 }
-:where(.molsketch-editor) .selection-arrange-menu .reference-alignment-command { grid-column: 1 / -1; }
+:where(.molsketch-editor) .arrange-command-group > .reference-alignment-command { flex-basis: 100%; }
 :where(.molsketch-editor) .selection-toolbar[data-options-up] .selection-arrange-menu .arrange-commands {
   order: -1; margin-block: 0 2px; border-top: 0; border-bottom: 1px solid #dce2de;
 }
