@@ -49755,6 +49755,79 @@ test("keep the fishhook barb flush with its shaft after reshaping", async t => {
   assert.equal(paths.item(0).getAttribute("stroke"), "none");
 });
 
+test("keep the full head joined to a thick shaft on a tight curve", async t => {
+  const { page, canvas, tools, tool, click, drag } = await drawing(t);
+  await tool("Arrow");
+  await drag([330, 320], [360, 320]);
+  await tool("Select");
+  await click(345, 320);
+  const bend = canvas.locator('[data-arrow-handle=":bend"]');
+  const middle = await bend.evaluate(handle => {
+    const p = new DOMPoint(handle.cx.baseVal.value, handle.cy.baseVal.value).matrixTransform(handle.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.move(...middle);
+  await page.mouse.down();
+  await page.mouse.move(middle[0], middle[1] - 15, { steps: 4 });
+  await page.mouse.up();
+  await page.waitForFunction(() => {
+    const bend = document.querySelector('[data-arrow-handle=":bend"]');
+    const tail = document.querySelector('[data-arrow-handle=":from"]');
+    return bend?.cy.baseVal.value < tail?.cy.baseVal.value;
+  });
+
+  const head = canvas.locator('[data-canvas-layer] path[fill="#000000"][stroke-width="0.05"]');
+  const measureJoin = () => head.evaluate(path => {
+    const shaft = path.previousElementSibling;
+    const width = Number(shaft.getAttribute("stroke-width"));
+    const length = shaft.getTotalLength();
+    const a = shaft.getPointAtLength(length - 0.02);
+    const b = shaft.getPointAtLength(length);
+    const span = Math.hypot(b.x - a.x, b.y - a.y);
+    const dx = (b.x - a.x) / span;
+    const dy = (b.y - a.y) / span;
+    const covered = [-0.49, -0.25, 0, 0.25, 0.49].every(fraction =>
+      path.isPointInFill(new DOMPoint(b.x - dy * width * fraction, b.y + dx * width * fraction)));
+    const tip = path.getPointAtLength(0);
+    return { width, covered, tip: [tip.x, tip.y], length };
+  });
+  const original = await measureJoin();
+  const thickShaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width="3"]');
+  await selectionAction(page, "Arrow formatting").click();
+  const editor = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await editor.getByRole("button", { name: "Arrow settings", exact: true }).click();
+  await editor.getByRole("spinbutton", { name: "Line width (pt)", exact: true }).fill("3");
+  await thickShaft.waitFor({ state: "attached" });
+  const preview = await measureJoin();
+  assert.equal(preview.width, 3);
+  assert.equal(preview.covered, true);
+  assert.deepEqual(preview.tip, original.tip);
+  await editor.getByRole("button", { name: "Apply", exact: true }).click();
+  await editor.waitFor({ state: "detached" });
+  await canvas.press("Control+z");
+  await thickShaft.waitFor({ state: "detached" });
+  assert.deepEqual(await measureJoin(), original);
+  await canvas.press("Control+Shift+z");
+  await thickShaft.waitFor({ state: "attached" });
+  assert.deepEqual(await measureJoin(), preview);
+  await screenshot(page, "tight-curve-full-head-join.png");
+
+  const file = tools.getByLabel("File", { exact: true });
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "tight-curve-full-head", format);
+    await file.click();
+    await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+    await head.waitFor({ state: "detached" });
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await head.waitFor();
+    const reopened = await measureJoin();
+    near(reopened.width, 3, 0.001);
+    assert.equal(reopened.covered, true);
+    near(reopened.length, preview.length, 0.004);
+  }
+});
+
 test("reopen a long shallow bend from CDX and CDXML", async t => {
   const { page, canvas, tools, tool, drag } = await drawing(t);
   await tool("Arrow");
@@ -58667,10 +58740,14 @@ test("shorten, reverse the span, and retarget a curved arrow by its head", async
   near(shortened.rise, original.rise, 1e-4);
   assert.ok(await length() < 30);
   await page.mouse.move(...await point([320, 221]), { steps: 10 });
+  await page.waitForFunction(() => {
+    const tail = document.querySelector('[data-arrow-handle=":from"]');
+    const head = document.querySelector('[data-arrow-handle=":to"]');
+    return head.cx.baseVal.value < tail.cx.baseVal.value;
+  });
   const crossed = await shape();
   assert.deepEqual(crossed.tail, original.tail);
   near(crossed.rise, original.rise, 1e-4);
-  assert.ok(crossed.head[0] < crossed.tail[0]);
   assert.ok(await length() < 30);
   await page.mouse.move(...await screen("from"), { steps: 5 });
   await page.mouse.up();

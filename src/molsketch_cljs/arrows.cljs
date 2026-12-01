@@ -375,17 +375,51 @@
         [(if tail? (curves/reverse-path shaft) shaft) (assoc head :contour contour :joined? true)])
       [path head])))
 
-(defn- fit-half-heads [{:keys [shafts heads] :as layout} style ends]
+(def ^:private solid-head-stroke 0.05)
+
+(defn- extend-full-head-shaft [path contour width tail?]
+  (let [shaft (if tail? (curves/reverse-path path) path)]
+    (when-let [last-segment (peek shaft)]
+      (let [cap (peek last-segment)
+            along (v/normalize (curves/direction last-segment 1) 1)
+            across (normal along)
+            local (fn [point]
+                    (let [offset (v/displacement cap point)]
+                      [(v/inner-product along offset) (v/inner-product across offset)]))
+            half (/ width 2)
+            strip [js/Number.NEGATIVE_INFINITY (- half) js/Number.POSITIVE_INFINITY half]
+            depths (fn [points]
+                     (for [[a b] (partition 2 1 (map local points))
+                           t (v/segment-box-interval a b strip)]
+                       (first (curves/interpolate a b t))))
+            [leading back-left back-right trailing] contour
+            rear (reduce max 0 (depths (curves/samples [back-left back-right])))
+            front (reduce min js/Infinity (depths [(first leading) (peek leading)]))
+            front (reduce min front (depths [(first trailing) (peek trailing)]))
+            reach (+ rear (/ solid-head-stroke 2))]
+        ;; Cover the full cap where the rear curve cuts across its stroke.
+        ;; Keep the native contour and extend along the existing end tangent.
+        (when (and (> rear (/ solid-head-stroke 2)) (< reach front))
+          (let [joined (conj shaft (curves/line cap (v/translate cap (v/scale along reach))))]
+            (if tail? (curves/reverse-path joined) joined)))))))
+
+(defn- fit-solid-heads [{:keys [shafts heads] :as layout} style ends fit-full?]
   (let [{:keys [line-type path]} (first shafts)
         ends (remove #(= :none (first %)) ends)]
-    (if (and (#{:solid :bold} line-type) (some #{:half-left :half-right} (map first ends)))
+    (if (and (#{:solid :bold} line-type) (seq heads))
       (let [width (if (= :bold line-type) (:bold-width style) (:line-width style))
-            [joined heads] (reduce (fn [[shaft heads] [[shape tail?] head]]
-                                     (let [[shaft head] (if (and (= :solid (:type head)) (#{:half-left :half-right} shape))
-                                                          (fit-half-head-join shaft head width tail?)
-                                                          [shaft head])]
-                                       [shaft (conj heads head)])) [path []] (map vector ends heads))]
-        (-> layout (assoc-in [:shafts 0 :path] joined) (assoc :heads heads)))
+            [joined heads full-join?]
+            (reduce (fn [[shaft heads full-join?] [[shape tail?] {:keys [type contour] :as head}]]
+                      (if (= :solid type)
+                        (if (= :full shape)
+                          (let [extension (when fit-full? (extend-full-head-shaft shaft contour width tail?))]
+                            [(or extension shaft) (conj heads head) (or full-join? (some? extension))])
+                          (let [[shaft head] (fit-half-head-join shaft head width tail?)]
+                            [shaft (conj heads head) full-join?]))
+                        [shaft (conj heads head) full-join?]))
+                    [path [] false] (map vector ends heads))]
+        (cond-> (-> layout (assoc-in [:shafts 0 :path] joined) (assoc :heads heads))
+          full-join? (assoc :fitted-full-head? true)))
       layout)))
 
 (defn single-layout [object style]
@@ -393,7 +427,7 @@
                    (when (:outer-controls object) (legacy-curve-layout object style))
                    (spline-layout object style))]
     (if (:outer-controls object) layout
-      (fit-half-heads layout style [[(head-shape object) false] [(tail-shape object) true]]))))
+      (fit-solid-heads layout style [[(head-shape object) false] [(tail-shape object) true]] (:arc object)))))
 
 (defn shaft-spacing [object style]
   (:shaft-spacing object (if (= :retrosynthetic (:arrow-type object))
@@ -626,7 +660,7 @@
     (if (native-straight-barbs? object)
       (native-barb-layout object style spacing ratio)
       (let [[a b] (if (or (:arc object) (:control object) (seq (:beziers object)))
-                    (mapv #(fit-half-heads %1 style [[%2 false]])
+                    (mapv #(fit-solid-heads %1 style [[%2 false]] false)
                           (or (circular-equilibrium object style spacing ratio)
                               (curved-equilibrium object style spacing ratio))
                           [(head-shape object) (tail-shape object)])
@@ -854,7 +888,7 @@
               :let [outline? (#{:hollow :open} type)]]
           {:key (str "h" i) :path contour :closed? true
            :attrs (cond-> (assoc attrs :fill (case type :hollow "white" :open "none" (:color style))
-                                      :stroke-width (if outline? outline-width 0.05))
+                                      :stroke-width (if outline? outline-width solid-head-stroke))
                     (and (or joined? (:outer-controls object)) (not outline?)) (assoc :stroke "none"))})))
      (for [[i path] (map-indexed vector decoration)]
        {:key (str "d" i) :path path

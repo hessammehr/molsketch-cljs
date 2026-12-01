@@ -502,6 +502,25 @@
     (is (= (count straight) (count bent)))
     (is (every? #(<= 0.87 % 1.16) (map / bent straight)) (str type " at " span " pt and " angle "°: " bent))))
 
+(deftest full-heads-cover-curved-shaft-caps
+  (doseq [[type span] (concat (map #(vector :normal %) [12 20 34]) [[:both 20] [:both 34]])
+          rise [-1 -0.5 -0.25 0.25 0.5 1]
+          width [(:line-width m/reference-style) 2 3]
+          :let [from [0 0] to [span 0] bend [(/ span 2) (* span rise)]
+                style (assoc (arrows/head-style m/reference-style) :line-width width)
+                object (assoc (editor/arrow-draft type from to) :arc (arrows/arc-through from bend to))
+                {:keys [heads shafts]} (arrows/layout object style)
+                shaft (:path (first shafts))]
+          [head path] (map vector heads [shaft (curves/reverse-path shaft)])
+          :let [edges (partition 2 1 (curves/samples (:contour head)))
+                cap (peek (peek path))
+                across (arrows/normal (v/normalize (curves/direction (peek path) 1) width))]
+          fraction [-0.49 -0.25 0 0.25 0.49]
+          :let [point (v/translate cap (v/scale across fraction))]]
+    (is (or (v/inside-polygon? edges point)
+            (some (fn [[a b]] (<= (v/distance-line-section a b point) 0.026)) edges))
+        (str type " " span "pt, rise " rise ", width " width ", shaft fraction " fraction))))
+
 (deftest single-barbs-meet-the-painted-edge-of-the-shaft
   (doseq [shape [:half-left :half-right]
           bend [nil [63 114] [63 170]]
@@ -1818,6 +1837,27 @@
     (is (= native-head-count head-count) (str comparison))
     (is (< shaft shaft-tolerance) (str comparison))
     (is (every? #(< % head-tolerance) heads) (str comparison))))
+
+(deftest a-fitted-full-head-retains-its-join-on-native-resave
+  (let [file "test/fixtures/native/tight-full-head"
+        style (assoc (arrows/head-style m/reference-style) :line-width 3)
+        arrow (assoc (editor/arrow-draft :normal [112 108] [124 108])
+                     :arc {:center [118 108] :major [124 108] :minor [118 114] :angle -180})
+        expected (vec (arrows/painted-paths arrow style))
+        native-xml (cdxml/read (fs/readFileSync (str file ".cdxml") "utf8"))
+        native-cdx (-> (fs/readFileSync (str file ".cdx")) cdx/read chemdraw/read)]
+    (is (= [3 4] (mapv count expected)))
+    (doseq [[document tolerance] [[native-xml 0.007] [native-cdx 0.0001]]]
+      (let [[restored] (vals (:objects document))
+            shapes (filter #(= 0x8008 (:tag %)) (source/objects (get-in document [:cdx-source :tree])))
+            painted (mapv arrow-curves/unpacked-path shapes)]
+        (is (= 1 (count (:objects document))))
+        (is (= [3 4] (mapv count painted)))
+        (is (every? #(< % tolerance) (map path-difference expected painted)))
+        (is (= -180 (get-in restored [:arc :angle])))
+        (is (< (abs (- 3 (get-in restored [:style :line-width]))) tolerance))
+        (is (every? #(< % tolerance)
+                    (map path-difference expected (arrows/painted-paths restored (drawing/style document restored)))))))))
 
 (deftest independent-native-arc-shafts-and-heads
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/arc-controls.cdxml" "utf8"))

@@ -1552,6 +1552,9 @@
            ;; added. Otherwise it reads as a legacy Molsketch dashed line.
            (and (= :none (:arrow-type arrow)) (:dash-starts arrow) (:free-reaction-arrow? arrow)))))
 
+(defn- fitted-arc-head? [document arrow]
+  (and (:arc arrow) (:fitted-full-head? (arrows/layout arrow (drawing/style document arrow)))))
+
 (defn- transferable-arrow-curves [document]
   (let [{:keys [baseline tree]} (:cdx-source document)]
     (into {} (filter (fn [[id arrow]]
@@ -1564,6 +1567,7 @@
                             (and pair? (:reflected-shafts? arrow))
                             (and (or (arrow-curves/custom-bezier? arrow) (arrow-curves/curved-retrosynthetic? arrow)
                                      (dash-phase-needs-curves? arrow)
+                                     (fitted-arc-head? document arrow)
                                      (and pair? (or (nil? (:arc arrow))
                                                     (arrows/custom-equilibrium-heads? arrow)
                                                     (not= 1 (:equilibrium-ratio arrow 1))
@@ -1586,6 +1590,8 @@
       (conj "Bézier arrows with custom artwork open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
       (some arrow-curves/curved-retrosynthetic? curved)
       (conj "Curved retrosynthesis arrows open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
+      (some #(fitted-arc-head? document %) curved)
+      (conj "Curved arrows with fitted shaft joins open in ChemDraw as editable curve groups. Molsketch restores their arrow controls.")
       (some dash-phase-needs-curves? curved)
       (conj "Some dashed arrows open in ChemDraw as editable curve groups to keep the original dash positions.")
       (seq pairs)
