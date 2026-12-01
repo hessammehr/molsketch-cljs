@@ -46,6 +46,25 @@
     (is (= selected (get-in draft [:alignment :selection])))
     (is (= #{[:nodes 3] [:objects caption]} (get-in draft [:alignment :text-items])))))
 
+(deftest zooming-out-from-a-page-fit-uses-the-drawing-and-pane-size
+  (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [1800 1200]}})
+        size [220 90]
+        view (e/fitted-view (arrange/bounds document nil) size)
+        state (assoc (e/create document) :size size :view view)
+        offset [76 38]
+        anchor (e/view-point view offset)
+        smaller (e/zoomed-view state anchor 0.8)
+        limit (e/zoomed-view state anchor 0.001)
+        below-limit (update view :zoom / 8)
+        blank (e/create m/blank)]
+    (is (< (:zoom view) 0.2))
+    (is (= (* 0.8 (:zoom view)) (:zoom smaller)))
+    (is (< (v/distance anchor (e/view-point smaller offset)) 1e-10))
+    (is (= (/ (:zoom view) 4) (:zoom limit)))
+    (is (= limit (e/zoomed-view (assoc state :view limit) anchor 0.8)))
+    (is (= below-limit (e/zoomed-view (assoc state :view below-limit) anchor 0.8)))
+    (is (= 0.2 (:zoom (e/zoomed-view blank anchor 0.001))))))
+
 (deftest the-finger-left-after-a-pinch-continues-panning
   (let [initial (assoc (e/create ethanol) :tool :element :element-tool :N :selection #{[:nodes 1]})
         two-fingers (-> initial (touch/press 4 [100 120] {}) (touch/press 6 [240 120] {}))
@@ -1600,7 +1619,7 @@
         hovering (e/pointer-move initial [10 10] {})
         changed (e/change-view hovering {:x 60 :y 0 :zoom 2.5} (:size initial))
         anchor (e/pointer-position changed)
-        zoomed (e/change-view changed (e/zoomed-view (:view changed) anchor 2) (:size changed))
+        zoomed (e/change-view changed (e/zoomed-view changed anchor 2) (:size changed))
         away (-> zoomed e/pointer-leave (e/change-view (:view initial) (:size initial)))]
     (is (= [:bonds 5] (:hover hovering)))
     (is (= [:bonds 6] (:hover changed) (:hover zoomed)))

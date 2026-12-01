@@ -108,11 +108,6 @@
 (defn- view-bookmark [state]
   {:center (view-center state) :zoom (get-in state [:view :zoom])})
 
-(defn zoomed-view [{:keys [x y zoom]} [px py] factor]
-  (let [next-zoom (max 0.2 (min 20 (* zoom factor)))
-        ratio (/ zoom next-zoom)]
-    {:zoom next-zoom :x (+ px (* (- x px) ratio)) :y (+ py (* (- y py) ratio))}))
-
 (defn track-pointer [{:keys [view pointer-offset ring-preview-paused? arrow-preview-paused? bond-preview-paused] :as state}
                      point modifiers]
   (let [{:keys [x y zoom]} view
@@ -143,6 +138,21 @@
       (get-in state [:alternative-edit :preview :document])
       (get-in state [:reaction-extension :preview :document])
       (get-in state [:gesture :preview]) (get-in state [:nudge :preview]) (get-in state [:history :present])))
+
+(defn zoomed-view [{:keys [view size] :as state} [px py] factor]
+  (if (= 1 factor)
+    view
+    (let [{:keys [x y zoom]} view
+          requested (* zoom factor)
+          ;; Leave room to zoom out even when a large drawing fits below the usual minimum.
+          fitted (when (< requested 0.2)
+                   (:zoom (fitted-view (arrange/bounds (document state) nil) size)))
+          minimum (if fitted (min 0.2 (/ fitted 4)) 0.2)
+          next-zoom (min (max 20 zoom) (max (min minimum zoom) requested))
+          ratio (/ zoom next-zoom)]
+      (if (= zoom next-zoom)
+        view
+        {:zoom next-zoom :x (+ px (* (- x px) ratio)) :y (+ py (* (- y py) ratio))}))))
 
 (defn drawing-colour [state]
   (or (:drawing-colour state) (:color (drawing/style (document state) {}))))

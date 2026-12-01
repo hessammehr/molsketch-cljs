@@ -263,10 +263,10 @@
 
 (defn zoom-at! [{:keys [app-state]} position factor & [modifiers]]
   (swap! app-state
-         (fn [{:keys [view size] :as state}]
+         (fn [{:keys [size] :as state}]
            (let [state (if position (editor/track-pointer state position modifiers) state)
                  anchor (or position (editor/pointer-position state) (editor/view-center state))]
-             (editor/change-view state (editor/zoomed-view view anchor factor) size)))))
+             (editor/change-view state (editor/zoomed-view state anchor factor) size)))))
 
 (defn drawing-modifiers [event]
   {:shift (.-shiftKey event) :alt (.-altKey event) :align (or (.-metaKey event) (.-ctrlKey event))})

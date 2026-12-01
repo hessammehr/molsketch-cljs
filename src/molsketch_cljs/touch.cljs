@@ -9,11 +9,11 @@
   (let [[a b] (vals points)]
     (if b [(v/scale (v/translate a b) 0.5) (v/distance a b)] [a 0])))
 
-(defn- moved-view [view previous current]
+(defn- moved-view [{:keys [view] :as state} previous current]
   (let [[from old-gap] (contact-span previous)
         [to gap] (contact-span current)
         factor (if (and (> old-gap 1) (> gap 1)) (/ gap old-gap) 1)
-        zoomed (editor/zoomed-view view (editor/view-point view from) factor)
+        zoomed (editor/zoomed-view state (editor/view-point view from) factor)
         [dx dy] (v/scale (v/displacement to from) (/ 1 (:zoom zoomed)))]
     (-> zoomed (update :x + dx) (update :y + dy))))
 
@@ -62,7 +62,7 @@
       (let [current (assoc points id point)
             state (assoc-in state [:touch :points] current)]
         (case mode
-          :navigate (assoc state :view (moved-view (:view state) points current))
+          :navigate (assoc state :view (moved-view state points current))
           :drawing (if (:gesture state) (move-finger state point modifiers samples) state)
           ;; Dismiss the cleanup comparison on release, leaving time for a pinch to take over.
           :pending (if (and (or (get-in touch [:modifiers :pan])

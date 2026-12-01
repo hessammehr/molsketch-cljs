@@ -399,6 +399,51 @@ test("keep every action on a mixed selection reachable without scrolling the too
   await page.getByRole("status").getByText("Opened " + saved.name, { exact: false }).waitFor();
 });
 
+test("zoom out and pan after fitting an imported specimen in a short pane", async t => {
+  const { page, canvas, tools, point, countBonds } = await drawing(t, { viewport: { width: 220, height: 180 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const source = resolve(import.meta.dirname, "../fixtures/native/specimen-resaved.cdxml");
+  const fit = page.getByRole("button", { name: "Fit drawing in canvas", exact: true });
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(source);
+  await page.getByRole("status").getByText(/Opened specimen-resaved.cdxml/).waitFor();
+  await countBonds(121);
+  const before = (await saveChainFixture(page, tools, "fitted-specimen-before-navigation", "cdx")).buffer;
+  await fit.click();
+  const initial = await canvasMatrix(canvas);
+  assert.ok(initial[0] < 0.2, `the specimen fits below the old zoom limit: ${initial[0]}`);
+  const anchor = await point([77, 53]);
+  const paintedView = async () => {
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+    return canvasMatrix(canvas);
+  };
+  const checkZoom = (from, to, ratio) => {
+    near(to[0], from[0] * ratio, 0.0001);
+    near(to[4], anchor[0] + ratio * (from[4] - anchor[0]), 0.2);
+    near(to[5], anchor[1] + ratio * (from[5] - anchor[1]), 0.2);
+  };
+  await page.mouse.move(...anchor);
+  await wheelZoom(page, 223);
+  const wheeled = await paintedView();
+  checkZoom(initial, wheeled, Math.exp(-0.223));
+  await canvas.press("ControlOrMeta+-");
+  const smaller = await paintedView();
+  checkZoom(wheeled, smaller, 0.8);
+  await canvas.press("ControlOrMeta+=");
+  checkZoom(smaller, await paintedView(), 1.25);
+  await page.mouse.wheel(14, 18);
+  const panned = await paintedView();
+  near(panned[0], wheeled[0], 0.0001);
+  near(panned[4], wheeled[4] - 14, 0.2);
+  near(panned[5], wheeled[5] - 18, 0.2);
+
+  await fit.click();
+  assert.deepEqual(await canvasMatrix(canvas), initial);
+  await countBonds(121);
+  assert.deepEqual((await saveChainFixture(page, tools, "fitted-specimen-after-navigation", "cdx")).buffer, before);
+  await screenshot(page, "specimen-restored-after-low-zoom.png");
+});
+
 test("fit a narrow molecule beside the toolbar in a shallow pane at the original zoom", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 280, height: 184 } });
   await tools.getByLabel("File", { exact: true }).click();
