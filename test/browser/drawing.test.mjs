@@ -32706,6 +32706,28 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await tools.getByRole("button", { name: "Undo", exact: true }).click();
   await brackets.nth(3).waitFor();
 
+  await pickInterior(0, 1);
+  await clickSvgGlyph(page, canvas.getByText("n", { exact: true }), { shift: true });
+  await selectionAction(page, "Atom label").waitFor();
+  await selectionAction(page, "Edit repeat unit").waitFor();
+  const removeBrackets = selectionAction(page, "Remove repeat unit");
+  await removeBrackets.waitFor();
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await page.keyboard.up("Shift");
+  await removeBrackets.waitFor({ state: "detached" });
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await page.keyboard.up("Shift");
+  await removeBrackets.click();
+  await page.getByRole("status").getByText("Repeat unit removed", { exact: true }).waitFor();
+  assert.equal(await brackets.count(), 2);
+  await canvas.getByText("m", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), chemistryBeforeRemoval);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await brackets.nth(3).waitFor();
+
   const labelBox = await canvas.getByText("m", { exact: true }).evaluate(el => {
     const { x, y, width, height } = el.closest("text").getBBox();
     return { left: x, top: y, right: x + width, bottom: y + height };

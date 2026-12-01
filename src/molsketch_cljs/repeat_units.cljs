@@ -34,6 +34,18 @@
       (throw (ex-info "Select a single repeat unit" {})))
     (some->> (first peers) seq (sort) (mapv (:objects document)))))
 
+(defn removable-selection? [document selection]
+  (when-let [[_ mark] (first (selected-marks document selection))]
+    (let [atoms (inside-atoms mark)
+          peers (:bracket-peers mark)]
+      (and (every? atoms (m/selection-nodes document selection))
+           (every? (fn [[kind id]]
+                     (case kind
+                       (:nodes :bonds) true
+                       :objects (peers id)
+                       false))
+                   selection)))))
+
 (defn remove-unit [document selection]
   (if-let [mark (first (selected-unit document selection))]
     (m/delete-selection document (into #{} (map #(vector :objects %)) (:bracket-peers mark)))
