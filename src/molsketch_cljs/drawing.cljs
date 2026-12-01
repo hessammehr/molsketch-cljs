@@ -2252,6 +2252,34 @@
 (defn atom-number-layouts [document] (:number (atom-note-layouts document)))
 (defn atom-query-layouts [document] (:query (atom-note-layouts document)))
 
+(defn- run-ink-colours [runs colour]
+  (keep (fn [run] (when-not (str/blank? (:text run)) (or (:color run) colour))) runs))
+
+(defn selection-ink-colours [document items]
+  (let [bonds (into #{} (keep (fn [[kind id]] (when (= kind :bonds) id))) items)
+        stereo (delay (stereo-label-layouts document))
+        notes (delay (atom-note-layouts document))
+        colours (mapcat (fn [[kind id :as item]]
+                          (let [entity (get-in document item)
+                                colour (:color (style document entity))]
+                            (case kind
+                              :nodes (concat (run-ink-colours (atom-runs document id) colour)
+                                             (run-ink-colours (get-in @stereo [id :runs]) colour)
+                                             (when (or (get-in @notes [:number id]) (get-in @notes [:query id]))
+                                               [colour]))
+                              :bonds (when-not (:hidden? entity) [colour])
+                              :objects (if (= :text (:kind entity))
+                                         (run-ink-colours (captions/runs entity) colour)
+                                         [colour])
+                              nil))) items)
+        ;; Colour changes a delocalisation circle only with the whole system.
+        circles (when (seq bonds)
+                  (for [[ring [tag attrs & children]] (:aromatic (bond-layout document))
+                        :when (every? bonds ring)
+                        stroke (if (= tag :circle) [(:stroke attrs)] (map #(get-in % [1 :stroke]) children))]
+                    stroke))]
+    (into #{} (map str/upper-case) (concat colours circles))))
+
 (defn- paint-position [layers bands [kind id :as item]]
   (if (= :ring-fills kind) [0 (or id js/Infinity) 0]
     (m/paint-position layers bands item)))

@@ -4114,9 +4114,9 @@
          (when error [:small.atom-error {:role "alert"} error])])]]))
 
 (defn colour-menu [{:keys [svg-element]}
-                   {:keys [label trigger class colours current recent clear? scope apply! preview! panel-style position!]}]
+                   {:keys [label trigger class colours current mixed? recent clear? scope apply! preview! panel-style position!]}]
   (r/with-let [draft (r/atom nil)]
-    (let [value (or @draft (when (ring-fills/colour? current) current) recent (first colours))
+    (let [value (or @draft (when-not mixed? (or (when (ring-fills/colour? current) current) recent (first colours))) "")
           hex (ring-fills/hex-colour value)
           swatches (distinct (cond-> (vec colours)
                                (ring-fills/colour? current) (conj current)
@@ -4169,7 +4169,8 @@
                   :on-change #(change! (.-value (.-currentTarget %)))
                   :on-key-down #(when (= "Enter" (.-key %)) (submit! %))}]
          [:button {:type "submit" :disabled (nil? hex)} "Apply"]]]
-       {:aria-label label :title label
+       {:aria-label label :aria-description (when mixed? "Mixed colours")
+        :title (if mixed? (str label " · Mixed colours") label)
         :on-click (when position!
                     (fn [event]
                       (.preventDefault event)
@@ -4304,25 +4305,32 @@
         (.removeProperty style (name key))))))
 
 (defn- selection-colour-menu [{:keys [app-state] :as session} state document items partial? layout compact?]
-  (let [selected (:selection state)
-        palette (artwork-colours document)
-        foreground (first palette)
-        colours (into #{} (map #(str/upper-case (or (get-in document (into % [:style :color])) foreground))) items)
-        current (when (= 1 (count colours)) (first colours))
-        chip (colour-chip (or current foreground) (when (> (count colours) 1) "mixed-colour"))
-        width (if compact? 100 224)
-        height (if (and compact? partial?) 189 173)]
-    [colour-menu session {:label "Selection colour"
-                          :class (cond-> "selection-colour-menu" partial? (str " ink-colour-menu"))
-                          :scope (if partial? "Drawing ink" "Selected artwork")
-                          :trigger [:<> chip [:span.selection-action-label "Colour"]]
-                          :colours palette :current current :panel-style (layout width height compact?)
-                          :position! (partial position-selection-popup! layout width height compact? nil)
-                          :preview! #(preview-selection-colour! session %)
-                          :recent (:custom-drawing-colour state)
-                          :apply! (fn [colour custom?]
-                                    (swap! app-state #(-> % (apply-selection-colour selected colour)
-                                                          (remember-colour colour custom?))))}]))
+  (r/with-let [cache (volatile! nil)]
+    (let [[prior previous colours] @cache
+          colours (if (and (identical? prior document) (= previous items))
+                    colours
+                    (let [colours (drawing/selection-ink-colours document items)]
+                      (vreset! cache [document items colours])
+                      colours))
+          selected (:selection state)
+          palette (artwork-colours document)
+          current (when (= 1 (count colours)) (first colours))
+          mixed? (> (count colours) 1)
+          chip (colour-chip (or current (first palette)) (when mixed? "mixed-colour"))
+          width (if compact? 100 224)
+          height (if (and compact? partial?) 189 173)]
+      [colour-menu session {:label "Selection colour"
+                            :class (cond-> "selection-colour-menu" partial? (str " ink-colour-menu"))
+                            :scope (if partial? "Drawing ink" "Selected artwork")
+                            :trigger [:<> chip [:span.selection-action-label "Colour"]]
+                            :colours palette :current current :mixed? mixed?
+                            :panel-style (layout width height compact?)
+                            :position! (partial position-selection-popup! layout width height compact? nil)
+                            :preview! #(preview-selection-colour! session %)
+                            :recent (:custom-drawing-colour state)
+                            :apply! (fn [colour custom?]
+                                      (swap! app-state #(-> % (apply-selection-colour selected colour)
+                                                            (remember-colour colour custom?))))}])))
 
 (defn ring-fill-tool [{:keys [app-state] :as session} state]
   (let [current (editor/ring-fill-colour state)

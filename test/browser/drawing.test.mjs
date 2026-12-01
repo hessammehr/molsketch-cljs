@@ -1207,6 +1207,18 @@ async function openSelectionColours(page) {
   return openColours(actions, "Selection colour");
 }
 
+async function openMixedSelectionColours(page) {
+  const trigger = page.locator('summary[aria-label="Selection colour"]');
+  await trigger.locator(".mixed-colour").waitFor();
+  assert.equal(await trigger.getAttribute("aria-description"), "Mixed colours");
+  const palette = await openSelectionColours(page);
+  await palette.waitFor();
+  assert.equal(await palette.locator('button[aria-pressed="true"]').count(), 0);
+  assert.equal(await palette.getByRole("textbox", { name: "Hex colour", exact: true }).inputValue(), "");
+  assert.ok(await palette.getByRole("button", { name: "Apply", exact: true }).isDisabled());
+  return palette;
+}
+
 async function openSimilarSelection(page, tools, action = "click") {
   await tools.getByLabel("Tools", { exact: true })[action]();
   await tools.getByRole("button", { name: "Select similar…", exact: true })[action]();
@@ -17028,6 +17040,55 @@ test("style a selected range in a linked caption and preserve it on reopen", asy
     "the teal underline is an independent filled vector shape");
   assert.ok(emf.some(({kind, bytes}) => kind === 84 &&
     bytes.toString("utf16le", bytes.readUInt32LE(48), bytes.readUInt32LE(48) + 8) === "Heat"));
+
+  await tool("Select");
+  await clickSvgGlyph(page, caption.locator("tspan").first());
+  const captionPalette = await openMixedSelectionColours(page);
+  await captionPalette.getByRole("textbox", { name: "Hex colour", exact: true }).press("Escape");
+  await captionPalette.waitFor({ state: "hidden" });
+  await canvas.press("ControlOrMeta+a");
+  const geometry = await lineGeometry(canvas);
+  const typography = () => caption.locator("tspan").evaluateAll(runs => runs.map(run =>
+    ["font-family", "font-size", "font-style", "font-weight", "text-decoration"].map(attr => run.getAttribute(attr))));
+  const originalTypography = await typography();
+  const palette = await openMixedSelectionColours(page);
+  await screenshot(page, "mixed-caption-colour-selection.png");
+  const green = "#21773F";
+  const swatch = palette.getByRole("button", { name: green, exact: true });
+  const greenText = caption.locator(`tspan[fill="${green}" i]`).first();
+  const greenBond = canvas.locator(`[data-bond] line[stroke="${green}" i]`).first();
+  await swatch.focus();
+  await greenText.waitFor();
+  await greenBond.waitFor();
+  assert.deepEqual(await typography(), originalTypography);
+  await swatch.press("Escape");
+  await greenText.waitFor({ state: "detached" });
+  await checkTypography();
+
+  const apply = await openMixedSelectionColours(page);
+  await apply.getByRole("button", { name: green, exact: true }).click();
+  await greenText.waitFor();
+  await greenBond.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await canvas.press("ControlOrMeta+z");
+  await greenText.waitFor({ state: "detached" });
+  await checkTypography();
+  await canvas.press("ControlOrMeta+Shift+z");
+  await greenText.waitFor();
+  const uniformPalette = await openSelectionColours(page);
+  await uniformPalette.locator(`button[aria-label="${green}"][aria-pressed="true"]`).waitFor();
+  await uniformPalette.getByRole("textbox", { name: "Hex colour", exact: true }).press("Escape");
+  await uniformPalette.waitFor({ state: "hidden" });
+  const coloured = await saveChainFixture(page, tools, "recoloured-styled-caption", "cdx");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(coloured);
+  await page.getByRole("status").getByText(`Opened ${coloured.name}`, { exact: false }).waitFor();
+  await countBonds(12);
+  await greenBond.waitFor();
+  await greenText.waitFor();
+  assert.deepEqual(await typography(), originalTypography);
+  assert.equal((await saveChainFixture(page, tools, "recoloured-styled-caption", "smiles")).buffer.toString().trim(),
+    "C1CCCCC1>>c1ccccc1");
 });
 
 test("drop formula text at the pointer inside a linked reaction caption", async t => {
@@ -44521,6 +44582,15 @@ test("colour each fused aromatic circle without recolouring its bonds", async t 
   await canvas.press("ControlOrMeta+Shift+z");
   await waitColours(red, blue);
 
+  await canvas.press("ControlOrMeta+a");
+  const palette = await openMixedSelectionColours(page);
+  const redSwatch = palette.getByRole("button", { name: red, exact: true });
+  await redSwatch.focus();
+  await waitColours(red, red);
+  await redSwatch.press("Escape");
+  await waitColours(red, blue);
+  await canvas.press("Escape");
+
   await begin(0);
   await toggle.click();
   await inherit.click();
@@ -51735,6 +51805,7 @@ test("edit a styled imported atom label without losing its runs or element", asy
   const input = await begin();
   assert.equal(await input.inputValue(), "Probe2-A");
   await input.fill("Probe2-B");
+  await label.filter({ hasText: /^Probe2-B$/ }).waitFor();
   await input.fill("Marker2-B");
   const expected = original.map((run, index) => ({ ...run, text: ["Marker", "2", "-B"][index] }));
   const check = async () => {
@@ -51761,6 +51832,13 @@ test("edit a styled imported atom label without losing its runs or element", asy
     await checkNitrogen();
   }
   await screenshot(page, "edited-styled-atom-label.png");
+
+  await tools.getByRole("button", { name: "Select", exact: true }).click();
+  await clickSvgGlyph(page, label.locator("tspan").last());
+  await selectionAction(page, "Atom label").waitFor();
+  const palette = await openMixedSelectionColours(page);
+  await palette.getByRole("textbox", { name: "Hex colour", exact: true }).press("Escape");
+  await palette.waitFor({ state: "hidden" });
 
   const typed = await begin();
   await typed.fill("¹⁸OH");
