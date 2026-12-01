@@ -6139,9 +6139,10 @@
                curve-rerouted-around (str "Bent away from " curve-rerouted-around " · Release to place the arrow")
                (seq (get-in state [:gesture :curve-contacts])) "Release to place the arrow · ⌘/Ctrl frees the ends"
                pending
-               (if-let [around (get-in state [:arrow-placement :rerouted-around])]
-                 (str "Bent away from " around " · Click or Enter to place the head")
-                 "Click or Enter to place the head · Esc cancels")
+               (let [{:keys [returning-to-source? rerouted-around]} (:arrow-placement state)]
+                 (cond returning-to-source? "Choose the highlighted tail to cancel"
+                       rerouted-around (str "Bent away from " rerouted-around " · Choose the head to place")
+                       :else "Choose head · Choose tail to cancel"))
                (:curve-start state) (str "Drag from this " (cond (= :electron (get-in state [:curve-start :mark :symbol])) "electron dot"
                                                                (get-in state [:curve-start :mark]) "lone pair"
                                                                 (get-in state [:curve-start :atom]) "atom"
@@ -6177,7 +6178,7 @@
                  "Click for a free curve · Click inside a ring or Shift-click a bond to link"
                  "Click to place the curve · Drag to set its reach")
                (and (editor/curved-arrow-tool? state) (reactions/participant-arrow-types (:arrow-style state)))
-               "Click inside a ring or Shift-click a bond to link · Alt draws freely"
+               "Choose an atom, bond or lone pair for the tail · Choose inside a ring to link molecules"
                (editor/curved-arrow-tool? state) "Drag from tail to head · Point at an atom or bond to snap"
                (reactions/participant-arrow-types (:arrow-style state :normal))
                "Click blank space for a horizontal arrow · Click or drag between molecules to link"

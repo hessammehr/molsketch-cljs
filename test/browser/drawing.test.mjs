@@ -53673,6 +53673,89 @@ test("place a mechanism arrow with two clicks and keep both chemical attachments
   }
 });
 
+async function checkLonePairArrowClick(t, touch) {
+  const { page, canvas, tools, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: touch, isMobile: touch,
+  });
+  const action = touch ? "tap" : "click";
+  const choose = ([x, y]) => touch ? page.touchscreen.tap(x, y) : page.mouse.click(x, y);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const pending = canvas.locator("[data-pending-curve-source]");
+  const shaft = canvas.locator('[data-canvas-layer] path[fill="none"][stroke-width]:not([data-repeat-bracket] path)');
+  const save = (stage, format) => saveChainFixture(page, tools, `${touch ? "touch" : "pointer"}-lone-pair-${stage}`, format);
+  const open = async source => {
+    await file[action]();
+    await tools.locator('input[type="file"]').setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+  };
+  const name = "lone-pair-co-drawing.cdxml";
+  const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+  await open({ name, mimeType: "application/xml", buffer });
+  const before = await save("control", "cdx");
+  const geometry = await lineGeometry(canvas);
+  const pairDots = canvas.locator('[data-chemical-symbol="lone-pair"]').nth(1).locator("circle");
+  const from = await svgCirclePoint(pairDots.last()), otherDot = await svgCirclePoint(pairDots.first());
+  assert.ok(Math.hypot(from[0] - otherDot[0], from[1] - otherDot[1]) > 5);
+  const bond = canvas.locator("[data-bond] line").last();
+  const to = await shaftMidpoint(bond);
+  await tools.getByLabel("Arrow styles", { exact: true })[action]();
+  await tools.getByRole("button", { name: "Curved arrow", exact: true })[action]();
+  await choose(from);
+  await pending.waitFor();
+  if (!touch) await page.mouse.move(...otherDot);
+  await choose(otherDot);
+  await pending.waitFor({ state: "detached" });
+  await status.getByText("Arrow placement cancelled", { exact: true }).waitFor();
+  assert.equal(await shaft.count(), 0);
+  assert.deepEqual((await save("cancelled", "cdx")).buffer, before.buffer);
+
+  await choose(otherDot);
+  await pending.waitFor();
+  await status.getByText("Choose head · Choose tail to cancel", { exact: true }).waitFor();
+  await screenshot(page, `${touch ? "touch" : "pointer"}-lone-pair-tail.png`);
+  await choose(to);
+  await pending.waitFor({ state: "detached" });
+  await shaft.waitFor({ state: "attached" });
+  await selectionAction(page, "Arrow formatting")[action]();
+  const format = page.getByRole("dialog", { name: "Edit arrow", exact: true });
+  await format.getByRole("button", { name: "Shaft style", exact: true })[action]();
+  await format.getByRole("button", { name: "Dashed", exact: true })[action]();
+  await format.getByRole("button", { name: "Apply", exact: true })[action]();
+  await status.getByText("Arrow updated", { exact: true }).waitFor();
+  assert.ok(await shaft.getAttribute("stroke-dasharray"));
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  const attachments = async () => {
+    await tools.getByLabel("Tools", { exact: true })[action]();
+    await tools.getByRole("button", { name: "Commands…", exact: true })[action]();
+    const panel = page.getByRole("dialog", { name: "Drawing commands" });
+    const snapshot = JSON.parse(await panel.getByRole("textbox", { name: "Drawing snapshot" }).inputValue());
+    await panel.getByRole("button", { name: "Close drawing commands" })[action]();
+    await panel.waitFor({ state: "detached" });
+    const oxygen = snapshot.nodes.find(node => node.elem === "O");
+    const arrow = snapshot.objects.find(object => object.kind === "arrow");
+    assert.deepEqual(arrow.anchors.from.item, ["nodes", oxygen.id]);
+    assert.equal(arrow.anchors.from["pair-id"], oxygen["chemical-symbols"][1]["pair-id"]);
+    assert.deepEqual(arrow.anchors.to.item, ["bonds", snapshot.bonds.at(-1).id]);
+    // The radical label clips the exposed bond at its right end.
+    near(arrow.anchors.to.fraction, 1 / 3, 0.06);
+    assert.equal(arrow["line-type"], "dash");
+  };
+  await attachments();
+  const files = [];
+  for (const type of ["svg", "cdx", "cdxml"]) files.push(await save("attached", type));
+  for (const saved of files) {
+    await open(saved);
+    await shaft.waitFor({ state: "attached" });
+    await attachments();
+  }
+}
+
+test("click either dot to cancel a lone-pair arrow and place it in a narrow pane", t => checkLonePairArrowClick(t, false));
+test("tap either dot to cancel a lone-pair arrow and place it in a narrow pane", t => checkLonePairArrowClick(t, true));
+
 test("draw a two-arrow mechanism from atoms and bonds without covering chemical ink", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   const oxygen = [570, 249], carbon = [570, 285], donor = [444, 239], piBond = [570, 267];
@@ -53880,6 +53963,15 @@ test("draw a two-arrow mechanism from atoms and bonds without covering chemical 
   }
   const xml = new DOMParser().parseFromString(files[0].buffer.toString("utf8"), "application/xml");
   const sweeps = Array.from(xml.getElementsByTagName("arrow"), arrow => Number(arrow.getAttribute("AngularSize")));
+  for (const tag of xml.getElementsByTagName("objecttag")) {
+    const name = tag.getAttribute("Name");
+    if (!name.startsWith("/molsketch/bezier/")) continue;
+    // Tight arcs can use a native curve group to keep the shaft and head joined.
+    const sweep = Number(name.match(/:angle (-?[\d.]+)/)?.[1]);
+    assert.ok(Number.isFinite(sweep));
+    assert.equal(tag.parentElement.getElementsByTagName("curve").length, 2);
+    sweeps.push(sweep);
+  }
   assert.equal(sweeps.length, 2);
   assert.ok(sweeps[0] * sweeps[1] < 0);
   const chargedOxygen = Array.from(xml.getElementsByTagName("n")).find(node => node.getAttribute("Charge") === "-1");

@@ -4098,7 +4098,10 @@
 (defn- snap-curve [document {:keys [from to] :as arrow} zoom bend bezier? source-contact]
   (let [tail (or source-contact (curve-contact document from zoom (:arrow-type arrow)))
         head (curve-contact document to zoom (:arrow-type arrow))]
-    (when (or tail head)
+    (cond
+      (and (get-in source-contact [:anchor :pair-id])
+           (= (:anchor source-contact) (:anchor head))) {:returning? true}
+      (or tail head)
       (let [contacts (into [] (keep curve-contact-point) [tail head])
             document (mechanism-arrows/remember-electron-sites document {:anchors {:from (:anchor tail) :to (:anchor head)}})
             fit #(fit-snapped-curve document arrow {:from tail :to head} % bezier?)
@@ -4271,7 +4274,7 @@
         snapped (when (and dragging? (not click-link?) (nil? link) (snap-curve-ends? state modifiers))
                   (snap-curve base arrow zoom bend bezier? (:contact pending)))
         error (:error snapped)
-        cancelled? (and (or dragged? pending) (not dragging?))
+        cancelled? (or (:returning? snapped) (and (or dragged? pending) (not dragging?)))
         arrow (when-not (or cancelled? error (:error link))
                 (or (:arrow link) (:arrow snapped)
                     (when-not click-link? (shape-arrow-brush state (assoc arrow :to drawn-end) bezier?))))
@@ -4283,6 +4286,7 @@
                   :else (assoc-in (or (:document snapped) base) [:objects id] arrow))]
     (update state :gesture assoc :preview preview :dragged? (or dragged? dragging?) :curve-contacts (:contacts snapped)
             :curve-error error :curve-obstacles (:obstacles snapped) :curve-rerouted-around (:rerouted-around snapped)
+            :returning-to-source? (:returning? snapped)
             :participant-bounds (linked-participant-bounds base link picked-product)
             :reaction-link link :blocked-arrow blocked)))
 
@@ -4298,11 +4302,12 @@
         source (:reaction-source (pending-arrow state))
         outline (when source (reaction-pick-outline base source))]
     (if-let [end (when-not (:gesture state) (pointer-position state))]
-      (let [{:keys [preview curve-contacts curve-error curve-obstacles curve-rerouted-around reaction-link]}
+      (let [{:keys [preview curve-contacts curve-error curve-obstacles curve-rerouted-around reaction-link returning-to-source?]}
             (:gesture (preview-arrow-at state base nil end (:pointer-modifiers state) (:view state)))]
         {:arrow (get-in preview [:objects (m/next-id base)])
          :contacts curve-contacts :error curve-error :obstacles curve-obstacles
-         :rerouted-around curve-rerouted-around :reaction-link reaction-link :reaction-source outline})
+         :rerouted-around curve-rerouted-around :reaction-link reaction-link :reaction-source outline
+         :returning-to-source? returning-to-source?})
       (when outline {:reaction-source outline}))))
 
 (defn- snap-rise [rise zoom]
