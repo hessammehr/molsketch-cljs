@@ -4622,9 +4622,9 @@
                      (when-let [n (types kind)] (str n " " (if (= 1 n) singular plural))))
                    [[:nodes "atom label" "atom labels"] [:objects "caption" "captions"]])]
     [["Sample size from drawing…" #(swap! app-state editor/begin-text-size-match)
-      (str "Copy the point size of a reference to " (str/join " and " scope)) :sample-text-size]]))
+      (str "Copy the point size of a reference to " (str/join " and " scope))]]))
 
-(defn- selection-menu-actions [{:keys [svg-element]} options & [icons?]]
+(defn- selection-menu-actions [{:keys [svg-element]} options]
   (for [[name apply! shortcut glyph] options]
     ^{:key name}
     [:button {:type "button" :role "menuitem" :aria-label name :tab-index -1
@@ -4633,7 +4633,7 @@
                           (command-menu/close! (.closest (.-currentTarget event) "details"))
                           (apply!)
                           (events/focus-canvas! @svg-element))}
-     (if (and (not= false icons?) glyph) (tool-icons/icon glyph) name)]))
+     (if glyph (tool-icons/icon glyph) name)]))
 
 (defn- sync-selection-scroll! [^js panel]
   (let [viewport (.-clientHeight panel)
@@ -4651,6 +4651,8 @@
 
 (defn- expand-selection-toolbar! [^js menu]
   (let [bar (.closest menu ".selection-toolbar")
+        _ (when-let [drawer (.querySelector bar ".selection-ring-menu[open]")]
+            (set! (.-open drawer) false))
         pane (.getBoundingClientRect (.closest bar ".canvas-wrap"))
         panel (.-lastElementChild menu)
         style (.-style bar)
@@ -4744,8 +4746,8 @@
                                      (arrange! session operation argument))
                                    (when-not (:transform-edit @app-state) (events/focus-canvas! @svg-element)))}
               text])]))
-     (when text-counts
-       [selection-command-section "Text size" (selection-menu-actions session (typography-options session text-counts) false)])
+     (when (seq text-counts)
+       [selection-command-section "Text size" (selection-menu-actions session (typography-options session text-counts))])
      [selection-command-section "View"
       (selection-menu-actions session [["Fit selection" #(fit! session true) "Shift-F"]])]
      (when inspection-atoms
@@ -5935,64 +5937,81 @@
                              (when-not (:stereo-edit @app-state) (events/focus-canvas! @svg-element)))}
         label])]))
 
-(defn- position-split-selection-menu! [preferred-width protected ^js menu]
+(defn- position-ring-drawer! [preferred-width protected ^js menu]
   (let [bar (.closest menu ".selection-toolbar")
+        bar-style (.-style bar)
+        _ (when-let [options (.querySelector bar ".selection-arrange-menu[open]")]
+            (set! (.-open options) false))
+        _ (.removeProperty bar-style "--ring-drawer-shift-y")
         pane (.getBoundingClientRect (.closest bar ".canvas-wrap"))
         toolbar (.getBoundingClientRect bar)
         trigger (.getBoundingClientRect (.-firstElementChild menu))
         panel (.-lastElementChild menu)
         style (.-style panel)
         inset 6
-        gap 1
+        ;; The panel covers the toolbar's border along the shared edge.
+        seam 1
         left (+ (.-left pane) inset)
         right (- (.-right pane) inset)
         top (+ (.-top pane) inset)
         bottom (- (.-bottom pane) inset)
-        width (max 1 (min preferred-width (- right left)))
-        x (max left (min (.-left trigger) (- right width)))
-        _ (set! (.-width style) (str width "px"))
-        natural-height (+ (.-scrollHeight panel) (- (.-offsetHeight panel) (.-clientHeight panel)))
-        below (+ (.-bottom toolbar) gap)
-        above (- (.-top toolbar) gap)
-        regions (sort-by :distance [{:x x :y below :width width :room (- bottom below)
-                                     :distance (- below (.-bottom trigger))}
-                                    {:x x :y above :width width :room (- above top) :above? true
-                                     :distance (- (.-top trigger) above)}])
-        side-slots (fn [rect]
-                     (let [left-edge (- (.-left rect) gap)
-                           right-edge (+ (.-right rect) gap)
-                           y (max top (min (.-top trigger) (- bottom natural-height)))
-                           left-width (min width (- left-edge left))]
-                       (sort-by :distance
-                                [{:x (- left-edge left-width) :y y :width left-width :room (- bottom y)
-                                  :distance (- (.-left trigger) left-edge)}
-                                 {:x right-edge :y y :width (min width (- right right-edge)) :room (- bottom y)
-                                  :distance (- right-edge (.-right trigger))}])))
-        slots (sort-by :distance (concat regions (side-slots toolbar)))
-        adjacent (filter #(<= (:distance %) 36) slots)
-        usable? (fn [{:keys [width room]}] (and (>= width 36) (>= room natural-height)))
-        clear? (fn [{:keys [x y width room above?]}]
-                 (if protected
-                   (let [height (min room natural-height)
-                         start (if above? (- y height) y)
-                         x (- x (.-left pane))
-                         start (- start (.-top pane))]
-                     (not (v/boxes-intersect? [x start (+ x width) (+ start height)] protected)))
-                   true))
-        {:keys [x y width room above?]}
-        (or (first (filter #(and (usable? %) (clear? %)) adjacent))
-            (first (filter usable? adjacent))
-            ;; In a very short pane there may be no room clear of the whole
-            ;; toolbar. Keep the trigger available to dismiss the menu.
-            (first (filter usable? (side-slots trigger)))
-            (first (filter usable? slots))
-            (apply max-key :room regions))
-        border-top (.-clientTop bar)]
-    (set! (.-left style) (str (- x (.-left toolbar) (.-clientLeft bar)) "px"))
-    (set! (.-width style) (str width "px"))
-    (set! (.-maxHeight style) (str (max 1 room) "px"))
-    (set! (.-top style) (if above? "auto" (str (- y (.-top toolbar) border-top) "px")))
-    (set! (.-bottom style) (if above? (str (- (.-bottom toolbar) y border-top) "px") "auto"))))
+        left-edge (+ (.-left toolbar) seam)
+        right-edge (- (.-right toolbar) seam)
+        upper-edge (+ (.-top toolbar) seam)
+        lower-edge (- (.-bottom toolbar) seam)
+        left-room (- left-edge left)
+        right-room (- right right-edge)
+        wide (min preferred-width (- right left))
+        _ (set! (.-maxHeight style) "none")
+        candidates
+        (for [width (distinct (cons wide (filter #(>= % 42) [(min wide left-room) (min wide right-room)])))
+              :let [_ (set! (.-width style) (str width "px"))
+                    height (.-offsetHeight panel)
+                    x (max left (min (.-left trigger) (- right width)))
+                    y (max top (min (.-top trigger) (- bottom height)))
+                    ;; If the sole side slot covers the ring, check whether the
+                    ;; drawer and toolbar fit vertically with a small nudge.
+                    top-y (inc (.-top pane))
+                    bottom-y (- (.-bottom pane) height 1)
+                    down (max 0 (- (+ top-y height) upper-edge))
+                    up (min 0 (- bottom-y lower-edge))]
+              [side x y room distance shift]
+              [["right" right-edge y (- bottom y) (- right-edge (.-right trigger)) 0]
+               ["left" (- left-edge width) y (- bottom y) (- (.-left trigger) left-edge) 0]
+               ["bottom" x lower-edge (- bottom lower-edge) (- lower-edge (.-bottom trigger)) 0]
+               ["top" x (max top (- upper-edge height)) (- upper-edge top) (- (.-top trigger) upper-edge) 0]
+               ["bottom" x (+ lower-edge up) height (- lower-edge (.-bottom trigger)) up]
+               ["top" x (- (+ upper-edge down) height) height (- (.-top trigger) upper-edge) down]]
+              :when (and (pos? room) (>= x left) (<= (+ x width) right)
+                         (or (zero? shift)
+                             (and (<= (abs shift) 18)
+                                  (<= (inc (.-top pane)) (+ (.-top toolbar) shift))
+                                  (<= (+ (.-bottom toolbar) shift) (dec (.-bottom pane))))))
+              :let [visible (min height room)
+                    artwork-x (- x (.-left pane))
+                    artwork-y (- y (.-top pane))
+                    covered? (and protected (v/boxes-intersect? protected
+                                                   [artwork-x artwork-y (+ artwork-x width) (+ artwork-y visible)]))]]
+          {:side side :x x :y y :width width :room room :shift shift
+           :rank [(- height visible) (if covered? 1 0) (abs shift) distance (- width)]})]
+    (when-let [{:keys [x y width room side shift]} (first (sort-by :rank candidates))]
+      (.setProperty bar-style "--ring-drawer-shift-y" (str shift "px"))
+      (.setAttribute panel "data-side" side)
+      (set! (.-left style) (str (- x (.-left toolbar) (.-clientLeft bar)) "px"))
+      (set! (.-top style) (str (- y (.-top toolbar) (.-clientTop bar) shift) "px"))
+      (set! (.-right style) "auto")
+      (set! (.-width style) (str width "px"))
+      (set! (.-maxHeight style) (str room "px")))))
+
+(defn- selection-ring-menu [session commands protected]
+  [command-menu/menu
+   {:class "toolbox-menu selection-ring-menu"
+    :label "Selected ring options"
+    :trigger [:<> (tool-icons/icon :benzene) [:span.selection-action-label "Ring"]]
+    :nested? true
+    :position! (partial position-ring-drawer! (+ 10 (* 32 (count commands))) protected)
+    :panel {:class "toolbox-popover selection-ring-drawer" :on-mouse-down focus-pressed-button!}}
+   (selection-menu-actions session commands)])
 
 (defn- selection-appearance-menu [session label icon style row? options & [position!]]
   [command-menu/menu
@@ -6001,9 +6020,7 @@
     :trigger (when icon [:<> (tool-icons/icon icon) [:span.selection-action-label label]])
     :nested? true
     :position! position!
-    :panel {:class (cond (and position! (some #(nth % 3 nil) options)) "toolbox-popover selection-icon-drawer"
-                         row? "toolbox-popover bracket-mark-commands"
-                         :else "toolbox-popover")
+    :panel {:class (if row? "toolbox-popover bracket-mark-commands" "toolbox-popover")
             :style style :on-mouse-down focus-pressed-button!}}
    (selection-menu-actions session options)])
 
@@ -6016,9 +6033,6 @@
       (let [counts (frequencies (map first (editor/text-size-targets document selected)))]
         (.set text-sample-counts document [selected counts])
         counts))))
-
-(defn- typography-menu [session icon style counts & [position!]]
-  [selection-appearance-menu session "Typography" icon style false (typography-options session counts) position!])
 
 (defn- shape-style-menu [{:keys [app-state] :as session} document items style]
   [selection-appearance-menu session "Shape style" :rectangle style false
@@ -6180,8 +6194,6 @@
         condense? (and selecting? (not abbreviation-ids) (editor/condensation-available? document selected))
         caption (or (first captions) (editor/caption-id document target))
         text-counts (when (and selecting? (seq selected)) (selected-text-counts document selected))
-        typography? (seq text-counts)
-        text-control (cond caption :text (seq atoms) :edit)
         formula (editor/math-id document target)
         graphic? (artwork/graphic? (get-in document target))
         chosen-objects (when selecting? (filter #(= :objects (first %)) (mapcat #(groups/leaves (:groups document) %) selected)))
@@ -6218,13 +6230,13 @@
                        (if more-arrows editor/begin-selected-arrow-edit #(editor/begin-arrow-edit % arrow))])
                 condition?
                 (conj ["Add condition…" "Add condition" :above-arrow editor/begin-selected-condition "T"])
-                ring (conj ["Ring fill" "Fill" :ring #(editor/begin-ring-fill-edit % ring)])
                 formula (conj ["Edit formula" "Formula" :math #(editor/begin-math-edit % nil formula)])
                 graphic? (conj ["Size artwork" "Size" :rectangle #(editor/begin-artwork-size % target)])
                 repeat-mode
                 (conj [(if (= :edit repeat-mode) "Edit repeat unit" "Create repeat unit")
                        "Repeat unit" :repeat-unit editor/begin-repeat "Shift+P"])
-                condense? (conj ["Condense fragment…" "Condense" :abbreviation editor/begin-condensation "Shift+E"]))]
+                condense? (conj ["Condense fragment…" "Condense" :abbreviation editor/begin-condensation "Shift+E"])
+                ring (conj ["Ring fill" "Fill" :ring-fill #(editor/begin-ring-fill-edit % ring)]))]
     (when (or symbol (and selecting? (seq selected)) arrow-format? (seq reaction-arrows) reaction-commands)
       (let [bounds (if box (apply into box) (arrange/bounds document selected))
             [canvas-width canvas-height] (:size state)
@@ -6232,11 +6244,11 @@
             estimated-width (+ 26 (* 82 (count edits)) (if remove-repeat? 124 0) (if condition? 36 0)
                                (if arrange? 74 0) (if colour-items 74 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
-                               (if typography? (if text-control 20 86) 0)
+                               (if ring-commands 68 0)
                                (if reaction-commands 86 0) (* 29 arrow-controls)
                                (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
             arrow-tool? (= :arrow (:tool state))
-            labelled-limit (if arrow-tool? estimated-width 326)
+            labelled-limit (cond arrow-tool? estimated-width ring-commands 265 :else 326)
             action-count (+ edit-count (if arrange? 1 0) (if colour-items 1 0) (if stereo 1 0) (if symbol 1 0)
                             (if (= :lone-pair symbol) 1 0)
                             arrow-controls (if reaction-commands 1 0)
@@ -6244,8 +6256,7 @@
             short? (and (< canvas-width 400) (< canvas-height 132))
             compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit)
                                           (or arrow-tool? (> action-count 6))))
-            ;; Compact buttons use 24 px plus a 2 px gap. Include the ring
-            ;; chevron as a slot because it shares its row with the Fill button.
+            ;; Compact buttons use 24 px plus a 2 px gap.
             compact-controls (+ action-count (if ring-commands 1 0))
             row-chrome 6
             slot-width 26
@@ -6382,18 +6393,11 @@
          [:div.caption-controls
           (for [[label text icon action shortcut] edits]
             ^{:key label}
-            (cond
-              (and (= :ring icon) ring-commands)
-              [:div.selection-split-controls
-               [selection-edit session label text icon action shortcut]
-               [selection-appearance-menu session "Selected ring options" nil nil false ring-commands
-                (partial position-split-selection-menu! (+ 10 (* 28 (count ring-commands)))
-                         (some->> face-centre (screen-ink-box (:view state))))]]
-              (and typography? (not compact?) (= text-control icon))
-              [:div.selection-split-controls
-               [selection-edit session label text icon action shortcut]
-               [typography-menu session nil nil text-counts (partial position-split-selection-menu! 38 nil)]]
-              :else [selection-edit session label text icon action shortcut]))
+            [:<>
+             [selection-edit session label text icon action shortcut]
+             (when (and (= :ring-fill icon) ring-commands)
+               [selection-ring-menu session ring-commands
+                (screen-ink-box (:view state) (v/points-box (ring-fills/points document ring)))])])
           (when remove-repeat?
             (let [multiple? (> removable-repeats 1)]
               [toolbar-button session
@@ -6414,8 +6418,6 @@
                (menu-style width height compact? minimum) false reaction-commands
                (partial position-selection-popup! menu-style width height compact? minimum)]))
           reverse fishhook follow
-          (when (and typography? (not compact?) (nil? text-control))
-            [typography-menu session :text (menu-style 198 46 false) text-counts])
           (when arrange?
             ^{:key (pr-str (sort selected))}
             [:<>
@@ -6443,7 +6445,7 @@
           (when arrange?
             ^{:key (str "options-" (pr-str (sort selected)))}
             [selection-options-menu session document selected
-             {:inspection-atoms inspection-atoms :text-counts (when (and compact? typography?) text-counts)}])]]))))
+             {:inspection-atoms inspection-atoms :text-counts text-counts}])]]))))
 
 (defn- hydrogen-replacement-note [replacements]
   (let [replaced (reduce + (vals replacements))]

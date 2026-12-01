@@ -554,17 +554,23 @@
 :where(.molsketch-editor) .selection-toolbar .toolbox-popover [role="menuitem"] { overflow-wrap: anywhere; }
 :where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] { padding: 2px 4px; gap: 1px; }
 :where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] button { min-height: 24px; padding-block: 2px; }
-:where(.molsketch-editor) .selection-split-controls { display: inline-flex; align-items: center; }
-:where(.molsketch-editor) .selection-split-controls > button { display: inline-flex; align-items: center; gap: 4px; }
-:where(.molsketch-editor) .selection-split-controls .toolbox-menu > summary { min-width: 24px; padding-inline: 4px; justify-content: center; border-inline-start: 1px solid #dce2de; border-radius: 0 4px 4px 0; }
-:where(.molsketch-editor) .selection-split-controls .toolbox-menu > summary::after { content: '\25be'; font-size: 12px; }
-:where(.molsketch-editor) .selection-icon-drawer { display: flex; flex-wrap: wrap; gap: 0; padding: 4px; border-radius: 4px; }
-:where(.molsketch-editor) .selection-icon-drawer button { display: grid; place-items: center; flex: 0 0 28px; padding: 2px; }
+:where(.molsketch-editor) .selection-ring-drawer { display: flex; flex-wrap: wrap; gap: 0; padding: 4px; border-color: #d5ded9; border-radius: 6px; box-shadow: none; }
+:where(.molsketch-editor) .selection-ring-drawer button { display: grid; place-items: center; flex: 0 0 32px; min-height: 30px; padding: 2px; }
+:where(.molsketch-editor) .selection-ring-drawer[data-side="left"] { border-right-color: transparent; border-radius: 6px 0 0 6px; }
+:where(.molsketch-editor) .selection-ring-drawer[data-side="right"] { border-left-color: transparent; border-radius: 0 6px 6px 0; }
+:where(.molsketch-editor) .selection-ring-drawer[data-side="top"] { border-bottom-color: transparent; border-radius: 6px 6px 0 0; }
+:where(.molsketch-editor) .selection-ring-drawer[data-side="bottom"] { border-top-color: transparent; border-radius: 0 0 6px 6px; }
+:where(.molsketch-editor) .selection-toolbar:has(.selection-ring-menu[open]) { transform: translateY(var(--ring-drawer-shift-y, 0px)); }
+:where(.molsketch-editor[data-short-pane]) .selection-toolbar:has(.selection-ring-menu[open]) { padding-block: 1px; }
+:where(.molsketch-editor[data-short-pane]) .selection-ring-drawer { padding-block: 2px; }
+:where(.molsketch-editor[data-short-pane]) .selection-ring-drawer button { min-height: 26px; }
+:where(.molsketch-editor) .selection-toolbar:has(.selection-ring-menu):not(.compact-selection-toolbar) > .caption-controls > button,
+:where(.molsketch-editor) .selection-toolbar:has(.selection-ring-menu):not(.compact-selection-toolbar) > .caption-controls > details > summary { padding-inline: 4px; }
 :where(.molsketch-editor) .compact-selection-toolbar .selection-arrange-menu > summary { width: 24px; min-width: 24px; justify-content: center; padding-inline: 2px; }
 :where(.molsketch-editor) .bracket-mark-commands { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 :where(.molsketch-editor) .bracket-mark-commands button { display: grid; place-items: center; padding-inline: 3px; }
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > button,
-:where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > :is(.caption-controls, .selection-split-controls) > button,
+:where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > .caption-controls > button,
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > details > summary { min-width: 24px; width: 24px; justify-content: center; padding-inline: 2px; }
 :where(.molsketch-editor) .stacked-selection-toolbar { padding: 1px; }
 :where(.molsketch-editor) .stacked-selection-toolbar > .caption-controls > button,
@@ -572,9 +578,8 @@
 :where(.molsketch-editor) .stacked-selection-toolbar > .caption-controls > details > summary { min-width: 22px; width: 22px; min-height: 24px; }
 :where(.molsketch-editor) .shallow-selection-toolbar { padding: 1px; }
 :where(.molsketch-editor) .shallow-selection-toolbar > .caption-controls > button,
-:where(.molsketch-editor) .shallow-selection-toolbar > .caption-controls > :is(.caption-controls, .selection-split-controls) > button,
-:where(.molsketch-editor) .shallow-selection-toolbar > .caption-controls > details > summary,
-:where(.molsketch-editor) .shallow-selection-toolbar .selection-split-controls > details > summary { min-height: 24px; padding-block: 2px; }
+:where(.molsketch-editor) .shallow-selection-toolbar > .caption-controls > .caption-controls > button,
+:where(.molsketch-editor) .shallow-selection-toolbar > .caption-controls > details > summary { min-height: 24px; padding-block: 2px; }
 :where(.molsketch-editor) .selection-toolbar > .caption-controls > button { display: inline-flex; align-items: center; gap: 4px; }
 :where(.molsketch-editor) .selection-action-label { font-size: 12px; font-weight: 550; }
 :where(.molsketch-editor) .compact-selection-toolbar .selection-action-label { display: none; }
