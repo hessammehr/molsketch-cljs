@@ -12,6 +12,8 @@ With **File** focused, press **↓** to open it. Use **↑ / ↓** to move betwe
 
 When a save or copy has format limitations, the status bar points to **File → Transfer details…**. Read the full notices there, including alternate formats that retain affected content. The details stay available until the next transfer or drawing.
 
+When saving CDX from a CDXML source, transfer details name the unmapped fields and elements in the exported artwork. The selection matters. Fields attached to excluded artwork stay outside the selection’s notice.
+
 Drag the **SVG** row under **Save** or **Save selection** to an editor that accepts SVG drag data. A drop back into Molsketch keeps the chemistry editable. Click the same row to download the SVG for desktop file import. If embedded artwork needs preparation, the status line tells you when the SVG is ready to drag. [Browser drag data](https://html.spec.whatwg.org/multipage/dnd.html)
 
 Shift-click individual bonds to transfer just those strokes and their endpoints. The transform frame keeps those strokes highlighted. A marquee around atoms includes the bonds between the enclosed atoms.

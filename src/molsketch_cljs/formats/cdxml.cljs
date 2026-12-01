@@ -33,8 +33,6 @@
                      (cdx/bytes (* 65535 value) 2))))]
     (vec (concat (cdx/bytes (count colors) 2) (mapcat #(mapcat identity %) colors)))))
 
-(def style-attributes #{"LabelFont" "LabelFace" "LabelSize" "CaptionFont" "CaptionFace" "CaptionSize"})
-
 (defn- text-defaults [attrs prefix]
   {"font" (get attrs (str prefix "Font") (get attrs "LabelFont" "3"))
    "face" (get attrs (str prefix "Face") (if (= prefix "Label") "96" "0"))
@@ -59,10 +57,6 @@
     (text/write-runs
      (mapv (fn [run] (assoc (text-style (merge defaults (:attrs run))) :text (contents run))) runs))))
 
-(def special-attributes
-  {"s" #{"font" "face" "size" "color"} "fonttable" #{} "font" #{"id" "name" "charset"}
-   "colortable" #{} "color" #{"r" "g" "b"}})
-
 (defn- represented-properties [node]
   (into [] (mapcat (fn [mark]
                      (let [attrs (:attrs mark)]
@@ -84,7 +78,7 @@
 
 (defn special-losses [root]
   (for [node (tree-seq #(seq (:children %)) :children root)
-        :let [allowed (get special-attributes (:name node))]
+        :let [allowed (get schema/special-attributes (:name node))]
         :when allowed
         :let [unknown (remove allowed (keys (:attrs node)))] :when (seq unknown)]
     {:kind :unsupported-cdxml :element (:name node) :attributes (vec unknown)
@@ -94,7 +88,7 @@
   (let [warnings (atom (vec (special-losses root))) ids (atom #{})]
     (letfn [(visit [node index parent inherited-text]
               (let [attrs (:attrs node)
-                    defaults (merge inherited-text (select-keys attrs (conj style-attributes "color")))
+                    defaults (merge inherited-text (select-keys attrs (conj schema/style-attributes "color")))
                     id (schema/integer (get attrs "id" "0") 4 false)
                     _ (when (and (#{"n" "b"} (:name node)) (zero? id))
                         (throw (ex-info "CDXML atoms and bonds need positive identifiers" {:element (:name node)})))
@@ -134,7 +128,7 @@
                     known (filter (fn [[_ child]] (contains? schema/object-tags (:name child))) (map-indexed vector (:children node)))
                     indexes (set (map first known))
                     template (mapv (fn [i child] (if (indexes i) {:object i} child)) (range) (:children node))
-                    unknown (remove #(or (= % "id") (contains? schema/by-name %) (style-attributes %)
+                    unknown (remove #(or (= % "id") (contains? schema/by-name %) (schema/style-attributes %)
                                          (and (= % "Value") (some? tag-value))) (keys attrs))]
                 (doseq [child (:children node)
                         :when (and (:name child) (not (contains? schema/object-tags (:name child)))
@@ -158,7 +152,7 @@
   (let [parsed (xml/parse source) root (xml/element-tree (.-documentElement parsed))]
     (when-not (= "CDXML" (:name root)) (throw (ex-info "This is not a CDXML document" {})))
     (let [{:keys [tree warnings]} (project root source)
-          tree (assoc tree :xml-surrounding (xml/surrounding-nodes parsed) :xml-losses warnings)
+          tree (assoc tree :xml-surrounding (xml/surrounding-nodes parsed))
           document (molfile/validate (chemdraw/read tree))
           add-warnings #(into (vec %) warnings)]
       (cond-> document
@@ -205,7 +199,7 @@
     (map-indexed
      (fn [i run]
        (let [original (when (= (count runs) (count originals)) (get originals i))]
-         (element "s" (merge (apply dissoc (:attrs original) (get special-attributes "s"))
+         (element "s" (merge (apply dissoc (:attrs original) (get schema/special-attributes "s"))
                               (cond-> {"face" (str (:face run 0))}
                                 (:font-id run) (assoc "font" (str (:font-id run)))
                                 (:size run) (assoc "size" (str (:size run)))
@@ -306,7 +300,7 @@
     (and source original (or (not= original current) (:materialize-runs? object))
          (some (fn [run]
                  (or (some :name (:children run))
-                     (and regrouped? (seq (remove (get special-attributes "s") (keys (:attrs run))))))) runs))))
+                     (and regrouped? (seq (remove (get schema/special-attributes "s") (keys (:attrs run))))))) runs))))
 
 (defn export-warnings [document & [circles?]]
   (let [converted (transfer-captions document)

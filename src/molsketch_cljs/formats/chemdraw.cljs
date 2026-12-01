@@ -36,6 +36,7 @@
             [molsketch-cljs.formats.cdx-source :as source]
             [molsketch-cljs.formats.cdx-stereo :as stereo]
             [molsketch-cljs.formats.cdx-symbols :as decorations]
+            [molsketch-cljs.formats.cdxml-schema :as xml-schema]
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.mechanism-arrows :as mechanism-arrows]
@@ -1753,6 +1754,31 @@
 (def page-origin-notice
   "Shifted this export onto the ChemDraw page at its original scale. Editable SVG retains the canvas coordinates.")
 
+(defn- named-entries [names]
+  (str/join ", " (for [[name n] (sort-by key (frequencies names))]
+                    (str name (when (> n 1) (str " ×" n))))))
+
+(defn- xml-conversion-warnings [tree]
+  (let [{objects true fields false} (group-by (comp boolean :object?) (xml-schema/xml-losses tree))]
+    (when (or (seq fields) (seq objects))
+      (concat
+       (for [[element entries] (sort-by key (group-by :element fields))
+             :let [names (mapcat :fields entries)
+                   scope (case element
+                           "CDXML" "document settings"
+                           "page" "page fields"
+                           "n" "atom fields"
+                           "b" "bond fields"
+                           "t" "text fields"
+                           "s" "text style fields"
+                           (str "fields on CDXML " element " records"))]]
+         (str "CDX omits " scope " (" (named-entries names) ")."))
+       (when (seq objects)
+         [(str "CDX omits unsupported CDXML elements (" (named-entries (map :element objects)) ").")])
+       ["Save CDXML or the editable drawing to retain the listed source entries."]))))
+
+(declare binary-tree)
+
 (defn export-warnings [document & [circles?]]
   (let [tree (when (or (:cdx-source document) (seq (:cdx-imports document))
                       (seq (m/current-aromatic document)) (seq (m/stereo-group-keys document))
@@ -1762,7 +1788,7 @@
                       (seq (:groups document))
                       (seq (literal-labels/candidates document))
                       (some #(= :bracketed-group (:feature %)) (:warnings document)))
-               (write-for-transfer document nil circles?))]
+               (binary-tree document circles?))]
     (cond-> (vec (concat (when (some (fn [[_ number]] (and (some? number) (> number 127)))
                                      (m/stereo-group-keys document))
                            ["ChemDraw 18 can drop stereo group numbers above 127 from CDX. Save CDXML to retain them."])
@@ -1771,11 +1797,9 @@
                          (stereo-warnings document tree) (bracket-warnings document tree) (ring-fill-warnings document)
                          (mol-annotation-warnings document) (labels/warnings document) (literal-labels/warnings document tree)
                          (curve-warnings document)
-                         (source/definition-warnings tree) (drawing/artwork-placeholder-notice document)))
-      (:rebased-page? tree) (conj page-origin-notice)
-      (some #(seq (get-in % [:cdx-source :tree :xml-losses]))
-            (tree-seq #(seq (:cdx-imports %)) #(map :document (:cdx-imports %)) document))
-      (conj "CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them."))))
+                         (source/definition-warnings tree) (drawing/artwork-placeholder-notice document)
+                         (xml-conversion-warnings tree)))
+      (:rebased-page? tree) (conj page-origin-notice))))
 
 (defn empty-tree [document]
   (let [s (:style document) id (m/next-id document)
@@ -2859,8 +2883,13 @@
                   (seq (:children object)) (update :children #(mapv visit %))))]
         (visit tree)))))
 
-(defn write-binary [document & [circles?]]
+(defn- binary-tree [document circles?]
   (let [copied? (boolean (seq (:cdx-imports document)))
-        document (place-on-page (cond-> document (not copied?) project-binary-captions))]
+        document (place-on-page (cond-> document (not copied?) project-binary-captions))
+        tree (-> (write-for-transfer document copied? circles?) (binary-closed-shapes document))]
     ;; Copied source records become addressable only after the trees are merged.
-    (-> document (write-for-transfer copied? circles?) (binary-closed-shapes document) text/plain-object-tag-names cdx/write)))
+    (-> (cond-> tree (or copied? (:xml tree)) xml-schema/restore-source-settings)
+        text/plain-object-tag-names)))
+
+(defn write-binary [document & [circles?]]
+  (cdx/write (binary-tree document circles?)))

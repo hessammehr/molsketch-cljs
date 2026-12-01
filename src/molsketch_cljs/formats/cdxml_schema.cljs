@@ -15,6 +15,12 @@
    "crossingbond" 0x8019 "border" 0x8020 "geometry" 0x8021 "constraint" 0x8022
    "chemicalproperty" 0x8026 "arrow" 0x8027})
 
+(def style-attributes #{"LabelFont" "LabelFace" "LabelSize" "CaptionFont" "CaptionFace" "CaptionSize"})
+
+(def special-attributes
+  {"s" #{"font" "face" "size" "color"} "fonttable" #{} "font" #{"id" "name" "charset"}
+   "colortable" #{} "color" #{"r" "g" "b"}})
+
 (def justification {-1 "Right" 0 "Left" 1 "Center" 2 "Full" 3 "Above" 4 "Below" 5 "Auto" 6 "BestInitial"})
 (def alignment {0 "Auto" 1 "Left" 2 "Center" 3 "Right" 4 "Above" 5 "Below" 6 "BestInitial"})
 (def heads {0 "Unspecified" 1 "None" 2 "Full" 3 "HalfLeft" 4 "HalfRight"})
@@ -28,9 +34,20 @@
    12 "Modification" 13 "Component" 14 "MixtureUnordered" 15 "MixtureOrdered" 16 "MultipleGroup"
    17 "Generic" 18 "Anypolymer"})
 
+(def ^:private source-settings
+  [[0x448 "NeedsClean" :implied] [0x44a "ShowResidueID" :bool]
+   [0x828 "AminoAcidTermini" :flags8 {0 "" 1 "HOH" 2 "NH2COOH"}]
+   [0x829 "ShowSequenceTermini" :bool] [0x82a "ShowSequenceBonds" :bool] [0x82b "ResidueWrapCount" :u8]
+   [0x82c "ResidueBlockCount" :u8] [0x82d "ResidueZigZag" :bool] [0x82e "NumberResidueBlocks" :bool]
+   [0x832 "ShowSequenceUnlinkedBranches" :bool]
+   [0x901 "WindowPosition" :point] [0x902 "WindowSize" :point]
+   [0xc09 "RxnAutonumberStyle" :flags8 {0 "Roman" 1 "Arabic" 2 "Alpha"}]
+   [0xc0a "RxnAutonumberConditions" :bool] [0xc0b "RxnAutonumberStart" :u16] [0xc0c "RxnAutonumberFormat" :string]])
+
 ;; The binary tag, XML attribute, representation, and optional enumeration.
 (def properties
-  [[0x3 "CreationProgram" :string] [0x6 "ModificationProgram" :string] [0x8 "Name" :string] [0x9 "Comment" :string]
+  (into
+   [[0x3 "CreationProgram" :string] [0x6 "ModificationProgram" :string] [0x8 "Name" :string] [0x9 "Comment" :string]
    [0xa "Z" :i16] [0xf "IgnoreWarnings" :implied] [0x10 "Warning" :string] [0x11 "Visible" :bool]
    [0x12 "SupersededBy" :u32] [0x13 "SupersededBy" :u32]
    [0x200 "p" :point] [0x201 "xyz" :point3] [0x202 "extent" :point] [0x204 "BoundingBox" :rectangle]
@@ -131,7 +148,8 @@
    [0xd03 "Tracking" :bool] [0xd04 "Persistent" :bool]
    [0xd06 "PositioningType" :enum8 {0 "auto" 1 "angle" 2 "offset" 3 "absolute"}]
    [0xd07 "PositioningAngle" :angle] [0xd08 "PositioningOffset" :point]
-   [0x1100 "Integral" :bool]])
+   [0x1100 "Integral" :bool]]
+   source-settings))
 
 (def by-tag (into {} (map (juxt first identity) properties)))
 (def by-name (into {} (map (juxt second identity) properties)))
@@ -165,7 +183,7 @@
         (throw (ex-info "Invalid CDXML boolean" {:value value}))))
 
 (defn encode [[tag name kind values] value]
-  (let [size (cond (#{:enum8 :u8 :i8 :bool :implied} kind) 1
+  (let [size (cond (#{:enum8 :flags8 :u8 :i8 :bool :implied} kind) 1
                    (#{:enum32 :u32 :i32} kind) 4
                    :else 2)]
     (case kind
@@ -174,7 +192,7 @@
                                 (when (re-matches #"-?\d+(?:\.0+)?" value) (number value))
                                 (throw (ex-info "Unsupported CDXML property value" {:kind :unsupported-cdxml-value :property name :value value})))]
                       (cdx/bytes (integer n size (neg? n)) size))
-      (:flags :bond-order)
+      (:flags :flags8 :bond-order)
       (let [flags (set/map-invert values)
             n (or (when (= kind :bond-order)
                     (or (flags value)
@@ -186,7 +204,7 @@
                               (throw (ex-info "Unsupported CDXML property value"
                                               {:kind :unsupported-cdxml-value :property name :value value}))))
                           0 (remove str/blank? (str/split value #"\s+"))))]
-        (cdx/bytes (integer n 2 (and (= kind :bond-order) (neg? n))) 2))
+        (cdx/bytes (integer n size (and (= kind :bond-order) (neg? n))) size))
       (:u8 :u16 :u32 :i8 :i16 :i32) (cdx/bytes (integer value size (#{:i8 :i16 :i32} kind)) size)
       :head-size (let [n (number value)]
                    ;; Older Molsketch CDX conversions printed the signed bits as unsigned.
@@ -253,7 +271,7 @@
                         (str/join " " (keep (fn [[mask flag]] (when (pos? (bit-and n mask)) flag))
                                             (dissoc values 65535))))
                       (str n)))
-    :flags (let [n (cdx/integer data false)]
+    (:flags :flags8) (let [n (cdx/integer data false)]
              (cond
                (zero? n) (values 0)
                (pos? (bit-and n (bit-not (reduce bit-or (keys values))))) (str n)
@@ -304,3 +322,58 @@
             (when-not (re-find #"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]" value) value))
         nil)
       (catch :default _ nil))))
+
+(def ^:private source-settings-by-name (into {} (map (juxt second identity)) source-settings))
+
+(defn restore-source-settings
+  "Recover binary fields from older editable drawings that kept settings only in XML."
+  [{:keys [xml children] :as object}]
+  (let [object
+        (reduce-kv (fn [object name value]
+                     (if-let [[tag :as entry] (source-settings-by-name name)]
+                       (if (or (contains? (:properties xml) tag) (contains? (:properties object) tag))
+                         object
+                         (if-some [data (try (encode entry value) (catch :default _ nil))]
+                           (assoc-in object [:properties tag] data)
+                           object))
+                       object))
+                   object (:attrs xml {}))]
+    (cond-> object (seq children) (update :children #(mapv restore-source-settings %)))))
+
+(defn- xml-field-loss [element fields]
+  (when (seq fields) {:element element :fields fields}))
+
+(defn- raw-xml-losses [{:keys [name attrs children]}]
+  (when name
+    (if-let [supported (or (get special-attributes name)
+                           (when (and (= name "represent") (get by-name (get attrs "attribute")))
+                             #{"attribute" "object"}))]
+      (cons (xml-field-loss name (remove supported (keys attrs))) (mapcat raw-xml-losses (filter map? children)))
+      [{:element name :object? true}])))
+
+(defn- unmapped-xml-attribute? [name properties original [attribute value]]
+  (cond
+    (or (= "id" attribute) (style-attributes attribute)) false
+    (and (= "objecttag" name) (= "Value" attribute))
+    (and (not (contains? original 0xd05)) (not (contains? properties 0xd05))
+         (= (get original 0xd00) (get properties 0xd00)))
+    :else
+    (if-let [[tag :as entry] (by-name attribute)]
+      ;; Source fields without a binary value can be legal omitted defaults,
+      ;; rejected values, or a later property edit that already supplies the value.
+      (when-not (or (contains? original tag) (contains? properties tag))
+        (try (encode entry value) false
+             (catch :default _ true)))
+      true)))
+
+(defn xml-losses
+  "Names of CDXML entries that remain in the retained source templates only."
+  [tree]
+  (remove nil?
+          (concat
+           (mapcat (fn [{:keys [xml properties]}]
+                     (when-let [{:keys [name attrs children]} xml]
+                       (cons (xml-field-loss name (map first (filter #(unmapped-xml-attribute? name properties (:properties xml) %) attrs)))
+                             (mapcat raw-xml-losses (filter map? children)))))
+                   (tree-seq #(seq (:children %)) :children tree))
+           (mapcat raw-xml-losses (vals (:copied-xml-colors tree))))))

@@ -453,7 +453,10 @@ test("read a full CDX export notice from File in a short pane", async t => {
     await tools.locator("input[type=file]").setInputFiles(source);
     await countBonds(121);
   };
-  await open(resolve(import.meta.dirname, "../fixtures/native/specimen-resaved.cdxml"));
+  const specimen = await readFile(resolve(import.meta.dirname, "../fixtures/native/specimen-resaved.cdxml"), "utf8");
+  const annotated = specimen.replace(/<CDXML\s/, '<CDXML FixtureSetting="retained" ')
+    .replace(/<n\s/, '<n ReviewFlag="retained" ').replace("</CDXML>", "<fixtureOverlay/></CDXML>");
+  await open({ name: "specimen-with-unmapped-fields.cdxml", mimeType: "application/xml", buffer: Buffer.from(annotated) });
   const before = await lineGeometry(canvas);
   const initialCanvas = await canvas.boundingBox();
   const saved = await saveChainFixture(page, tools, "specimen-notices", "cdx");
@@ -470,10 +473,19 @@ test("read a full CDX export notice from File in a short pane", async t => {
   await details.press("Enter");
   const panel = page.getByRole("dialog", { name: "Transfer details" });
   await panel.getByText("Saved CDX", { exact: true }).waitFor();
-  await panel.getByText("CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them.",
-    { exact: true }).waitFor();
+  await panel.getByText("CDX omits document settings (FixtureSetting).", { exact: true }).waitFor();
+  await panel.getByText("CDX omits atom fields (ReviewFlag).", { exact: true }).waitFor();
+  await panel.getByText("CDX omits unsupported CDXML elements (fixtureOverlay).", { exact: true }).waitFor();
+  const recovery = panel.getByText("Save CDXML or the editable drawing to retain the listed source entries.", { exact: true });
+  await recovery.waitFor();
   const close = panel.getByRole("button", { name: "Close transfer details", exact: true });
   assert.ok(await close.evaluate(button => button === document.activeElement));
+  const notices = panel.getByRole("region", { name: "Transfer notices" });
+  await notices.press("End");
+  await page.waitForFunction(() => {
+    const region = document.querySelector(".transfer-details-content");
+    return region.scrollTop > 0 && region.scrollHeight - region.clientHeight - region.scrollTop <= 1;
+  });
   await screenshot(page, "cdx-notice-details.png");
   await close.press("Escape");
   await panel.waitFor({ state: "detached" });
@@ -494,6 +506,11 @@ test("read a full CDX export notice from File in a short pane", async t => {
   await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
   await file.click();
   assert.equal(await details.count(), 0, "a clean export has no notice control");
+  await file.press("Escape");
+  await open({ name: "specimen-resaved.cdxml", mimeType: "application/xml", buffer: Buffer.from(specimen) });
+  await page.getByRole("status").getByText(/Opened specimen-resaved.cdxml/).waitFor();
+  await saveChainFixture(page, tools, "specimen-settings", "cdx");
+  await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
 });
 
 test("review a ChemDraw copy notice by touch and save the complete vector artwork", async t => {

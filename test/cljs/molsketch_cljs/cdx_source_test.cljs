@@ -663,12 +663,59 @@
                      (update-in sample-path #(into [0 0] %))
                      cdx/write cdx/read chemdraw/read)]
       (is (= unknown-xml (cdxml/write unknown)))
-      (is (some #(str/includes? % "CDXML-only properties") (chemdraw/export-warnings unknown)))
+      (is (some #{"CDX omits fields on CDXML objecttag records (Value)."} (chemdraw/export-warnings unknown)))
       (is (str/includes? (cdxml/write legacy) "Name=\"sample\""))
       (is (str/includes? (cdxml/write legacy) "Value=\"Survey μ3 &amp; Å&#10;validated\""))
       (is (= (text/utf8 "sample") (get-in (raw-tree legacy) name-path)))
       (is (= [1 2] (get-in (raw-tree invalid) sample-path)))
       (is (some #(str/includes? % "1 unmapped binary properties") (cdxml/export-warnings invalid))))))
+
+(deftest binary-retains-specimen-settings-and-native-atom-flags
+  (let [xml (fs/readFileSync "test/fixtures/native/specimen-resaved.cdxml" "utf8")
+        document (cdxml/read xml)
+        tree (cdx/read (chemdraw/write-binary document))
+        props (:properties tree)
+        copied (cdxml/write (chemdraw/read tree))
+        tags [0x44a 0x828 0x829 0x82a 0x82b 0x82c 0x82d 0x82e 0x832 0x901 0x902 0xc09 0xc0a 0xc0b 0xc0c]
+        without-settings #(apply dissoc % (conj tags 0x448))]
+    (is (= 39 (count (filter #(and (= 0x8004 (:tag %)) (contains? (:properties %) 0x448)) (source/objects tree)))))
+    (is (= 39 (count (re-seq #"NeedsClean=\"yes\"" copied))))
+    (is (= [[0] [1] [1] [1] [40] [10] [1] [0] [0] (cdx/point [0 0]) (cdx/point [0 0])
+            [0] [0] [1 0] [0 0 40 35 41]]
+           (mapv props tags)))
+    (is (not-any? #(str/starts-with? % "CDX omits") (chemdraw/export-warnings document)))
+    (letfn [(xml-only [node]
+              (cond-> (update node :properties without-settings)
+                (:xml node) (update-in [:xml :properties] without-settings)
+                (seq (:children node)) (update :children #(mapv xml-only %))))]
+      (let [legacy (-> document (update-in [:cdx-source :tree] xml-only) native/write native/read)]
+        (is (= tree (cdx/read (chemdraw/write-binary legacy))))
+        (is (not-any? #(str/starts-with? % "CDX omits") (chemdraw/export-warnings legacy)))))
+    (doseq [[field value] [["AminoAcidTermini" "HOH NH2COOH"] ["RxnAutonumberStyle" "Arabic Alpha"]
+                           ["ResidueWrapCount" "47"] ["ResidueZigZag" "no"] ["WindowSize" "560 420"]]]
+      (let [original (cdxml/read (str/replace-first xml (re-pattern (str field "=\"[^\"]*\"")) (str field "=\"" value "\"")))
+            restored (-> original chemdraw/write-binary cdx/read chemdraw/read cdxml/write)]
+        (is (str/includes? restored (str field "=\"" value "\"")))))))
+
+(deftest binary-xml-losses-follow-the-retained-artwork
+  (let [xml "<CDXML><page><fragment id='10'><n id='2' p='50 75' ReviewFlag='A'><fixtureOverlay/></n><n id='3' p='65 75' ReviewFlag='B'/><b id='4' B='2' E='3'/></fragment><fragment id='20'><n id='5' p='90 75'/><n id='6' p='105 75'/><b id='7' B='5' E='6'/></fragment></page></CDXML>"
+        document (cdxml/read xml)
+        fields "CDX omits atom fields (ReviewFlag ×2)."
+        object "CDX omits unsupported CDXML elements (fixtureOverlay)."
+        notices #(filterv (fn [warning] (str/starts-with? warning "CDX omits")) (chemdraw/export-warnings %))
+        affected (m/molecular-items document (m/component document 2))
+        unaffected (m/molecular-items document (m/component document 5))
+        [combined _ ids] (m/append-document m/blank document [0 50])
+        copied-clean (m/molecular-items combined (m/component combined (ids [:nodes 5])))
+        edited (m/delete-selection document affected)
+        binary (-> document chemdraw/write-binary cdx/read chemdraw/read)]
+    (is (= [fields object] (notices document) (notices combined)))
+    (is (= [fields object] (notices (m/copy-document document affected))))
+    (is (every? empty? (map notices [edited (m/copy-document document unaffected)
+                                    (m/copy-document combined copied-clean) binary])))
+    (is (str/includes? (cdxml/write (m/copy-document document affected)) "fixtureOverlay"))
+    (is (str/includes? (cdxml/write combined) "ReviewFlag=\"A\""))
+    (is (not (str/includes? (cdxml/write binary) "ReviewFlag")))))
 
 (deftest composition-preserves-native-palette-indices-and-channel-precision
   (let [host-color [12345 23456 34567]
