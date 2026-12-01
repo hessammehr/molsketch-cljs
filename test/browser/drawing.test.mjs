@@ -6136,6 +6136,8 @@ test("edit a formula between two reactions without covering their artwork", asyn
   const source = page.getByRole("textbox", { name: "LaTeX" });
   const editor = page.getByRole("dialog", { name: "Edit math formula" });
   const settings = editor.getByRole("button", { name: "Formula settings" });
+  const apply = editor.getByRole("button", { name: "Apply", exact: true });
+  const positions = () => Promise.all([source.boundingBox(), settings.boundingBox(), apply.boundingBox()]);
   const controls = editor.locator(".caption-tools");
   const overlaps = overlay => overlay.evaluate(panel => {
     const box = panel.getBoundingClientRect();
@@ -6157,15 +6159,19 @@ test("edit a formula between two reactions without covering their artwork", asyn
   await source.press("Enter");
   await source.waitFor({ state: "detached", timeout: 10000 });
   await formula.dblclick({ force: true });
-  const entry = await source.boundingBox();
+  const beforeSettings = await positions();
   await settings.click();
   const size = editor.getByRole("spinbutton", { name: "Formula size in points" });
   await size.waitFor();
   await screenshot(page, "formula-between-reactions.png");
   assert.deepEqual(await overlaps(source), [], "LaTeX field should leave both reaction shafts visible");
   assert.deepEqual(await overlaps(controls), [], "formula settings should leave both reactions visible");
-  assert.deepEqual(await source.boundingBox(), entry);
+  assert.deepEqual(await positions(), beforeSettings, "the source and toolbar stay in place when settings open");
   assert.ok(await source.evaluate(field => field === document.activeElement));
+  await settings.click();
+  await size.waitFor({ state: "detached" });
+  assert.deepEqual(await positions(), beforeSettings, "the settings close against the same toolbar");
+  await settings.click();
 
   await size.fill("12");
   await source.fill(changed);
@@ -16105,9 +16111,13 @@ test("reach formula settings and atom properties in a shallow pane", async t => 
   await source.fill(tex);
   await formula.waitFor();
   const initialWidth = await formulaWidth();
-  await math.getByRole("button", { name: "Formula settings" }).click();
+  const settings = math.getByRole("button", { name: "Formula settings" });
   const size = math.getByRole("spinbutton", { name: "Formula size in points" });
   const place = math.getByRole("button", { name: "Place", exact: true });
+  const beforeSettings = await Promise.all([source.boundingBox(), settings.boundingBox(), place.boundingBox()]);
+  await settings.click();
+  await size.waitFor();
+  assert.deepEqual(await Promise.all([source.boundingBox(), settings.boundingBox(), place.boundingBox()]), beforeSettings);
   await waitForOrigin(origin);
   await checkControl(size);
   await checkControl(place);

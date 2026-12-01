@@ -41,7 +41,7 @@
         (finish! session apply?)))))
 
 (defn panel [{:keys [app-state] :as session} {:keys [previous tex size pending error settings? finish-after-preview]}
-             {:keys [entry controls]} save!]
+             {:keys [entry controls drawer-up?]} save!]
   (let [action (if previous "Apply" "Place")
         style (select-keys entry [:left :top :width :height :line-height :font-size :font-family :padding-top])]
     [:form.inline-text-editor.math-formula-editor
@@ -52,7 +52,7 @@
       {:aria-label "LaTeX" :value tex :auto-focus true :spell-check false :wrap "soft"
        :placeholder "LaTeX" :style style
        :on-change #(change! session save! :tex (.. % -target -value))}]
-     [:div.inline-text-tools.caption-tools {:style controls}
+     [:div.inline-text-tools.caption-tools {:style controls :data-drawer-up (when drawer-up? true)}
       [:div.caption-controls {:role "group" :aria-label "Formula formatting"}
        [:button {:type "button" :aria-label "Formula settings" :aria-expanded (boolean settings?) :title "Formula settings"
                  :on-mouse-down #(.preventDefault %)

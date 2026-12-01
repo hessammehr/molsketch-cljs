@@ -265,8 +265,6 @@
 :where(.molsketch-editor) .caption-controls { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; }
 :where(.molsketch-editor) .caption-tools { box-sizing: border-box; }
 .molsketch-editor[data-compact-inline-edit] > .toolbox { display: none; }
-:where(.molsketch-editor[data-compact-inline-edit]) .math-formula-editor .caption-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-:where(.molsketch-editor[data-compact-inline-edit]) .math-formula-editor .caption-settings { border: 0; padding: 0 3px; }
 :where(.molsketch-editor) :is(.atom-label-toolbar, .caption-tools > .caption-controls) { position: sticky; top: 0; z-index: 1; background: white; }
 :where(.molsketch-editor) .caption-controls button { min-width: 27px; min-height: 27px; padding: 3px 6px; border-color: transparent; }
 :where(.molsketch-editor) .caption-controls button[aria-pressed=true] { color: #23544e; background: #e1ece6; }
@@ -372,11 +370,15 @@
 :where(.molsketch-editor) .docked-bridge-tools :is(select, button) { min-height: 23px; height: 23px; padding-block: 0; }
 :where(.molsketch-editor) .docked-bridge-tools .caption-controls button { width: 24px; min-width: 24px; }
 :where(.molsketch-editor) .caption-settings { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; padding: 5px 3px 2px; border-top: 1px solid #e1e8e5; }
-:where(.molsketch-editor) .caption-editor .caption-tools { display: flex; flex-direction: column; overflow: hidden; }
-:where(.molsketch-editor) .caption-editor .caption-tools[data-drawer-up] { flex-direction: column-reverse; }
-:where(.molsketch-editor) .caption-editor .caption-tools > .caption-controls { flex: none; }
-:where(.molsketch-editor) .caption-editor .caption-tools > .caption-settings { min-height: 0; overflow: auto; overscroll-behavior: contain; }
-:where(.molsketch-editor) .caption-editor .caption-tools[data-drawer-up] > .caption-settings { border-top: 0; border-bottom: 1px solid #e1e8e5; }
+:where(.molsketch-editor) :is(.caption-editor, .math-formula-editor) .caption-tools { display: flex; flex-direction: column; overflow: hidden; }
+:where(.molsketch-editor) :is(.caption-editor, .math-formula-editor) .caption-tools[data-drawer-up] { flex-direction: column-reverse; }
+:where(.molsketch-editor) :is(.caption-editor, .math-formula-editor) .caption-tools > .caption-controls { flex: none; }
+:where(.molsketch-editor) :is(.caption-editor, .math-formula-editor) .caption-tools > .caption-settings { min-height: 0; overflow: auto; overscroll-behavior: contain; }
+:where(.molsketch-editor) .caption-tools[data-drawer-up] > .caption-settings { border-top: 0; border-bottom: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .math-formula-editor .caption-tools { overflow: auto; overscroll-behavior: contain; }
+:where(.molsketch-editor) .math-formula-editor .caption-tools[data-drawer-up] > .caption-controls { top: auto; bottom: 0; }
+:where(.molsketch-editor[data-compact-inline-edit]) .math-formula-editor .caption-tools { flex-flow: row wrap; align-items: center; gap: 4px; }
+:where(.molsketch-editor[data-compact-inline-edit]) .math-formula-editor .caption-settings { border: 0; padding: 0 3px; }
 :where(.molsketch-editor) .caption-settings select, :where(.molsketch-editor) .caption-settings input { font: inherit; color: inherit; padding: 3px; background: white; border: 1px solid #d5ded9; border-radius: 3px; }
 :where(.molsketch-editor) :is(.caption-type-controls, .caption-colour) { display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; }
 :where(.molsketch-editor) .caption-type-controls select { max-width: 100%; }

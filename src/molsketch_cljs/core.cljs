@@ -2688,17 +2688,18 @@
                  :disabled (or (nil? preview) (str/blank? label))} [:span {:aria-hidden true} "✓"]]]
       (when error [:p.atom-error {:id description :role "alert"} error])]]))
 
-(defn- math-input-layout [state {:keys [center id base preview tex settings?]} compact?]
+(defn- math-input-layout [state {:keys [center id base preview tex]} compact?]
   (let [formula-box (when (get-in preview [:objects id]) (picking/object-box preview id))
-        obstacles (cond-> (inline-control-boxes base id) formula-box (conj formula-box))]
-    (inline-text-layout state center {:font "Helvetica" :font-size minimum-inline-font-size}
-                        (if (empty? tex) "LaTeX" tex) :center 214
-                        {:avoid-ink (when formula-box (mapv vec (partition 2 formula-box)))
-                         :reserve-controls? true :wrap-to-view? true :text-zoom 1
-                         :control-obstacles obstacles
-                         :entry-clears-artwork? true
-                         :control-height (if (and settings? (not compact?)) 78 40)
-                         :control-width (if settings? (if compact? 186 170) 70)})))
+        obstacles (cond-> (inline-control-boxes base id) formula-box (conj formula-box))
+        layout (inline-text-layout state center {:font "Helvetica" :font-size minimum-inline-font-size}
+                                   (if (empty? tex) "LaTeX" tex) :center 214
+                                   {:avoid-ink (when formula-box (mapv vec (partition 2 formula-box)))
+                                    :reserve-controls? true :wrap-to-view? true :text-zoom 1
+                                    :control-obstacles obstacles
+                                    :entry-clears-artwork? true
+                                    :control-height (if compact? 40 78)
+                                    :control-width (if compact? 186 170)})]
+    (assoc layout :drawer-up? (and (not compact?) (get-in layout [:controls :bottom])))))
 
 (defn- atom-input-layout [state]
   (let [{:keys [id result-id position base preview fields settings? error]} (:atom-edit state)
