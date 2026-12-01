@@ -34095,6 +34095,50 @@ test("remove one repeat unit by touch without deleting its chemistry", async t =
   assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
+test("erase a repeat unit from either its bracket or label", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 480, height: 430 } });
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]")
+    .setInputFiles(resolve(import.meta.dirname, "../fixtures/native/annotated-repeat-unit.cdxml"));
+  await countBonds(8);
+  const brackets = canvas.locator("[data-repeat-bracket]");
+  const label = brackets.getByText("m", { exact: true });
+  const annotation = brackets.getByText("‡ −", { exact: true });
+  const stroke = brackets.filter({ has: page.getByText("m", { exact: true }) }).locator("path").first();
+  const geometry = await lineGeometry(canvas);
+  const hint = page.getByRole("status").getByText("Click the bracket or label to erase the repeat unit", { exact: true });
+
+  for (const pick of ["stroke", "label"]) {
+    await tool("Eraser");
+    const at = pick === "label" ? await svgGlyphPoint(label) : await stroke.evaluate(path => {
+      const p = path.getPointAtLength(path.getTotalLength() * 0.16).matrixTransform(path.getScreenCTM());
+      return [p.x, p.y];
+    });
+    await page.mouse.move(...at);
+    const targets = canvas.locator('[data-erase-target="objects"] [data-bracket-highlight]');
+    await targets.nth(1).waitFor();
+    assert.equal(await targets.count(), 2, "both brackets are highlighted");
+    await hint.waitFor();
+    await screenshot(page, `erase-repeat-${pick}.png`);
+    await page.mouse.down();
+    await label.waitFor({ state: "detached" });
+    await brackets.getByText("n", { exact: true }).waitFor();
+    assert.equal(await brackets.count(), 2);
+    assert.deepEqual(await lineGeometry(canvas), geometry);
+    await page.mouse.up();
+    const saved = await saveChainFixture(page, tools, "erased-repeat", "cdxml");
+    const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+    assert.deepEqual([...xml.getElementsByTagName("bracketedgroup")].map(group => group.getAttribute("SRULabel")), ["n"]);
+
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name: "Undo", exact: true }).click();
+    await label.waitFor();
+    await annotation.waitFor();
+    assert.equal(await brackets.count(), 4);
+    assert.deepEqual(await lineGeometry(canvas), geometry);
+  }
+});
+
 test("preview and remove a repeat unit through Commands while keeping the user's selection", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 640, height: 465 } });
   const file = tools.getByLabel("File", { exact: true });
@@ -54369,7 +54413,7 @@ test("erase electron marks in a mechanism without erasing their atom or moving t
   await tool("Select");
   await page.mouse.dblclick(...await point(acceptor));
   const selectedAtoms = selectionAction(page, "Atom label");
-  assert.equal(await selectedAtoms.innerText(), "4 atoms");
+  await selectedAtoms.getByText("4 atoms", { exact: true }).waitFor();
   await page.mouse.click(...upper, { button: "right" });
   const pairMenu = page.getByRole("menu", { name: "Lone pair options", exact: true });
   await pairMenu.waitFor();

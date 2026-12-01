@@ -1686,13 +1686,12 @@
                target))
          (when picking? (selection/alternative-at doc point (/ radius 2)))))))
 
-(defn- bracket-hit [state point]
-  (let [doc (document state)
-        hits (selection/object-hits doc point (pointer-radius (:view state)) #(= :bracket (:kind %)))]
+(defn- bracket-hit [doc point radius]
+  (let [hits (selection/object-hits doc point radius #(= :bracket (:kind %)))]
     (first (remove (fn [[_ id]] (covering-object doc point [:objects id] m/layerable-artwork?)) hits))))
 
 (defn hover-target [state point]
-  (let [[distance id] (bracket-hit state point)
+  (let [[distance id] (bracket-hit (document state) point (pointer-radius (:view state)))
         bracket (when id [:objects id])]
     ;; The bracket's ink takes priority for editing at a crossing. Dragging
     ;; still uses target so a repeat bracket stays on its crossing bonds.
@@ -2976,7 +2975,14 @@
 
 (defn- erase-target [document point {:keys [zoom]}]
   (or (visible-symbol-at document point zoom)
-      (hit document point (/ eraser-reach zoom))))
+      (let [radius (/ eraser-reach zoom)
+            item (hit document point radius)
+            [distance id] (bracket-hit document point radius)]
+        ;; Follow the visible bracket at a crossing, without taking a nearby bond.
+        (if (and (seq (get-in document [:objects id :bracket-peers]))
+                 (or (zero? distance) (nil? item)))
+          [:objects id]
+          item))))
 
 (defn- erase-at [state points]
   (let [{:keys [base erased]} (:gesture state)
@@ -2984,8 +2990,12 @@
         targets (into erased (keep #(erase-target base % view)) points)]
     (if (= targets erased) state
       (let [{items true marks false} (group-by vector? targets)
+            by-repeat (group-by #(not-empty (get-in base (conj % :bracket-peers))) items)
+            units (disj (set (keys by-repeat)) nil)
+            other-items (by-repeat nil)
             preview (cond-> base
-                      (seq items) (construction/delete-items (set items) {:prune-carbons? true})
+                      (seq units) (repeat-units/remove-units units)
+                      (seq other-items) (construction/delete-items (set other-items) {:prune-carbons? true})
                       (seq marks) (annotations/remove-marks marks))
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base (reflow-annotations base preview))]
         (update state :gesture assoc :erased targets :preview document :reaction-arrow-obstacles (:arrow-artwork reflow)
@@ -3148,7 +3158,7 @@
                      :before-symbol (:symbol-selection state)})))
 
 (defn- bracket-target [state point]
-  (when-let [[_ id] (bracket-hit state point)]
+  (when-let [[_ id] (bracket-hit (document state) point (pointer-radius (:view state)))]
     [:objects id]))
 
 (defn- bracket-at [state point]
@@ -5249,7 +5259,7 @@
         repeat-mark (when (and (not (or moved? area-dragged? (:alt modifiers)))
                                (#{:move :box :lasso} mode) (#{:select :lasso} (:tool state)))
                       ;; A click can edit the mark without letting a drag pull it off its crossing bonds.
-                      (let [[distance id] (bracket-hit (dissoc state :gesture) start)
+                      (let [[distance id] (bracket-hit base start (pointer-radius (:view state)))
                             item [:objects id]]
                         (when (and (seq (:bracket-peers (get-in base item)))
                                    (or (zero? distance) (nil? (:target gesture))))

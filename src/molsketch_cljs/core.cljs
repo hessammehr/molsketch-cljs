@@ -1841,7 +1841,11 @@
                                        (assoc-in (text-highlight (into a b) zoom id colour) [1 :transform] transform))
                                      (text-highlight (picking/object-box document id) zoom id colour)))
                    :arrow (when erase? (arrows/render object (assoc (drawing/style document object) :color colour)))
-                   :bracket (text-highlight (picking/object-box document id) zoom id colour)
+                   :bracket (if (and erase? (seq (:bracket-peers object)))
+                              (let [mark (assoc-in object [:style :color] colour)]
+                                (assoc (drawing/bracket-artwork document id mark (drawing/style document mark))
+                                       1 {:data-bracket-highlight id}))
+                              (text-highlight (picking/object-box document id) zoom id colour))
                    (:svg-artwork :raster-artwork :math-formula)
                    (let [attrs {:stroke colour :stroke-opacity 0.7 :data-artwork-highlight id}]
                      (if-let [contours (when painted? (:contours (picking/painted-artwork-outline object)))]
@@ -2170,8 +2174,13 @@
    (when (and menu-preview (not= menu-preview menu-target))
      (context-highlight document menu-preview zoom true))
    (if erase?
-     (when-let [shape (item-highlight document hover zoom {:erase? true})]
-       [:g {:stroke "#B53D36" :data-erase-target (name (first hover))} shape])
+     (when hover
+       (let [peers (get-in document (conj hover :bracket-peers))
+             items (if (seq peers) (map #(vector :objects %) (sort peers)) [hover])]
+         (into [:g {:stroke "#B53D36" :data-erase-target (name (first hover)) :aria-hidden true}]
+               (keep (fn [item]
+                       (when-let [shape (item-highlight document item zoom {:erase? true})]
+                         (with-meta shape {:key (second item)})))) items)))
      (when-not editing?
        (if selection-preview
          [:g {:data-selection-preview true :aria-hidden true}
@@ -6107,9 +6116,11 @@
                           :overall-plus "Click a bracket to increase its charge"
                           :overall-minus "Click a bracket to decrease its charge"
                           :double-dagger "Click a bracket to toggle its transition-state mark")
-    :erase (if (seq (get-in state [:gesture :erased]))
-             "Release to erase · Esc cancels"
-             "Click an item or drag across several to erase · Esc to finish")
+    :erase (cond
+             (seq (get-in state [:gesture :erased])) "Release to erase · Esc cancels"
+             (seq (get-in (editor/document state) [:objects (second (:hover state)) :bracket-peers]))
+             "Click the bracket or label to erase the repeat unit"
+             :else "Click an item or drag across several to erase · Esc to finish")
     :bond (let [properties (:bond-properties state)
                 preview-error (get-in state [:bond-hover-preview :error])
                 aimed-at (get-in state [:gesture :bond-target :kind])
