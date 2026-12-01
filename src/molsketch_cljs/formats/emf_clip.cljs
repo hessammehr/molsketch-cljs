@@ -484,7 +484,9 @@
     colour [[(mask-operation type colour) polygons]]
     gradient (mapcat #(mask-layers % type options)
                      (gradient-ink polygons (mask-gradient gradient type) matrix))
-    pattern (tiled-mask-layers polygons matrix pattern type options)))
+    pattern (if (:opacity pattern)
+              (soft-mask "SVG masks with partly transparent patterns")
+              (tiled-mask-layers polygons matrix pattern type options))))
 
 (defn- mask-path-layers [{:keys [matrix style] :as item} type options]
   (let [{:keys [fill fill-gradient fill-pattern stroke stroke-gradient stroke-pattern fill-rule stroke-first?]} style
@@ -536,15 +538,20 @@
         (when-let [ink (polygon-ink joined colour)] [ink]))
       :else items)))
 
-(defn- pattern-ink [polygons pattern matrix options]
+(defn- pattern-ink [polygons {:keys [items opacity] :as pattern} matrix options]
   (let [tiles (mapv (fn [[local visible]] [local (region visible)])
-                    (pattern-tiles polygons pattern matrix (:pattern-budget options)))]
-    ;; Tiles don't overlap. Retain each source layer's order and join its opaque ink.
-    (into [] (mapcat (fn [item]
-                       (join-layer-ink (into [] (mapcat (fn [[local clip]]
-                                                        (clip-items [(transform-item local item)] clip
-                                                                    (assoc options :pattern-tile? true)))) tiles))))
-          (:items pattern))))
+                    (pattern-tiles polygons pattern matrix (:pattern-budget options)))
+        options (cond-> (assoc options :pattern-tile? true)
+                  opacity (assoc :sample-paints? true))
+        ;; Tiles are disjoint, so each source layer can join across tile edges.
+        paint-layer (fn [item]
+                      (join-layer-ink
+                        (into [] (mapcat (fn [[local clip]]
+                                          (clip-items [(transform-item local item)] clip options))) tiles)))
+        ink (into [] (mapcat paint-layer) items)]
+    (if (and opacity (seq ink))
+      [{:kind :opacity-group :effect :pattern :opacity opacity :items ink}]
+      ink)))
 
 (defn- paint-items [polygons matrix colour gradient pattern {:keys [sample-paints?] :as options}]
   (cond

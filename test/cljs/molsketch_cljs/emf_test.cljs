@@ -929,7 +929,7 @@
                 [:defs
                  [:pattern {:id "blocks" :patternUnits "userSpaceOnUse" :x 5 :y 7 :width 20 :height 15 :fill "#407d88"}
                   [:rect {:x 2 :y 3 :width 3 :height 4}]]
-                 [:pattern {:id "shift" :href "#blocks" :patternTransform "translate(1,2)"}]
+                 [:pattern {:id "shift" :href "#blocks" :patternTransform "translate(1,2)" :opacity 0}]
                  [:pattern {:id "mapped" :x 0.1 :y 0.1 :width 0.2 :height 0.25 :viewBox "0 0 20 20"}
                   [:rect {:width 5 :height 5 :fill "#69517e"}]]
                  [:pattern {:id "nested" :patternUnits "userSpaceOnUse" :width 40 :height 15}
@@ -949,6 +949,27 @@
     (is (v/inside-polygon? edges [29 28]))
     (is (not (v/inside-polygon? edges [26 28])))
     (is (not (v/inside-polygon? edges [49 28])))))
+
+(deftest translucent-pattern-composites-overlapping-marks-before-applying-paint-opacity
+  (let [source [:svg {:width 40 :height 36 :overflow "visible"}
+                [:defs
+                 [:pattern {:id "tile" :patternUnits "userSpaceOnUse" :width 20 :height 20}
+                  [:rect {:y 2 :width 16 :height 8 :fill "#ff0000"}]
+                  [:rect {:x 6 :width 6 :height 16 :fill "#0000ff"}]]]
+                [:rect {:width 40 :height 20 :fill "url(#tile)" :fill-opacity "50%"}]
+                [:path {:d "M0 29H40" :fill "none" :stroke "url(#tile)" :stroke-width 10 :stroke-opacity ".25"}]]
+        reject! (fn [message] (throw (js/Error. message)))
+        scene (emf-svg/scene source reject! (constantly {}))
+        [fill stroke :as ink] (emf-clip/prepare scene reject! (constantly {}))
+        sample (fn [item] (partial pixel-at (emf-bitmap/prepare-group item {} reject!)))
+        fill-pixel (sample fill)
+        stroke-pixel (sample stroke)]
+    (is (= [:opacity-group :opacity-group] (mapv :kind ink)))
+    (is (= [128 0 0 128] (fill-pixel [3 6]) (fill-pixel [23 6])))
+    (is (= [0 0 128 128] (fill-pixel [8 6]) (fill-pixel [28 6])))
+    (is (= [0 0 0 0] (fill-pixel [18 6]) (fill-pixel [3 16])))
+    (is (= [64 0 0 64] (stroke-pixel [3 26])))
+    (is (= [0 0 64 64] (stroke-pixel [8 26])))))
 
 (deftest unsupported-patterns-report-omitted-paint-and-keep-the-stroke
   (let [source (str "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'>"

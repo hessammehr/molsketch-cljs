@@ -450,7 +450,7 @@
 
 (def ^:private pattern-attributes
   [:x :y :width :height :viewBox :preserveAspectRatio :patternUnits :patternContentUnits :patternTransform
-   :overflow :clip-path :opacity])
+   :overflow :clip-path])
 
 (defn- pattern-definition [ids id visiting]
   (when (visiting id) (throw (ex-info "circular SVG pattern references" {})))
@@ -480,9 +480,8 @@
         dimensions (if relative-tile? [1 1] viewport)
         [width height :as size] (mapv length-in ((juxt :width :height) attrs) dimensions)
         [x y] (mapv length-in ((juxt :x :y) attrs) dimensions)]
-    (when (and (pos? width) (pos? height) (seq items) (pos? (alpha (:opacity attrs)))
+    (when (and (pos? width) (pos? height) (seq items)
                (or (not (or relative-tile? relative-content?)) (and bw (pos? bw) (pos? bh))))
-      (when (or (< opacity 1) (< (alpha (:opacity attrs)) 1)) (warn! "partial SVG pattern opacity"))
       (when (= "visible" (:overflow attrs)) (warn! "SVG patterns with visible overflow"))
       (let [[sx sy] (if relative-tile? [bw bh] [1 1])
             to-user (if relative-tile? [sx 0 0 sy l t] identity-matrix)
@@ -494,7 +493,8 @@
                            :matrix (multiply [(/ 1 sx) 0 0 (/ 1 sy) 0 0] content-scale)
                            :viewport (cond box (subvec box 2) relative-content? [1 1] :else viewport))]
         (when-not (inverse matrix) (throw (ex-info "singular SVG pattern transforms" {})))
-        {:matrix matrix :size size :items (with-clip content (:clip-path attrs) #(child-items % items))}))))
+        (cond-> {:matrix matrix :size size :items (with-clip content (:clip-path attrs) #(child-items % items))}
+          (< opacity 1) (assoc :opacity opacity))))))
 
 (defn- paint-in-frame [origin destination paint]
   (when paint

@@ -2268,10 +2268,18 @@ async function checkVectorClipExport(t, { fixture, filename, sourceSelector, cli
     await file.click();
     await openFileSubmenu(tools, "Save");
     const [download] = await Promise.all([page.waitForEvent("download"), tool(`Save ${format.toUpperCase()}`)]);
-    const message = format === "emf" ? emfNotice : "Drawing exported";
-    await page.getByRole("status").getByText(message, { exact: true }).waitFor();
     const artifacts = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
     if (artifacts) await download.saveAs(resolve(artifacts, `${filename}.${format}`));
+    if (format === "emf" && Array.isArray(emfNotice)) {
+      await file.click();
+      await tool("Transfer details…");
+      const details = page.getByRole("dialog", { name: "Transfer details", exact: true });
+      for (const notice of emfNotice) await details.getByText(notice, { exact: true }).waitFor();
+      await details.getByRole("button", { name: "Close transfer details", exact: true }).click();
+    } else {
+      const message = format === "emf" ? emfNotice : "Drawing exported";
+      await page.getByRole("status").getByText(message, { exact: true }).waitFor();
+    }
     return readFile(await download.path());
   };
   const emf = emfRecords(await save("emf"));
@@ -2380,6 +2388,33 @@ test("export translucent SVG fills and strokes with vector chemistry and live la
   sourceSelector: "path[fill-opacity='50%']", clipCount: 2, fillColours: [0xd6e9ed],
   emfNotice: "EMF sampled partly transparent SVG solid paint into transparent images. Save SVG to retain the vector artwork.",
   alphaImages: 3, textRuns: ["Translucent fill", "Translucent stroke"], dropAt: [750, 320],
+}));
+
+test("export translucent SVG patterns with vector bonds and labels", t => checkVectorClipExport(t, {
+  fixture: "translucent-pattern.svg", filename: "Benzene with translucent patterns",
+  sourceSelector: "pattern[id]", clipCount: 1, fillColours: [0xe8ece4],
+  emfNotice: [
+    "EMF composited translucent SVG patterns into transparent images. Save SVG to retain the vector patterns.",
+    "EMF composited soft SVG masks into transparent images. Save SVG to retain their vector artwork.",
+  ],
+  alphaImages: 3, textRuns: ["Hatched fill", "Dashed stroke", "Pattern mask"], dropAt: [750, 320],
+  pixelCheck: { size: [268, 102] },
+  checkEmf: records => {
+    assert.equal(records.filter(({ kind }) => kind === 95).length, 10, "The benzene strokes and guide stay vector");
+    const opacity = records.filter(({ kind }) => kind === 114).map(({ bytes }) => {
+      const offset = bytes.readUInt32LE(92);
+      const end = offset + bytes.readUInt32LE(96);
+      let maximum = 0;
+      let clear = false;
+      for (let i = offset + 3; i < end; i += 4) {
+        maximum = Math.max(maximum, bytes[i]);
+        clear ||= bytes[i] === 0;
+      }
+      assert.ok(clear, "The transparent spaces between marks remain open");
+      return maximum;
+    });
+    assert.deepEqual(opacity, [128, 102, 89], "Pattern layers composite before applying opacity");
+  },
 }));
 
 test("transfer nested SVG symbols with a separate inherited colour for each placement", async t => {

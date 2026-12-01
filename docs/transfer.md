@@ -42,9 +42,9 @@ For WordCraft, choose **File → Save → EMF**, then **Insert → Pictures** in
 
 ## EMF graphics
 
-EMF exports opaque SVG gradients and hard transparency stops as vector colour bands. Gradual fades use transparent images for the affected fills or strokes. Surrounding bonds, text and opaque artwork stay vector. Save SVG to retain the original gradient definitions. [EMF alpha blending](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emf/34e07d4f-aee6-4b63-a4bb-96996ad47669)
+EMF exports opaque SVG gradients and hard transparency stops as vector colour bands. Opaque patterns also stay vector. Gradual fades and translucent patterned fills or strokes use transparent images for the affected paint. Surrounding bonds, labels and opaque artwork stay vector. Save SVG to retain the original gradients and patterns. [EMF alpha blending](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emf/34e07d4f-aee6-4b63-a4bb-96996ad47669)
 
-EMF keeps fully open or closed SVG mask regions as vector cutouts, including masks made from letters in supported fonts, hard gradient stops and repeated patterns. Save SVG for soft masks or unsupported fonts.
+EMF keeps fully open or closed SVG mask regions as vector cutouts, including masks made from letters in supported fonts, hard gradient stops and repeated patterns. Soft masks use a transparent image for the masked area. Save SVG to keep the editable mask and its paint.
 
 EMF keeps SVG arrowheads and other vertex markers on paths, lines and polygons as vectors. It preserves solid colours borrowed from the line or fill. Save SVG to retain markers that borrow a gradient or pattern.
 
