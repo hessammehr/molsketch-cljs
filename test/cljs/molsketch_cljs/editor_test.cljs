@@ -143,7 +143,8 @@
     (is (nil? (get-in (e/document both) [:nodes 1 :isotope])))
     (is (= [[1 2]] (get-in (e/document both) [:schemes 5 0 :manual-map])))
     (is (empty? (get-in (e/document one) [:schemes 5 0 :atom-map])))
-    (is (re-find #"Removes incompatible atom maps" (get-in one [:structure-preview :summary])))
+    (is (= "Previewing 2 atoms · Removes incompatible atom maps" (get-in one [:structure-preview :preview-label])))
+    (is (= "Updated 2 atoms · Removed incompatible atom maps" (:message (e/finish-structure-preview one true))))
     (is (= document (e/document (e/cancel one))))))
 
 (deftest subtracting-an-atom-also-removes-selected-bonds-that-would-carry-it

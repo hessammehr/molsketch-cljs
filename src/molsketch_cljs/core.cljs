@@ -6843,41 +6843,59 @@
 (def ^:private selected-atom-elements
   (into [["" "Keep current"]] (map (fn [symbol] [symbol symbol])) (sort (map name (rest atoms/elements)))))
 
-(defn- selected-atom-heading [{:keys [app-state] :as session} {:keys [ids element fields chemistry?]}]
-  [:div.selected-atom-heading {:on-key-down #(preview-field-keys! session %)}
-   [:strong (str "Edit " (count ids) " atoms")]
-   [:select {:aria-label "Element" :title "Replace selected elements" :value (:elem fields "")
-             :auto-focus (nil? element)
-             :on-change #(swap! app-state editor/change-atom-labels :elem (.. % -target -value))}
-    (for [[value text] selected-atom-elements]
-      ^{:key value} [:option {:value value} text])]
-   [:button {:type "button" :aria-label "Atom chemistry" :aria-pressed (boolean chemistry?)
-             :title "Edit formal charge, radicals and hydrogens"
-             :on-mouse-down focus-pressed-button!
-             :on-click #(swap! app-state update-in [:structure-preview :atom-labels :chemistry?] not)}
-    (tool-icons/icon :formal-plus)]])
+(def ^:private selected-atom-sections
+  [[:element "Element and isotope" "Element & isotope"]
+   [:chemistry "Atom chemistry" "Chemistry" :formal-plus]
+   [:appearance "Label appearance" "Appearance" :text]])
+
+(defn- selected-atom-toolbar [{:keys [app-state] :as session} {:keys [atom-labels before? preview]} section]
+  (let [{:keys [ids element]} atom-labels
+        count-label (str (count ids) " atoms")]
+    [:div.selected-atom-toolbar {:role "toolbar" :aria-label (str "Edit " count-label)
+                                :on-key-down inline-toolbar-navigation! :on-mouse-down focus-pressed-button!}
+     [:strong count-label]
+     [:div.selected-atom-sections {:role "group" :aria-label "Atom settings"}
+      (for [[key label text icon] selected-atom-sections]
+        ^{:key key}
+        [:button {:type "button" :aria-label label :title label :aria-pressed (= section key)
+                  :on-click #(swap! app-state assoc-in [:structure-preview :atom-labels :section] key)}
+         (if icon (tool-icons/icon icon) (tool-icons/element-icon (or element :C)))
+         [:span text]])]
+     [:div.selected-atom-actions
+      [:button {:type "button" :aria-label "Fit selected atoms" :title "Fit selected atoms · Shift-F"
+                :on-click #(fit! session true)}
+       (tool-icons/icon :fit-drawing)]
+      [:button {:type "button" :aria-label (if before? "After" "Before") :aria-pressed (boolean before?)
+                :title (if before? "Show edited atoms" "Compare with the original atoms")
+                :disabled (nil? preview)
+                :on-click #(swap! app-state update-in [:structure-preview :before?] not)}
+       (tool-icons/icon :compare)]
+      [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
+                :on-click #(finish-structure-preview! session false)}
+       (tool-icons/icon :cancel)]
+      [:button {:type "button" :aria-label "Apply" :title "Apply · Enter" :disabled (nil? preview)
+                :on-click #(finish-structure-preview! session true)}
+       (tool-icons/icon :apply)]]]))
 
 (def ^:private written-hydrogen-choices
   (into [["" "Keep current"] ["auto" "Automatic"]] (map #(vector (str %) (str %))) (range 15)))
 
-(defn- selected-atom-fields [{:keys [app-state] :as session} {:keys [ids element mass-hint fields chemistry?]} error]
+(defn- selected-atom-fields [{:keys [app-state] :as session} {:keys [element mass-hint fields]} section]
   (let [change! #(swap! app-state editor/change-atom-labels %1 %2)
         replacement (some-> (:elem fields) not-empty keyword)
         isotope-element (or replacement element)
         field (fn [key]
                 {:value (get fields key "")
                  :on-change #(change! key (.-value (.-target %)))})]
-    [:div.preview-fields
-     {:role "group" :aria-label (str (count ids) " selected atoms")
-      :class (when chemistry? "atom-chemistry-fields")
-      :on-key-down #(preview-field-keys! session %)}
-     (if chemistry?
+    [:div.preview-fields.selected-atom-fields
+     {:role "group" :aria-label (second (first (filter #(= section (first %)) selected-atom-sections)))
+      :data-atom-section (name section) :on-key-down #(preview-field-keys! session %)}
+     (case section
+       :element
        [:<>
-        [:label [:span "Formal charge"]
-         [:input (merge (field :charge) {:type "text" :auto-focus true :placeholder "Keep current"})]]
-        (label-choices "Radical" (field :radical) (into [["" "Keep current"]] radical-choices))
-        (label-choices "Written hydrogens" (field :hydrogens) written-hydrogen-choices)]
-       [:<>
+        (label-choices "Element" (assoc (field :elem) :auto-focus (nil? isotope-element)
+                                      :aria-label "Element" :title "Replace selected elements")
+                       selected-atom-elements)
         (when isotope-element
           [:div.selected-isotope
            [:label [:span (str (name isotope-element) " isotope mass")]
@@ -6886,12 +6904,26 @@
                                             :title "Use 0 for natural abundance"})]]
            [:button {:type "button" :title "Use natural isotopic abundance"
                      :on-mouse-down focus-pressed-button!
-                     :on-click #(change! :isotope "0")} "Natural"]])
+                     :on-click #(change! :isotope "0")} "Natural"]])]
+       :chemistry
+       [:<>
+        [:label [:span "Formal charge"]
+         [:input (merge (field :charge) {:type "text" :input-mode "numeric" :auto-focus true :placeholder "Keep current"})]]
+        (label-choices "Radical" (field :radical) (into [["" "Keep current"]] radical-choices))
+        (label-choices "Hydrogens" (assoc (field :hydrogens) :aria-label "Written hydrogens") written-hydrogen-choices)]
+       :appearance
+       [:<>
         [:label [:span "Label size (pt)"]
-         [:input (merge (field :label-size) {:type "text" :input-mode "decimal" :placeholder "Keep current"})]]
+         [:input (merge (field :label-size) {:type "text" :input-mode "decimal" :auto-focus true :placeholder "Keep current"})]]
         (label-choices "Label font" (field :label-font) label-fonts)
         (label-choices "Typeface" (field :typeface) label-faces)
-        (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))])
+        (label-choices "Label position" (field :alignment) (into [["" "Keep current"]] label-positions))])]))
+
+(defn- selected-atom-controls [session {:keys [atom-labels error title] :as draft}]
+  (let [section (:section atom-labels :element)]
+    [:section.reaction-panel.selected-atom-editor {:aria-label (str title " preview")}
+     [selected-atom-toolbar session draft section]
+     ^{:key section} [selected-atom-fields session atom-labels section]
      (when error [:div.preview-error {:role "alert"} error])]))
 
 (defn- circle-colour-chip [colour]
@@ -7203,16 +7235,12 @@
 
 (defn structure-preview-controls [{:keys [app-state] :as session}
                                   {:keys [preview before? inspecting? inspection-aromatic title apply-label
-                                          atom-labels error hint scope-label apply-after-on-dismiss? chair-options chair-index]}]
+                                          error hint scope-label apply-after-on-dismiss? chair-options chair-index]}]
   [:section.reaction-panel.reaction-row {:aria-label (str title " preview")
                                          :aria-description scope-label
                                          :class (when chair-options "chair-preview")}
-   (if atom-labels [selected-atom-heading session atom-labels] [:strong title])
-   (when atom-labels [selected-atom-fields session atom-labels error])
+   [:strong title]
    [:div.reaction-actions {:on-mouse-down focus-pressed-button!}
-    (when atom-labels
-      [:button {:type "button" :aria-label "Fit selected atoms" :title "Fit selected atoms · Shift-F"
-                :on-click #(fit! session true)} "Fit"])
     [:button {:type "button" :aria-pressed (boolean before?) :disabled (nil? preview)
               :on-click #(swap! app-state update :structure-preview assoc :before? true :inspecting? false)} "Before"]
     [:button {:type "button" :aria-pressed (and (some? preview) (not (or before? inspecting?))) :disabled (nil? preview)
@@ -7232,7 +7260,7 @@
               :aria-label apply-label :title (if apply-after-on-dismiss? (str apply-label " · Enter") "Enter")
               :disabled (nil? preview)}
      (if (or apply-after-on-dismiss? chair-options) (tool-icons/icon :apply) apply-label)]]
-   (when (and error (not atom-labels)) [:p {:role "alert"} error])
+   (when error [:p {:role "alert"} error])
    (when hint [:p {:role "status" :style (when before? {:visibility "hidden"})} hint])])
 
 (defn- fit-drawing-control [{:keys [svg-element] :as session}]
@@ -7433,7 +7461,8 @@
        [:div.cleanup-comparison
         [toolbox session state document true narrow-toolbar?]
         [structure-preview-controls session structure-preview]]
-       (and (:structure-preview state) (not floating?)) [structure-preview-controls session (:structure-preview state)]
+       (:atom-labels structure-preview) [selected-atom-controls session structure-preview]
+       (and structure-preview (not floating?)) [structure-preview-controls session structure-preview]
        (and reaction (not destination-choice))
        [reaction-panel/panel reaction
         {:change! (fn [f & args] (apply swap! app-state editor/change-reaction f args))
@@ -7874,9 +7903,14 @@
              (get-in state [:gesture :drag-hint])
              (get-in state [:nudge :obstruction])
              (:reaction-spacing-message (or motion (:atom-edit state) (:bond-edit state) (:structure-preview state) state))
-             (when-let [{:keys [preview summary preview-label pending-label layout-scheme]} (:structure-preview state)]
+             (when-let [{:keys [preview summary preview-label pending-label layout-scheme atom-labels before? error]}
+                        (:structure-preview state)]
                (cond ring-fill-edit "Choose a fill · Enter applies · Esc cancels"
                      circle-edit "Enter applies · Esc cancels"
+                     atom-labels (cond error "Correct the atom edit before applying"
+                                       before? "Showing original atoms"
+                                       preview preview-label
+                                       :else "Choose properties for the selected atoms")
                      layout-scheme (if preview "Enter applies · Esc cancels" "Esc closes the layout preview")
                      :else (if preview (or preview-label summary) pending-label)))
              (when (get-in state [:gesture :connect-to])

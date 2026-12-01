@@ -678,12 +678,47 @@
 :where(.molsketch-editor) .preview-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 5px 8px; }
 :where(.molsketch-editor) .preview-fields label { display: grid; gap: 3px; font-size: 12px; }
 :where(.molsketch-editor) .preview-fields input { font: inherit; color: inherit; width: 7.5em; padding: 5px; border: 1px solid #cdd6d2; border-radius: 4px; }
-:where(.molsketch-editor) .atom-chemistry-fields { display: grid; grid-template-columns: minmax(0, .8fr) repeat(2, minmax(0, 1fr)); width: min(100%, 350px); }
-:where(.molsketch-editor) .atom-chemistry-fields :is(label, input, select) { min-width: 0; width: 100%; }
-:where(.molsketch-editor) .atom-chemistry-fields .preview-error { grid-column: 1 / -1; }
-:where(.molsketch-editor) .selected-isotope { display: flex; align-items: flex-end; gap: 4px; }
-:where(.molsketch-editor) .selected-atom-heading { display: flex; align-items: center; gap: 7px; }
 :where(.molsketch-editor) .preview-error { flex-basis: 100%; color: #8f3529; }
+:where(.molsketch-editor) .selected-atom-editor { flex: none; display: grid; gap: 4px; padding: 4px 6px; font-size: 13px; }
+:where(.molsketch-editor) .selected-atom-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+:where(.molsketch-editor) .selected-atom-toolbar > strong { white-space: nowrap; }
+:where(.molsketch-editor) :is(.selected-atom-sections, .selected-atom-actions) { display: flex; gap: 2px; }
+:where(.molsketch-editor) .selected-atom-actions { margin-inline-start: auto; }
+:where(.molsketch-editor) :is(.selected-atom-toolbar, .selected-atom-fields) button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  min-width: 28px; min-height: 28px; padding: 3px 5px;
+}
+:where(.molsketch-editor) .selected-atom-toolbar button[aria-pressed="true"] { background: #e2eee9; color: #23544e; }
+:where(.molsketch-editor) .selected-atom-actions button[aria-label="Apply"]:enabled {
+  background: #345e5c; color: white; border-color: #345e5c;
+}
+:where(.molsketch-editor) .selected-atom-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(80px, 100%), 1fr));
+  gap: 4px 6px; width: min(100%, 490px); padding: 2px 2px 3px; align-items: end;
+}
+:where(.molsketch-editor) .selected-atom-fields[data-atom-section="element"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); max-width: 320px;
+}
+:where(.molsketch-editor) .selected-atom-fields[data-atom-section="chemistry"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 390px;
+}
+:where(.molsketch-editor) .selected-atom-fields :is(label, input, select) { width: 100%; min-width: 0; }
+:where(.molsketch-editor) .selected-atom-fields select {
+  font: inherit; color: inherit; background: white; border: 1px solid #cdd6d2; border-radius: 4px; padding: 4px 3px;
+}
+:where(.molsketch-editor) .selected-isotope { display: flex; align-items: end; gap: 4px; min-width: 0; }
+@container (max-width: 490px) {
+  :where(.molsketch-editor) .selected-atom-toolbar > strong { font-size: 12px; }
+  :where(.molsketch-editor) .selected-atom-toolbar button { width: 28px; height: 28px; padding: 2px; }
+  :where(.molsketch-editor) .selected-atom-sections button > span { display: none; }
+}
+:where(.molsketch-editor[data-short-pane]) .selected-atom-editor { padding-block: 3px; gap: 3px; }
+:where(.molsketch-editor[data-short-pane]) .selected-atom-fields {
+  max-height: 48px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+:where(.molsketch-editor[data-short-pane]) .selected-atom-editor > .preview-error {
+  max-height: 2lh; overflow-y: auto; overscroll-behavior: contain;
+}
 :where(.molsketch-editor) .reaction-actions { margin-left: auto; }
 :where(.molsketch-editor) .reaction-panel p { margin: 5px 0 0; font-size: 13px; color: #52605c; }
 :where(.molsketch-editor[data-short-pane]) .reaction-scheme { padding: 3px 4px; }

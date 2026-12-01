@@ -6693,7 +6693,7 @@
         fields (cond-> (assoc fields field value) (= field :elem) (dissoc :isotope))
         state (-> state
                   (assoc-in [:structure-preview :atom-labels :fields] fields)
-                  (update :structure-preview dissoc :before? :error :preview :summary :reaction-spacing-message))
+                  (update :structure-preview dissoc :before? :error :preview :summary :preview-label :reaction-spacing-message))
         {:keys [elem isotope alignment charge radical hydrogens]} fields]
     (try
       (let [mass (when-not (str/blank? isotope) (atoms/integer isotope 0 65535 "Isotope mass"))
@@ -6709,10 +6709,13 @@
             updated (edit-atom-labels base ids properties)
             mapped (reactions/retain-compatible-atom-maps updated base)]
         (if (= base mapped) state
-          (preview-structure state (reflow-annotations base mapped {:require-bond-clearance? true})
-                             (str "Updated " (count ids) " atoms"
-                                  (when (not= (:schemes updated) (:schemes mapped))
-                                    " · Removes incompatible atom maps")))))
+          (let [maps-removed? (not= (:schemes updated) (:schemes mapped))]
+            (-> (preview-structure state (reflow-annotations base mapped {:require-bond-clearance? true})
+                                   (str "Updated " (count ids) " atoms"
+                                        (when maps-removed? " · Removed incompatible atom maps")))
+                (assoc-in [:structure-preview :preview-label]
+                          (str "Previewing " (count ids) " atoms"
+                               (when maps-removed? " · Removes incompatible atom maps")))))))
       (catch :default error (assoc-in state [:structure-preview :error] (.-message error))))))
 
 (defn begin-atom-edit [state position & [rename?]]

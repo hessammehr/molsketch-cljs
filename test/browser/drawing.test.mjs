@@ -53299,6 +53299,12 @@ test("update two selected oxygen labels with one isotope and typography preview"
   const preview = page.getByRole("region", { name: "Edit selected atoms preview" });
   const mass = preview.getByRole("textbox", { name: "O isotope mass" });
   const apply = preview.getByRole("button", { name: "Apply", exact: true });
+  const appearance = preview.getByRole("button", { name: "Label appearance", exact: true });
+  const composition = preview.getByRole("button", { name: "Element and isotope", exact: true });
+  const chemistry = preview.getByRole("button", { name: "Atom chemistry", exact: true });
+  const size = preview.getByRole("textbox", { name: "Label size (pt)", exact: true });
+  const status = page.getByRole("status");
+  assert.equal(await size.count(), 0);
   assert.equal(await mass.getAttribute("placeholder"), "Mixed masses");
   await mass.fill("18.5");
   await preview.getByRole("alert").getByText(/must be an integer/).waitFor();
@@ -53307,8 +53313,10 @@ test("update two selected oxygen labels with one isotope and typography preview"
   await mass.fill("18");
   await printed("18O").waitFor();
   await printed("18OH").waitFor();
-  await preview.getByRole("button", { name: "Before", exact: true }).click();
+  await status.getByText("Previewing 2 atoms", { exact: true }).waitFor();
+  await preview.getByRole("button", { name: "Before", exact: true }).press("Space");
   await printed("17OH").waitFor();
+  await status.getByText("Showing original atoms", { exact: true }).waitFor();
   await preview.getByRole("button", { name: "After", exact: true }).click();
   await printed("18OH").waitFor();
   await mass.press("Escape");
@@ -53317,7 +53325,8 @@ test("update two selected oxygen labels with one isotope and typography preview"
 
   await canvas.press("Enter");
   await mass.fill("18");
-  await preview.getByRole("textbox", { name: "Label size (pt)" }).fill("12");
+  await appearance.press("Enter");
+  await size.fill("12");
   await preview.getByRole("combobox", { name: "Label font" }).selectOption("Arial");
   await preview.getByRole("combobox", { name: "Typeface" }).selectOption("2");
   await page.setViewportSize({ width: 360, height: 700 });
@@ -53332,9 +53341,36 @@ test("update two selected oxygen labels with one isotope and typography preview"
     assert.ok(box.y >= viewport.y && box.y + box.height <= viewport.y + viewport.height, message);
   }
   assert.equal(await preview.evaluate(el => el.scrollWidth <= el.clientWidth), true);
-  assert.ok(viewport.height >= 470);
-  await mass.press("Enter");
+  assert.ok(viewport.height >= 550, `The editor leaves ${viewport.height}px of drawing height`);
+
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"][data-short-pane]').waitFor();
+  const toolbar = preview.getByRole("toolbar", { name: "Edit 2 atoms", exact: true });
+  const fit = preview.getByRole("button", { name: "Fit selected atoms", exact: true });
+  async function checkCompactPane() {
+    assert.ok((await canvas.boundingBox()).height >= 72);
+    assert.ok(await toolbar.evaluate(bar => {
+      const buttons = [...bar.querySelectorAll("button")];
+      const rowTop = buttons[0].getBoundingClientRect().top;
+      return buttons.length === 7 && buttons.every(button => {
+        const box = button.getBoundingClientRect();
+        return box.top === rowTop &&
+          button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+      });
+    }), "all seven toolbar buttons are on one reachable row");
+  }
+  await checkCompactPane();
+  await chemistry.press("Enter");
+  await preview.getByRole("textbox", { name: "Formal charge", exact: true }).waitFor();
+  await checkCompactPane();
+  await composition.click();
+  assert.equal(await mass.inputValue(), "18");
+  await checkCompactPane();
+  await fit.click();
+  await screenshot(page, "selected-atom-labels-shallow.png");
+  await apply.click();
   await preview.waitFor({ state: "hidden" });
+  await status.getByText("Updated 2 atoms", { exact: true }).waitFor();
   await page.setViewportSize({ width: 1280, height: 850 });
   await page.locator('.molsketch-editor[data-pane-size="[1280 850]"]').waitFor();
   await printed("18OH").waitFor();
@@ -53373,8 +53409,10 @@ test("update two selected oxygen labels with one isotope and typography preview"
   }
   await canvas.press("ControlOrMeta+a");
   await canvas.press("Enter");
-  await preview.getByRole("combobox", { name: "Label font" }).waitFor();
+  await preview.getByRole("combobox", { name: "Element", exact: true }).waitFor();
   assert.equal(await mass.count(), 0);
+  await appearance.click();
+  await preview.getByRole("combobox", { name: "Label font" }).waitFor();
   await preview.getByRole("button", { name: "Cancel" }).click();
 });
 
