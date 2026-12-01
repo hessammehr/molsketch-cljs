@@ -1098,6 +1098,31 @@
       (is (< (endpoint-error line reverse-line) 1e-8))
       (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.01)))))
 
+(deftest double-bonds-between-two-forks-match-native-axial-strokes
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/native/alkene-edit-matrix.cdxml" "utf8"))
+        reference "test/fixtures/native/alkene-edit-matrix.svg"
+        outlines (native-polygons reference)
+        strokes (native-bond-strokes reference)]
+    (doseq [id [1190 1290]
+            :let [bond (get-in document [:bonds id])
+                  [a b] (m/ends bond)
+                  [axial inset] (rendered-lines document id)
+                  edited (-> (m/edit-bond document id {:order 1}) (construction/change-bond id {:order 2}))]]
+      (is (= 3 (count (m/neighbours document a)) (count (m/neighbours document b))))
+      (is (= axial (mapv #(get-in document [:nodes % :pos]) (m/ends bond))))
+      (is (= -1 (drawing/double-side document bond)))
+      (is (= [axial inset] (rendered-lines edited id)))
+      ;; ChemDraw bevels both ends of the axial outline at the forks.
+      (is (some (fn [outline]
+                  (every? (fn [point] (some #(< (v/distance % point) 0.012) outline)) axial))
+                outlines))
+      (is (< (endpoint-error inset (:ends (closest-stroke strokes inset))) 0.012))
+      (doseq [reopened [(-> edited cdxml/write cdxml/read)
+                       (-> edited chemdraw/write cdx/write cdx/read chemdraw/read)]]
+        (is (nil? (get-in reopened [:bonds id :double-side])))
+        (doseq [[expected actual] (map vector [axial inset] (rendered-lines reopened id))]
+          (is (< (endpoint-error expected actual) 0.001)))))))
+
 (deftest tilted-terminal-double-strokes-clear-their-isotope-label
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/tilted-terminal-doubles.cdxml" "utf8"))
         sheet "test/fixtures/native/tilted-terminal-doubles.svg"

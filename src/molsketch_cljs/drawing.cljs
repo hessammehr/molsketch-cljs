@@ -892,6 +892,9 @@
       (and (not start-label?) (not end-label?) (= 1 (count start-branches) (count end-branches))
            (= #{-1 1} (set (concat begin end))))
       {:side (if (< a b) (first begin) (first end)) :write-side? true}
+      ;; At two forks, an axial stroke joins both branches at each end.
+      (and (not start-label?) (not end-label?) (= #{-1 1} (set begin) (set end)))
+      {:side (if (< a b) -1 1) :write-side? true :axial-tie? true}
       (and (not start-label?) (not end-label?) (some #{side} begin) (some #{side} end)) {:side side})))
 
 (defn- compute-double-placement [document bond]
