@@ -20,6 +20,7 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 ## Drawing and interaction
 
 - [x] Expand **… Options** inside the floating selection toolbar. Group actions by selection, transform, arrangement, layers, typography and inspection. Keep the toggle reachable and switch to Colour or Reaction in one tap in short panes. Ring and typography chevrons open attached icon drawers. On ethylcyclohexane, **Flip branch** mirrors the selected tail around its attachment and keeps the ring and attachment fixed through Undo, Redo and SVG reopening. Verified in standalone and React in Chromium and WebKit.
+- [x] Put precise ring and molecule choices before geometry actions in the atom and bond context menus. At 280 × 184, right-clicking the fused ring’s outer bond shows both **Select this bond** and **Select ring** without scrolling. Reopening the menu on a selected bond keeps that exact target until the user explores another scope. The standalone and React walkthroughs fill the selected face and reopen its six editable bonds and fill from a selection SVG.
 
 The standalone Chromium toolbar measures 43 CSS pixels at widths of 1280 and 960 pixels, and 73 at widths of 720, 480, 360 and 320 pixels. The 320-pixel pane gained a 32-pixel row of drawing space. The five reaction actions fit on one row down to 320 pixels.
 

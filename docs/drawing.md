@@ -18,6 +18,8 @@ With **Select**, point inside a ring to see which face you can grab. Click an un
 
 Choose **Add ring to selection** to work on several faces together. **Select ring system** picks the fused, spiro and bridged rings while leaving side chains and bonds to separate rings out of the selection. These commands also work inside grouped artwork. Point at an action to preview the resulting selection.
 
+On a fused ring’s outer bond, **Select this bond** and **Select ring** appear before the geometry commands. If the bond is already selected, the menu keeps it highlighted until you point at a wider selection or press **↓** to preview one.
+
 With one face selected, **Fill** opens its colour palette. The chevron beside it opens an attached drawer with icons for ring depiction and geometry. Hover over an icon for its name. In a short pane, the palette fits beside the face when there’s room. **Custom colour** opens the picker and hex field, and the back chevron returns to the swatches. On a bond that borders one face, the context menu can pick the ring too.
 
 Open **Number atoms** from the chemical symbols drawer and click atoms in order. **Enter** applies the sequence as one edit. To enter a label such as `12a`, open the atom’s properties with **T** and edit **Atom number**.

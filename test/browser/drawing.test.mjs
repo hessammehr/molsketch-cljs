@@ -28054,6 +28054,76 @@ test("select a fused steroid scaffold without its branches", async t => {
   }
 });
 
+test("choose a fused face from its outer bond without scrolling the context menu", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, {
+    viewport: { width: 520, height: 460 }, hasTouch: true,
+  });
+  await tool("Benzene");
+  await click(146, 179);
+  await countBonds(6);
+  await tool("5-ring");
+  await drag([156, 148], [156, 115]);
+  await countBonds(10);
+  await tool("Select");
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).tap();
+
+  const edge = await shaftMidpoint(canvas.locator("[data-bond]").first().locator("line").first());
+  const menu = page.getByRole("menu", { name: "Bond options", exact: true });
+  const pickBond = menu.getByRole("menuitem", { name: "Select this bond", exact: true });
+  const pickRing = menu.getByRole("menuitem", { name: "Select ring", exact: true });
+  const status = page.getByRole("status");
+  await page.mouse.click(...edge, { button: "right" });
+  await pickBond.waitFor();
+  assert.deepEqual(await menu.getByRole("menuitem").allTextContents(),
+    ["Select this bond", "Select ring", "Select molecule", "Orient by this bond…"]);
+  const panel = await menu.boundingBox();
+  const withinMenu = async action => {
+    const button = await action.boundingBox();
+    return button.y >= panel.y && button.y + button.height <= panel.y + panel.height;
+  };
+  assert.ok(await withinMenu(pickBond) && await withinMenu(pickRing), "both precise selection scopes fit on opening");
+  await screenshot(page, "fused-edge-selection-options.png");
+  await pickBond.click();
+  await selectionAction(page, "Bond formatting").waitFor();
+  await page.mouse.click(...edge, { button: "right" });
+  await status.getByText("Delete removes the teal item", { exact: true }).waitFor();
+  assert.equal(await canvas.locator("[data-selection-preview]").count(), 0);
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await pickRing.evaluate(button => button === document.activeElement));
+  await canvas.locator("[data-selection-preview] [data-bond-highlight]").nth(5).waitFor({ state: "attached" });
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  await click(12, 12);
+
+  if (browser.browserType().name() === "chromium") {
+    const client = await page.context().newCDPSession(page);
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: edge[0], y: edge[1] }] });
+    await menu.waitFor();
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } else {
+    await page.mouse.move(...edge);
+    await canvas.press("Shift+F10");
+  }
+  await pickRing.tap();
+  await status.getByText("Ring selected", { exact: true }).waitFor();
+  await selectionAction(page, "Ring fill").tap();
+  const palette = page.getByRole("dialog", { name: "Edit ring fill", exact: true });
+  await palette.getByRole("button", { name: "#EAE5F2", exact: true }).tap();
+  await palette.getByRole("button", { name: "Apply", exact: true }).tap();
+  const fills = canvas.locator("[data-ring-fill]");
+  await fills.first().waitFor();
+  assert.equal(await fills.count(), 1);
+  await countBonds(10);
+  const output = await saveChainFixture(page, tools, "selected-fused-face", "svg", true);
+  await tools.getByLabel("File", { exact: true }).tap();
+  await tools.locator("input[type=file]").setInputFiles(output);
+  await status.getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  assert.equal(await fills.getAttribute("fill"), "#EAE5F2");
+});
+
 test("select and fill one fused face inside grouped artwork", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t, { viewport: { width: 520, height: 460 } });
   const first = [146, 179], second = [146, 123];

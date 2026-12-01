@@ -228,24 +228,29 @@
       (do (.preventDefault event) (.click (.-target event)))
       (or delta (#{"Home" "End"} key))
       (let [buttons (vec (array-seq (.querySelectorAll root "button")))
-            index (or (first (keep-indexed #(when (identical? %2 (.-target event)) %1) buttons)) 0)
-            to (case key "Home" 0 "End" (dec (count buttons)) (mod (+ index delta) (count buttons)))]
+            index (or (first (keep-indexed #(when (identical? %2 (.-target event)) %1) buttons))
+                      (if (= -1 delta) 0 -1))]
         (.preventDefault event)
-        (some-> (get buttons to) .focus)))))
+        (when (seq buttons)
+          (let [to (case key "Home" 0 "End" (dec (count buttons)) (mod (+ index delta) (count buttons)))]
+            (.focus (buttons to))))))))
 
-(defn- menu-attrs [{:keys [app-state position-menu!] :as session} label context & [{:keys [section returned-from]}]]
+(defn- menu-attrs [{:keys [app-state position-menu!] :as session} label context & [{:keys [section returned-from target]}]]
   {:role "menu" :aria-label label :tab-index -1 :data-shortcut-context (some-> context name)
    :ref (fn [menu]
           (when menu (position-menu! menu))
           (when (and menu (not (.contains menu (.-activeElement (.-ownerDocument menu)))))
             (let [return-button (when returned-from
                                   (.querySelector menu (str "[data-item-section='" (name returned-from) "']")))
-                  first-action (when section (.querySelector menu ".item-section-actions button"))]
+                  first-action (when section (.querySelector menu ".item-section-actions button"))
+                  first-button (.querySelector menu "button:not(:disabled)")]
               (cond
                 return-button (.focus return-button)
                 first-action (do (set! (.-scrollTop menu) 0) (.focus first-action))
-                :else (.focus (or (.querySelector menu "button:not(:disabled)") menu)
-                              #js {:preventScroll true})))))
+                ;; Keep the precise target highlighted until the user actually explores a larger scope.
+                (and target (some-> first-button (.hasAttribute "data-selection-scope")))
+                (.focus menu #js {:preventScroll true})
+                :else (.focus (or first-button menu) #js {:preventScroll true})))))
    :on-key-down #(key-down! session %)
    :on-key-up #(allow-overlap! app-state %)
    :on-mouse-down (fn [event]
@@ -390,7 +395,7 @@
 (defn- selection-preview-attrs [app-state items]
   (let [preview! (fn [items]
                    (swap! app-state #(cond-> % (:item-menu %) (assoc-in [:item-menu :selection-preview] items))))]
-    {:on-pointer-enter #(preview! items) :on-focus #(preview! items)
+    {:data-selection-scope true :on-pointer-enter #(preview! items) :on-focus #(preview! items)
      :on-pointer-leave #(preview! nil) :on-blur #(preview! nil)}))
 
 (defn- ring-selection-actions [{:keys [app-state] :as session} document
@@ -484,6 +489,11 @@
       [section-panel app-state menu-label (sections section)]
       [:<>
        order-actions
+       (when-not atom?
+         (let [[{:keys [face]} other] (vals (ring-fills/edge-faces document (m/ends entity)))]
+           (when (and face (not other))
+             [ring-selection-actions session document (editor/ring-selection-scopes document face) selection])))
+       [molecule-actions session document target]
        (if atom?
          (section-button app-state :atom-position (sections :atom-position))
          [:<>
@@ -508,12 +518,7 @@
        (when (and atom? (arrange/linker-site document (second target)))
          [:button {:type "button" :role "menuitem"
                    :on-click #(choose (fn [] (swap! app-state editor/begin-linker-removal (second target))) false)}
-          "Remove atom and reconnect…"])
-       (when-not atom?
-         (let [[{:keys [face]} other] (vals (ring-fills/edge-faces document (m/ends entity)))]
-           (when (and face (not other))
-             [ring-selection-actions session document (editor/ring-selection-scopes document face) selection])))
-       [molecule-actions session document target]])))
+          "Remove atom and reconnect…"])])))
 
 (defn- item-kind [document [kind :as item]]
   (case kind

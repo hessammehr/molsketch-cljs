@@ -215,6 +215,8 @@
 :where(.molsketch-editor) .canvas-wrap { position: relative; flex: 1; min-height: 0; background: white; }
 :where(.molsketch-editor) .item-menu { position: absolute; z-index: 3; display: grid; gap: 3px; width: max-content; min-width: min(164px, calc(100% - 12px)); max-width: min(238px, calc(100% - 12px)); padding: 6px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; background: #fff; border: 1px solid #cdd6d2; border-radius: 6px; box-shadow: 0 7px 23px #26383b23; }
 :where(.molsketch-editor) .item-menu button { border-color: transparent; text-align: left; }
+:where(.molsketch-editor[data-short-pane]) .item-menu { padding: 2px; gap: 2px; }
+:where(.molsketch-editor[data-short-pane]) .item-menu button { min-height: 24px; padding: 2px 7px; }
 :where(.molsketch-editor) .item-menu button[aria-current=true] { color: #23544e; background: #e1ece6; }
 :where(.molsketch-editor) .item-menu button.item-submenu,
 :where(.molsketch-editor) .item-menu button.item-submenu-back { display: flex; align-items: center; gap: 8px; }
