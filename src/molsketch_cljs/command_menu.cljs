@@ -50,13 +50,14 @@
         (do (.preventDefault event) (.stopPropagation event) (open! menu (= step -1) position!))
         (when closed-key! (closed-key! event))))))
 
-(defn menu [{:keys [label trigger class nested? disabled? closed-key! panel position! focus-scope]} & children]
+(defn menu [{:keys [label trigger class nested? disabled? closed-key! panel position! focus-scope on-close!]} & children]
   [:details {:class class
              :ref (when position! #(position-after-layout! position! %))
              :on-key-down #(key-down! nested? disabled? closed-key! position! %)
              :on-toggle (fn [event]
-                          (let [menu (.-currentTarget event)]
-                            (.setAttribute (.querySelector menu "summary") "aria-expanded" (str (.-open menu)))))
+                          (let [menu (.-currentTarget event) open? (.-open menu)]
+                            (.setAttribute (.querySelector menu "summary") "aria-expanded" (str open?))
+                            (when (and on-close! (not open?)) (on-close!))))
              :on-blur (fn [event]
                         (let [menu (.-currentTarget event)
                               scope (if focus-scope (.closest menu focus-scope) menu)

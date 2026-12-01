@@ -1993,6 +1993,10 @@
       (let [[x y] (get-in document [:nodes id :pos])]
         [:circle (assoc marker :cx x :cy y :r (/ radius zoom))]))))
 
+(defn- grouping-preview [document state]
+  (let [{:keys [base selection items]} (:grouping-preview state)]
+    (when (and (identical? base document) (identical? selection (:selection state))) items)))
+
 (defn overlay [document state fill-target id-prefix]
   (let [bridge? (= :bridge (:tool state))
         erase? (= :erase (:tool state))
@@ -2003,7 +2007,7 @@
         menu (:item-menu state)
         similar (:similar-selection state)
         inspection (or (:sdf-edit state) (:molecular-properties state))
-        selection-preview (or (:selection-preview menu) (:matches similar)
+        selection-preview (or (:selection-preview menu) (:matches similar) (grouping-preview document state)
                               (when (identical? (:base inspection) document) (:items inspection)))
         branch-preview? (:add-branches? menu)
         menu-target (:target menu)
@@ -4726,6 +4730,18 @@
    [:div.selection-command-heading {:aria-hidden true} title]
    [:div.arrange-command-group controls]])
 
+(defn- grouping-command-label [document selection group-items]
+  (let [atoms (m/selection-nodes document selection)
+        extends-chemistry? (or (some #(not (atoms %)) (m/selection-nodes document group-items))
+                               (let [bonds (m/bonds-in-selection document selection)]
+                                 (some (fn [[kind id]] (and (= :bonds kind) (not (bonds id)))) group-items)))
+        extends-artwork? (some (fn [[kind :as item]] (and (= :objects kind) (not (selection item)))) group-items)]
+    (cond
+      (and extends-chemistry? extends-artwork?) "Group with whole molecules and enclosing groups"
+      extends-chemistry? "Group with whole molecules"
+      extends-artwork? "Group with enclosing groups"
+      :else "Group")))
+
 (defn- selection-options-menu [{:keys [app-state svg-element] :as session} document selection
                                {:keys [inspection-atoms text-counts]}]
   (let [expanded (m/expand-selection document selection)
@@ -4736,11 +4752,16 @@
         whole? (arrange/complete-molecule-selection? document inspection-atoms)
         outer-groups (filter #(= :groups (first %)) (groups/roots (:groups document) selection))
         faded? (some #(contains? (:group-opacity document) (second %)) outer-groups)
+        group-roots (m/group-members document selection)
+        group-members (when (next group-roots) (m/expand-selection document group-roots))
+        group-label (when group-members (grouping-command-label document expanded group-members))
+        clear-preview! #(swap! app-state dissoc :grouping-preview)
+        preview! #(swap! app-state assoc :grouping-preview {:base document :selection selection :items group-members})
         eligible? (fn [[_ operation]]
                     (case operation
                       :align-to (arrange/alignment-reference-available? document selection)
                       (:align :distribute) layout?
-                      :group (next (m/group-members document selection))
+                      :group group-members
                       :ungroup (seq outer-groups)
                       :reflect whole?
                       :flip-branch flip?
@@ -4753,6 +4774,7 @@
       :nested? true
       :position! expand-selection-toolbar!
       :focus-scope ".selection-toolbar"
+      :on-close! clear-preview!
       :panel {:class "arrange-commands" :on-mouse-down focus-pressed-button!
               :on-scroll #(sync-selection-scroll! (.-currentTarget %))}}
      (for [[title options] selection-options]
@@ -4760,8 +4782,12 @@
          ^{:key title}
          [selection-command-section title
            (for [[label operation argument shortcut] available
-                 :let [label (if (and (= :ungroup operation) faded?) "Ungroup and remove fade" label)
-                       text (if (= :delete operation) "Delete" label)]]
+                 :let [label (cond
+                               (= :group operation) group-label
+                               (and (= :ungroup operation) faded?) "Ungroup and remove fade"
+                               :else label)
+                       text (if (= :delete operation) "Delete" label)
+                       preview? (and (= :group operation) (not= "Group" label))]]
              ^{:key label}
              [:button {:type "button" :role "menuitem" :tab-index -1
                        :aria-label (when (not= text label) label)
@@ -4770,9 +4796,13 @@
                                 (if (= :front argument)
                                   "Place the selected artwork above chemistry and other artwork"
                                   "Place the selected artwork behind chemistry and other artwork")
-                                (when shortcut (str (if (= :group operation) "Group complete molecules and selected artwork" label)
-                                                    " · " shortcut)))
+                                (when shortcut (str label " · " shortcut)))
+                       :on-pointer-enter (when preview? preview!)
+                       :on-focus (when preview? preview!)
+                       :on-pointer-leave (when preview? clear-preview!)
+                       :on-blur (when preview? clear-preview!)
                        :on-click (fn [event]
+                                   (clear-preview!)
                                    (command-menu/close! (.closest (.-currentTarget event) "details"))
                                    (case operation
                                      :delete (swap! app-state editor/delete-items selection)
@@ -8059,6 +8089,8 @@
                    "Click to add branches · Alt allows overlap"))
              (when (get-in state [:item-menu :selection-preview])
                "Choose the command to select the highlighted artwork")
+             (when (grouping-preview document state)
+               "Group includes the highlighted artwork")
              (when (= :ring-face (get-in state [:item-menu :target 0]))
                "Choose a scope for the highlighted ring")
              (when (or (get-in state [:item-menu :target]) (get-in state [:item-menu :atom-mark]))

@@ -8565,6 +8565,90 @@ test("expand selection options and flip only the selected branch", async t => {
   assert.deepEqual(await lineGeometry(canvas), after);
 });
 
+test("show the whole molecule before grouping a selected branch and caption", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await drag([437, 250], [468, 232]);
+  await tool("Ring");
+  await click(235, 250);
+  await countBonds(14);
+  await tool("Text");
+  await click(450, 215);
+  const caption = page.getByRole("textbox", { name: "Caption", exact: true });
+  await caption.fill("Ethylcyclohexane");
+  await caption.press("Enter");
+  await tool("Select");
+  await drag([423, 175], [690, 270]);
+
+  const save = (format, selection = false) => saveChainFixture(page, tools, "grouping-scope", format, selection);
+  const bondCount = svg => (svg.buffer.toString().match(/data-bond=/g) ?? []).length;
+  const status = page.getByRole("status");
+  const selectionOptions = selectionAction(page, "Selection options");
+  const menu = page.getByRole("menu", { name: "Selection options", exact: true });
+  const group = menu.getByRole("group", { name: "Grouping", exact: true })
+    .getByRole("menuitem", { name: "Group with whole molecules", exact: true });
+  const preview = canvas.locator("[data-selection-preview]");
+  const before = await save("cdx");
+  const originalSelection = await save("svg", true);
+  assert.equal(bondCount(originalSelection), 1);
+  assert.match(originalSelection.buffer.toString(), /Ethylcyclohexane/);
+  await selectionOptions.click();
+  await group.hover();
+  await status.getByText("Group includes the highlighted artwork", { exact: true }).waitFor();
+  const expectedBonds = await canvas.locator("[data-bond]").evaluateAll(bonds =>
+    bonds.slice(0, 8).map(bond => bond.getAttribute("data-bond")).sort());
+  assert.deepEqual(await preview.locator("[data-bond-highlight]").evaluateAll(bonds =>
+    bonds.map(bond => bond.getAttribute("data-bond-highlight")).sort()), expectedBonds);
+  await screenshot(page, "whole-molecule-group-scope.png");
+  await page.keyboard.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+  assert.equal(bondCount(await save("svg", true)), 1);
+
+  await selectionOptions.press("ArrowDown");
+  await group.focus();
+  await preview.waitFor({ state: "attached" });
+  await group.press("Enter");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  await preview.waitFor({ state: "detached" });
+  const selected = await save("svg", true);
+  assert.equal(bondCount(selected), 8);
+  assert.match(selected.buffer.toString(), /Ethylcyclohexane/);
+  const grouped = await save("cdxml");
+  await canvas.press("Control+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual((await save("cdx")).buffer, before.buffer);
+
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(grouped);
+  await status.getByText("Opened " + grouped.name, { exact: false }).waitFor();
+  await countBonds(14);
+  await canvas.getByText("Ethylcyclohexane", { exact: true }).click();
+  assert.equal(bondCount(await save("svg", true)), 8);
+
+  await canvas.press("Escape");
+  const leftRing = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => {
+    const line = bond.querySelector("line");
+    const point = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return { x: point.x, y: point.y };
+  }).sort((a, b) => a.x - b.x).slice(0, 6));
+  const cx = leftRing.reduce((sum, point) => sum + point.x, 0) / leftRing.length;
+  const cy = leftRing.reduce((sum, point) => sum + point.y, 0) / leftRing.length;
+  const angle = point => Math.atan2(point.y - cy, point.x - cx);
+  leftRing.sort((a, b) => angle(a) - angle(b));
+  await page.mouse.click(leftRing[0].x, leftRing[0].y);
+  await page.keyboard.down("Shift");
+  for (const { x, y } of [leftRing[2], leftRing[4]]) await page.mouse.click(x, y);
+  await page.keyboard.up("Shift");
+  assert.equal(bondCount(await save("svg", true)), 3);
+  await selectionOptions.click();
+  await group.hover();
+  await page.waitForFunction(() => document.querySelectorAll("[data-selection-preview] [data-bond-highlight]").length === 6);
+});
+
 test("drag a selected ethyl branch without stretching its attachment", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
