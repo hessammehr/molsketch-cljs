@@ -275,13 +275,25 @@
   (assoc (drawing-modifiers event) :client [(.-clientX event) (.-clientY event)]
          :pan (or (= 1 (.-button event)) (:space @app-state))))
 
+(defn- transfer-details-path [state]
+  (if (get-in state [:template :import-details]) [:template :import-details] [:transfer-details]))
+
+(defn- transfer-details [state]
+  (get-in state (transfer-details-path state)))
+
+(defn- close-transfer-details [state]
+  (update-in state (transfer-details-path state) dissoc :open?))
+
+(defn- reviewing-import? [state]
+  (get-in state [:template :import-details :open?]))
+
 (defn canvas-wheel! [{:keys [app-state] :as session} event]
   (let [mode (.-deltaMode event)
         dx (.-deltaX event) dy (.-deltaY event)
-        {:keys [view size gesture touch]} @app-state]
+        {:keys [view size gesture touch] :as state} @app-state]
     (when (or (not (zero? dx)) (not (zero? dy)))
       (.preventDefault event)
-      (when-not (or gesture touch)
+      (when-not (or gesture touch (reviewing-import? state))
         (let [position (point session event)
               mods (modifiers session event)
               [unit-x unit-y] (case mode 1 [16 16], 2 size, [1 1])]
@@ -305,10 +317,10 @@
                       error (str "Could not open " filename " · " (.-message error)))]
         (if failure
           (reset! app-state (editor/report-open state failure))
-          (do (reset! app-state
-                      (editor/report-open (editor/replace-document (measure-viewport state @svg-element) document filename)
-                                          (editor/import-message (str "Opened " filename) document)))
-              (fit! session)))))))
+          (let [opened (-> (editor/replace-document (measure-viewport state @svg-element) document filename)
+                           (editor/report-import (str "Opened " filename) document))]
+            (reset! app-state (editor/report-open opened (:message opened)))
+            (fit! session)))))))
 
 (defn load-file! [{:keys [app-state svg-element] :as session} file]
   (let [filename (.-name file)
@@ -1313,6 +1325,9 @@
           double-bonds (when (some? double-side) (seq (editor/double-bonds-for-shortcut state)))
           handled?
           (cond
+            (reviewing-import? state)
+            (do (when (= "Escape" key) (swap! app-state close-transfer-details))
+                (#{"Enter" "Escape"} key))
             (and (= :reaction-map (get-in state [:gesture :mode])) (#{"ArrowLeft" "ArrowRight"} key))
             (reaction-key session event state key lower command)
             (:gesture state) (gesture-key! session event (get-in state [:gesture :mode]) ring-key bond-properties)
@@ -4280,16 +4295,16 @@
                     :on-change #(swap! app-state assoc :chemdraw-circles? (.. % -target -checked))}]
            "Keep circles in ChemDraw saves"])]])))
 
-(defn file-menu [{:keys [svg-element] :as session} state document]
+(defn file-menu [{:keys [app-state svg-element] :as session} state document]
   (r/with-let [hover (volatile! nil)]
     [toolbox-menu [tool-icons/icon :file] "file-menu"
      [:div.toolbox-popover.file-popover
       {:on-pointer-move #(hover-file-submenu! hover %)
        :on-pointer-leave #(clear-file-hover! hover)
        :on-key-down #(navigate-file-menu! ":scope > button:not(:disabled), :scope > .file-submenu > summary" %)}
-      (when (:transfer-details state)
+      (when (transfer-details state)
         [menu-action session "Transfer details…"
-         #(swap! (:app-state session) assoc-in [:transfer-details :open?] true) {:dialog? true}])
+         #(swap! app-state assoc-in (conj (transfer-details-path state) :open?) true) {:dialog? true}])
       [menu-action session "New drawing" #(new-drawing! session)]
       [:button {:type "button" :title "Replace the current drawing" :aria-description "Replace the current drawing"
                 :on-click #(choose-drawing-files! % false)} "Open drawing…"]
@@ -4325,8 +4340,8 @@
       (when (seq (:selection state)) [save-submenu session true])
       [chemdraw-save-options session state document]]
      {:aria-label "File" :title "File"
-      :data-transfer-notice (when (:transfer-details state) true)
-      :aria-description (when (:transfer-details state) "Transfer details available")
+      :data-transfer-notice (when (transfer-details state) true)
+      :aria-description (when (transfer-details state) "Transfer details available")
       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
      {:on-pointer-down-capture #(clear-file-hover! hover)
       :on-key-down-capture #(clear-file-hover! hover)
@@ -6294,10 +6309,17 @@
       (when running? (swap! app-state update :gesture dissoc :edge-pan)))))
 
 (defn- dismiss-on-pointer-down! [{:keys [app-state svg-element]} event]
-  (let [target (.-target event)]
+  (let [target (.-target event)
+        state @app-state]
     (dismiss-menus! (.-currentTarget event) target)
-    (when (and (get-in @app-state [:transfer-details :open?]) (not (.closest target ".transfer-details")))
-      (swap! app-state update :transfer-details dissoc :open?))
+    (when (and (:open? (transfer-details state))
+               (not (.closest target ".transfer-details")))
+      (swap! app-state close-transfer-details)
+      ;; The click that dismisses review should not also place the drawing.
+      (when (and (reviewing-import? state) (some-> @svg-element (.contains target)))
+        (.preventDefault event)
+        (.stopPropagation event)
+        (events/focus-canvas! @svg-element)))
     (when (and (:item-menu @app-state) (not (.closest target ".item-menu, .shortcuts-list")))
       (swap! app-state dissoc :item-menu)
       (when (and (touch-event? event) (some-> @svg-element (.contains target)))
@@ -6906,7 +6928,7 @@
 
 (defn- transfer-details-panel [{:keys [app-state svg-element]} {:keys [heading message warnings]}]
   (let [close! (fn []
-                 (swap! app-state update :transfer-details dissoc :open?)
+                 (swap! app-state close-transfer-details)
                  (events/focus-canvas! @svg-element))]
     [:section.transfer-details
      {:role "dialog" :aria-label "Transfer details"
@@ -6942,6 +6964,7 @@
 
 (defn editor-view [{:keys [app-state svg-element attach-canvas id-prefix rendered-area] :as session} label]
   (let [state @app-state
+        details (transfer-details state)
         structure-preview (:structure-preview state)
         {:keys [ring-fill-edit circle-edit]} structure-preview
         geometry-preview? (editor/geometry-preview? structure-preview)
@@ -7101,7 +7124,8 @@
                     ;; Document capture dismisses an inline source edit before the canvas handles this click.
                     :on-pointer-down #(when-not (or (:structure-search @app-state) (editor/inline-source-active? @app-state))
                                         (canvas-pointer-down! session %))
-                    :on-pointer-move #(when-not (or (:structure-search @app-state) (editor/inline-source-active? @app-state))
+                    :on-pointer-move #(when-not (or (:structure-search @app-state) (editor/inline-source-active? @app-state)
+                                                    (reviewing-import? @app-state))
                                         (canvas-pointer-change! session % :move))
                     :on-pointer-leave #(when-not (:touch @app-state) (swap! app-state editor/pointer-leave))
                     :on-pointer-up #(canvas-pointer-change! session % :up)
@@ -7400,8 +7424,8 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
-     (when (get-in state [:transfer-details :open?])
-       [transfer-details-panel session (:transfer-details state)])
+     (when (:open? details)
+       [transfer-details-panel session details])
      [editor-footer session
         (or (when destination-choice (reaction-panel/destination-status destination-choice (:error reaction)))
              (when reaction (reaction-panel/feedback reaction (editor/map-gesture state)))
@@ -7503,4 +7527,4 @@
                  "Drag to move molecule · Enter edits ring fill · Right-click for ring options"))
              (when start? "Paste SMILES or drop a file")
              (tool-hint state))
-      (:transfer-details state)]]))
+      details]]))

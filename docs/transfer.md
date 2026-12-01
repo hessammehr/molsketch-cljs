@@ -10,7 +10,7 @@ Hover over a **Copy** or **Save** heading, or tap it on a touch screen. A short 
 
 With **File** focused, press **↓** to open it. Use **↑ / ↓** to move between commands and **Home / End** to jump to the first or last. Press **→** or **Enter** to enter **Copy**, **Save**, or their selection submenus. **←** or **Esc** returns to the heading.
 
-When a save or copy has format limitations, the status bar points to **File → Transfer details…**. Read the full notices there, including alternate formats that retain affected content. The details stay available until the next transfer or drawing.
+When an open, import, save or copy has notices, the status bar points to **File → Transfer details…**. During import, review the notices before placing the preview. The preview holds its position while you read. **Esc** or a click on the canvas closes the details and leaves placement pending. After placement, the details describe the completed transfer until the next transfer or drawing.
 
 When saving CDX from a CDXML source, transfer details name the unmapped fields and elements in the exported artwork. The selection matters. Fields attached to excluded artwork stay outside the selection’s notice.
 

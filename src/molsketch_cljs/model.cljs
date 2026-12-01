@@ -1,5 +1,6 @@
 (ns molsketch-cljs.model
   (:require [clojure.set :as set]
+            [clojure.string :as str]
             [molsketch-cljs.groups :as groups]
             [molsketch-cljs.ring-fills :as ring-fills]
             [molsketch-cljs.symbols :as symbols]
@@ -1371,10 +1372,18 @@
   ;; Import policy belongs to the transient fragment, not its saved drawing data.
   (vary-meta fragment assoc ::import-style-mode mode))
 
-(defn import-notice [fragment] (::import-notice (meta fragment)))
+(defn import-notices [fragment] (::import-notices (meta fragment)))
+
+(defn import-notice [fragment]
+  (when-let [notices (seq (import-notices fragment))]
+    (str/join " · " notices)))
+
+(defn with-import-notices [fragment notices]
+  (let [messages (into [] (comp (remove str/blank?) (distinct)) (concat (import-notices fragment) notices))]
+    (cond-> fragment (seq messages) (vary-meta assoc ::import-notices messages))))
 
 (defn with-import-notice [fragment notice]
-  (vary-meta fragment assoc ::import-notice notice))
+  (with-import-notices fragment [notice]))
 
 (defn copied-entity [fragment kind id ids offset]
   (if (= kind :groups)

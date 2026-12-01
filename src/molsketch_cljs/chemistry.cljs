@@ -1229,7 +1229,7 @@
                                      [canvas _] (m/append-document canvas document offset nil {:keep-drawing-style? (some? style)})]
                                  [canvas (+ cursor span (* 2 (get-in canvas [:style :bond-length])))]))
                              [canvas 0] documents)]
-      (cond-> combined style
+      (cond-> (m/with-import-notices combined (mapcat m/import-notices documents)) style
         (m/with-import-style-mode (if (every? #(= :generated (m/import-style-mode %)) documents) :generated :combined))))))
 
 (defn sdf-record-parts [document]

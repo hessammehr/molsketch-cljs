@@ -343,10 +343,6 @@
                       :files [(js/File. #js [blob] (str "clipboard" extension) #js {:type mime})]})))
           (.catch (constantly {:mime mime :format format :unreadable? true}))))))
 
-(defn- add-import-notices [fragment notices]
-  (let [notices (distinct (remove nil? (cons (m/import-notice fragment) notices)))]
-    (cond-> fragment (seq notices) (m/with-import-notice (str/join " · " notices)))))
-
 (defn- read-item-representations [entries style]
   (let [unreadable (filter :unreadable? entries)
         available (remove :unreadable? entries)
@@ -373,8 +369,8 @@
                                         unreadable))]
                       (cond-> fragment
                         (seq failed)
-                        (add-import-notices [(str "Could not read the clipboard’s " (str/join " and " failed)
-                                                  ". Using another clipboard format.")])))))
+                        (m/with-import-notice (str "Could not read the clipboard’s " (str/join " and " failed)
+                                                   ". Using another clipboard format."))))))
       ;; A paste event may still receive the bytes if the direct read failed.
       (when-not (seq unreadable)
         (throw (ex-info "No supported drawing on the clipboard." {}))))))
@@ -394,9 +390,8 @@
         skipped (- (count results) (count fragments))]
     (cond
       (seq fragments)
-      (add-import-notices (chemistry/combine-records fragments)
-        (cond-> (vec (keep m/import-notice fragments))
-          (pos? skipped) (conj (str "Skipped " skipped " clipboard item" (when (> skipped 1) "s") "."))))
+      (cond-> (chemistry/combine-records fragments)
+        (pos? skipped) (m/with-import-notice (str "Skipped " skipped " clipboard item" (when (> skipped 1) "s") ".")))
 
       (some :error results) (throw (some :error results))
       (not-any? some? results) (throw (ex-info "No supported drawing on the clipboard." {})))))

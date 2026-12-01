@@ -1119,10 +1119,18 @@
   (cond-> (dissoc state :template-preset)
     (and (= :template tool) (:library-preset? template)) disarm-template))
 
-(defn import-message [message fragment]
-  (str message
-       (when-let [notice (m/import-notice fragment)] (str " · " notice))
-       (when-let [warning (first (:warnings fragment))] (str " · " (:message warning)))))
+(defn- import-details [heading message fragment]
+  (let [warnings (into [] (distinct) (concat (m/import-notices fragment) (keep :message (:warnings fragment))))]
+    (when (seq warnings)
+      {:heading heading :warnings warnings :status (str/join " · " (cons message warnings))
+       :hint "Import notices in File"})))
+
+(defn report-import [state message fragment]
+  (let [details (import-details message message fragment)]
+    (cond-> (-> state
+                (dissoc :transfer-request :transfer-details)
+                (assoc :message (or (:status details) message)))
+      details (assoc :transfer-details details))))
 
 (defn- commit-import [state document]
   (let [before (get-in state [:history :present])
@@ -1144,11 +1152,11 @@
                                     {:position position})
         [document selection] (templates/place-import base fragment position 0)]
     (cond-> (-> state (commit-import document) (dissoc :template :template-point :template-preview :template-modifiers)
-                (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)}
-                       :message (import-message (cond (seq (:schemes fragment)) "Reaction inserted"
-                                                      (and (empty? (:nodes fragment)) (seq (drawing/embedded-artwork-items fragment)))
-                                                      "Artwork inserted"
-                                                      :else "Structure inserted") fragment)))
+                (assoc :selection selection :hover nil :tool :select :last-insert {:pos position :cursor (:cursor state)})
+                (report-import (cond (seq (:schemes fragment)) "Reaction inserted"
+                                     (and (empty? (:nodes fragment)) (seq (drawing/embedded-artwork-items fragment)))
+                                     "Artwork inserted"
+                                     :else "Structure inserted") fragment))
       reveal (assoc :view (reveal-bounds (:view state) (:size state) reveal)))))
 
 (defn- construction-error [error]
@@ -1224,12 +1232,12 @@
                       :message (str "Branch moved" (when removed-maps? " · Removed incompatible atom maps")))
       branch (assoc state :message "Branch copied · click another atom or press Esc")
       :else
-      (cond-> (assoc state :message (import-message
-                                     (if condition-drop "Reaction reagent linked"
-                                       (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ")
-                                            name (when repeat? " · Shift repeats · Esc finishes"))) import-source))
-        (not repeat?) (-> (dissoc :template) (assoc :tool :select))
-        (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)})))))
+      (let [message (if condition-drop "Reaction reagent linked"
+                      (str (cond fusion "Fused " shared-atom "Joined " attachment "Attached " :else "Placed ")
+                           name (when repeat? " · Shift repeats · Esc finishes")))]
+        (cond-> (if import-source (report-import state message import-source) (assoc state :message message))
+          (not repeat?) (-> (dissoc :template) (assoc :tool :select))
+          (and import-source position) (assoc :last-insert {:pos position :cursor (:cursor state)}))))))
 
 (defn arrow-item? [document [kind id]]
   (and (= :objects kind) (= :arrow (get-in document [:objects id :kind]))))
@@ -2263,11 +2271,15 @@
                                    :placement-bounds bounds :snap? snap? :reagent-drop? reagent-drop?})
         snap-after-drop? (and drop-modifiers snap?
                               (template-target (:template state) (target state position) {:shift true}))
-        state (cond-> state snap-after-drop? (assoc-in [:template :snap-after-drop?] true))]
-    (-> state
-        (cond-> (:client drop-modifiers) (track-pointer position drop-modifiers))
-        (hover-template position (or drop-modifiers preview-modifiers {}))
-        (assoc :message (import-message (import-placement-hint (:template state)) fragment)))))
+        state (cond-> state snap-after-drop? (assoc-in [:template :snap-after-drop?] true))
+        message (import-placement-hint (:template state))
+        details (import-details "Import preview" message fragment)]
+    (cond-> (-> state
+                (dissoc :transfer-request :transfer-details)
+                (cond-> (:client drop-modifiers) (track-pointer position drop-modifiers))
+                (hover-template position (or drop-modifiers preview-modifiers {}))
+                (assoc :message (or (:status details) message)))
+      details (assoc-in [:template :import-details] details))))
 
 (defn enqueue-import [state request]
   (-> state (dissoc :pending-open :paste-placement?)

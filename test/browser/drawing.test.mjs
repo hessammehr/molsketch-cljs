@@ -4657,6 +4657,96 @@ test("paste ChemDraw artwork with an implicit palette into a custom palette", as
   await screenshot(page, "implicit-palette-paste.png");
 });
 
+test("read import notices before placing a mixed batch and after opening artwork", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 310 }, hasTouch: true,
+  });
+  const file = tools.getByLabel("File", { exact: true });
+  const details = tools.getByRole("button", { name: "Transfer details…", exact: true });
+  const panel = page.getByRole("dialog", { name: "Transfer details", exact: true });
+  const close = panel.getByRole("button", { name: "Close transfer details", exact: true });
+  const cue = page.locator(".editor-status").getByText("Import notices in File", { exact: true });
+  const ghost = canvas.locator("[data-template-free-preview]");
+  const artwork = canvas.locator("[data-svg-artwork]");
+  const warning = "SVG imported as artwork. Unsupported SVG content was omitted.";
+  const pdf = { name: "vector-pages.pdf", mimeType: "application/pdf",
+    buffer: await readFile(new URL("../fixtures/transfer/vector-pages.pdf", import.meta.url)) };
+  const chart = { name: "inset.svg", mimeType: "image/svg+xml",
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="36" height="25"><rect width="32" height="20" fill="#3b7e88"/><foreignObject width="10" height="10"/></svg>') };
+  const broken = { name: "unreadable-inset-image.png", mimeType: "image/png", buffer: Buffer.from("not a PNG") };
+  await tool("Benzene");
+  await click(82, 126);
+  await countBonds(6);
+  const chemistry = await lineGeometry(canvas);
+
+  async function importFiles() {
+    await file.click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import into drawing…")]);
+    await chooser.setFiles([pdf, chart, broken]);
+    await cue.waitFor({ timeout: 10000 });
+    await ghost.locator("[data-svg-artwork]").nth(3).waitFor();
+  }
+  async function readDetails(heading) {
+    await file.click();
+    await details.click();
+    await panel.getByText(heading, { exact: true }).waitFor();
+    await panel.getByText(warning, { exact: true }).waitFor();
+    if (heading.startsWith("Opened")) return;
+    await panel.getByText("PDF pages imported as artwork. Text uses available fonts.", { exact: true }).waitFor();
+    await panel.getByText("Skipped unreadable-inset-image.png", { exact: true }).waitFor();
+  }
+  await importFiles();
+  await readDetails("Import preview");
+  await screenshot(page, "mixed-import-preview-notices.png");
+  const preview = await ghost.innerHTML();
+  await page.mouse.move(...await point([270, 175]));
+  assert.equal(await ghost.innerHTML(), preview, "reviewing details holds the placement preview");
+  await page.touchscreen.tap(...await point([270, 175]));
+  await panel.waitFor({ state: "detached" });
+  assert.equal(await ghost.innerHTML(), preview, "clicking away from details leaves placement pending");
+  await canvas.press("Escape");
+  await ghost.waitFor({ state: "detached" });
+  assert.equal(await artwork.count(), 0);
+  await file.click();
+  assert.equal(await details.count(), 0);
+  await file.press("Escape");
+
+  await importFiles();
+  await readDetails("Import preview");
+  await close.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  await page.setViewportSize({ width: 1280, height: 610 });
+  await page.locator('.molsketch-editor[data-pane-size="[1280 610]"]').waitFor();
+  await page.mouse.move(...await point([785, 260]));
+  await canvas.press("Enter");
+  await ghost.waitFor({ state: "detached" });
+  assert.equal(await artwork.count(), 4);
+  const chemistryRight = Math.max(...await canvas.locator("[data-bond]").evaluateAll(
+    bonds => bonds.map(bond => bond.getBoundingClientRect().right)));
+  assert.ok(await artwork.evaluateAll((items, right) =>
+    items.every(item => item.getBoundingClientRect().left > right), chemistryRight));
+  await readDetails("Placed imported drawing");
+  await close.click();
+  await canvas.press("ControlOrMeta+z");
+  await artwork.first().waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await artwork.nth(3).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+
+  const svg = await saveChainFixture(page, tools, "placed-mixed-import", "svg");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(svg);
+  await page.getByRole("status").getByText(`Opened ${svg.name}`, { exact: false }).waitFor();
+  await artwork.nth(3).waitFor();
+  await countBonds(6);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(chart);
+  await cue.waitFor();
+  await readDetails("Opened inset.svg");
+  assert.equal(await artwork.count(), 1);
+});
+
 test("a mixed file import keeps the readable files together and reports the skipped names", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");
