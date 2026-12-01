@@ -51,6 +51,7 @@
                                        "The drawing or selection changed during preview. Refresh the snapshot and revise the plan.")
                        (let [comparison (assoc (preview/frames document (:document result) (:selection result))
                                                :original document
+                                               :reaction-changes (preview/reaction-changes document (:document result))
                                                :snapshot (agent/json (agent/inspect (:document result) (:selection result))))]
                          (swap! state update :agent-edit #(-> % (dissoc :request)
                                                              (assoc :result result :comparison comparison)))))))
@@ -71,11 +72,26 @@
                                              "Selection updated"))))))
     (catch :default error (swap! state assoc-in [:agent-edit :error] (.-message error)))))
 
+(defn- reaction-change-list [label entries]
+  [:ul {:role "list" :aria-label label}
+   (for [[index change] (map-indexed vector entries)]
+     ^{:key index} [:li change])])
+
+(defn- reaction-summary [changes]
+  (let [[first-rows more] (split-at 2 changes)]
+    [:div.command-reaction-changes
+     [reaction-change-list "Reaction changes" first-rows]
+     (when (seq more)
+       [:details
+        [:summary (str (count more) " more reaction " (if (next more) "changes" "change"))]
+        [reaction-change-list "More reaction changes" more]])]))
+
 (defn- comparison-view [state {:keys [result comparison before? whole?]}]
-  (let [{:keys [whole focus original snapshot changed-steps]} comparison
+  (let [{:keys [whole focus original snapshot reaction-changes]} comparison
         document (if before? original (:document result))
         [l t r b] (if whole? whole focus)]
     [:div.command-preview
+     (when (seq reaction-changes) [reaction-summary reaction-changes])
      [:div.command-preview-controls
       [:button {:aria-pressed (boolean before?) :on-click #(swap! state assoc-in [:agent-edit :before?] true)} "Before"]
       [:button {:aria-pressed (not before?) :on-click #(swap! state assoc-in [:agent-edit :before?] false)} "After"]
@@ -84,8 +100,6 @@
      [:svg {:role "img" :aria-label (if before? "Before commands" "After commands")
             :viewBox (str (- l 6) " " (- t 6) " " (+ 12 (- r l)) " " (+ 12 (- b t)))}
       (drawing/structure document)]
-     (when (pos? changed-steps)
-       [:p (if (= 1 changed-steps) "1 reaction step changed" (str changed-steps " reaction steps changed"))])
      (for [[index notice] (map-indexed vector (:notices result))]
        ^{:key index} [:p notice])
      [:details

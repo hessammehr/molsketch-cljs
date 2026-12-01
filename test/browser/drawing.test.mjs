@@ -68619,7 +68619,8 @@ test("preview and apply a condition revision with its owning reaction in view", 
   await panel.getByRole("button", { name: "After", exact: true }).click();
 
   await preview({ ...edit, side: "below" });
-  await panel.getByText("1 reaction step changed", { exact: true }).waitFor();
+  await panel.getByRole("list", { name: "Reaction changes", exact: true })
+    .getByText("Step 1 · Moved “Pd/C, H2” from above to below the arrow", { exact: true }).waitFor();
   await panel.getByText("Preview snapshot", { exact: true }).click();
   const proposed = JSON.parse(await snapshot("Preview snapshot").inputValue());
   assert.deepEqual(proposed.nodes, before.nodes);
@@ -68726,6 +68727,18 @@ test("review live drawing commands and keep the canvas usable in a narrow pane",
   await checkSpace();
   await checkPreview();
   await screenshot(page, "command-review-320-short.png");
+  await plan.fill(JSON.stringify({ ...draft, commands: [{ op: "set-caption", id, side: "below", text: "Heat" }] }));
+  await preview.click();
+  const assignment = panel.getByRole("list", { name: "Reaction changes", exact: true })
+    .getByText("Step 2 · Moved “Heat” from above to below the arrow", { exact: true });
+  await assignment.waitFor();
+  await checkPreview();
+  await checkSpace();
+  assert.ok(await reachable(assignment), "the side change is readable next to the comparison");
+  await screenshot(page, "command-reaction-change-320-short.png");
+  await plan.fill(JSON.stringify(draft, null, 2));
+  await preview.click();
+  await checkPreview();
   await panel.getByText("Preview snapshot", { exact: true }).click();
   await checkSpace();
   await preview.click();
@@ -76121,7 +76134,8 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
     commands: [{ op: "unlink-reaction-artwork", kind: "conditions", items: [["objects", id]] }],
   }));
   await panel.getByRole("button", { name: "Preview commands" }).click();
-  await panel.getByText("1 reaction step changed", { exact: true }).waitFor();
+  await panel.getByRole("list", { name: "Reaction changes", exact: true })
+    .getByText("Step 1 · Unlinked “Heat” from below the arrow", { exact: true }).waitFor();
   await panel.getByText("Preview snapshot", { exact: true }).click();
   const after = JSON.parse(await panel.getByRole("textbox", { name: "Preview snapshot" }).inputValue());
   assert.deepEqual(after.selection, before.selection);

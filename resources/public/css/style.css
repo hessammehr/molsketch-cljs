@@ -442,6 +442,11 @@
 :where(.molsketch-editor) .command-preview-controls button[aria-pressed="true"] { background: #e1eae5; }
 :where(.molsketch-editor) .command-preview > svg { display: block; width: 100%; height: clamp(16px, calc(100cqh - 38px), 210px); background: white; margin: 5px 0; }
 :where(.molsketch-editor) .command-preview summary { cursor: pointer; }
+:where(.molsketch-editor) .command-reaction-changes { margin-bottom: 6px; }
+:where(.molsketch-editor) .command-reaction-changes ul { padding: 0; margin: 0; list-style: none; line-height: 1.35; }
+:where(.molsketch-editor) .command-reaction-changes li { overflow-wrap: anywhere; }
+:where(.molsketch-editor) .command-reaction-changes li + li { margin-top: 2px; }
+:where(.molsketch-editor) .command-reaction-changes details { margin-top: 3px; }
 @container (max-width: 670px) {
   :where(.molsketch-editor) .command-panel { inset: auto 6px 6px; width: auto; height: clamp(min(106px, 60%), 44%, 340px); }
 }
@@ -450,6 +455,12 @@
   :where(.molsketch-editor) .command-preview-controls button { min-height: 22px; padding: 2px 4px; font-size: 12px; }
   :where(.molsketch-editor) .command-preview > svg { height: 100cqh; margin: 0; }
   :where(.molsketch-editor) .command-preview :is(p, details) { grid-column: 1 / -1; }
+  :where(.molsketch-editor) .command-preview:has(.command-reaction-changes) {
+    grid-template-columns: 96px minmax(0, 1.65fr) minmax(0, 1fr);
+  }
+  :where(.molsketch-editor) .command-reaction-changes { grid-area: 1 / 2; margin: 0; font-size: 12px; }
+  :where(.molsketch-editor) .command-reaction-changes ul { line-height: 1.2; }
+  :where(.molsketch-editor) .command-reaction-changes + .command-preview-controls { grid-area: 1 / 1; }
 }
 :where(.molsketch-editor) .dialog-shade { position: absolute; inset: 0; z-index: 10; background: #26383b40; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center; }
 :where(.molsketch-editor) .structure-dialog { display: flex; flex-direction: column; width: min(520px, calc(100% - 16px)); max-height: calc(100% - 16px); overflow: auto; padding: clamp(8px, 4cqw, 24px); background: #f5f5f2; border-radius: 8px; box-shadow: 0 8px 40px #0003; }

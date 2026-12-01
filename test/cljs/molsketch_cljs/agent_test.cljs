@@ -1519,6 +1519,29 @@
     (is (= (:focus frames) (:focus (preview/frames after before #{}))))
     (is (< (nth (:focus frames) 2) (nth (:whole frames) 2)))))
 
+(deftest command-previews-describe-reaction-assignment-changes
+  (let [before (assoc ethanol
+                      :objects {10 {:kind :text :text "  Dry\nheat  "}
+                                11 {:kind :arrow :from [25 90] :to [110 90]}}
+                      :schemes {13 [{:id 14 :arrows [11] :above [{:object 10} {:atoms [1 2]}]
+                                     :pluses [12] :atom-map [[1 3]] :manual-map [[1 3]]}]
+                                17 [{:id 18}]})
+        after (assoc-in before [:schemes 13 0]
+                        {:id 14 :arrows [11] :below [{:object 10}] :atom-map [[2 3]] :auto-map [[2 3]]})
+        detached (update after :schemes dissoc 13)]
+    (is (empty? (preview/reaction-changes before before)))
+    (is (= ["Scheme 1 · Step 1 · Moved “Dry heat” from above to below the arrow"
+            "Scheme 1 · Step 1 · Unlinked 1 reagent from above the arrow"
+            "Scheme 1 · Step 1 · Unlinked 1 plus sign"
+            "Scheme 1 · Step 1 · Unlinked 1 mapped atom pair"
+            "Scheme 1 · Step 1 · Linked 1 mapped atom pair"]
+           (preview/reaction-changes before after)))
+    (is (= ["Scheme 1 · Step 1 · Unlinked “Dry heat” from below the arrow"
+            "Scheme 1 · Step 1 · Unlinked 1 arrow"
+            "Scheme 1 · Step 1 · Unlinked 1 mapped atom pair"
+            "Scheme 1 · Step 1 · Removed reaction step"]
+           (preview/reaction-changes after detached)))))
+
 (deftest document-style-can-switch-from-point-to-percentage-spacing
   (let [base (assoc-in ethanol [:style :bond-spacing-abs] 5.5)
         style-with (fn [properties]
