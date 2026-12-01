@@ -23285,6 +23285,144 @@ test("apply and save drawing style from a focused dimension field", async t => {
   assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
+function labelledBondStyleSource() {
+  const chain = (base, x, y) => `<fragment id="${base + 8}">
+    <n id="${base + 1}" p="${x - 14} ${y + 8}"/><n id="${base + 2}" p="${x} ${y}" Element="8"/>
+    <n id="${base + 3}" p="${x + 13} ${y}" Element="7"/><n id="${base + 4}" p="${x + 27} ${y + 8}"/>
+    <b id="${base + 5}" B="${base + 1}" E="${base + 2}"/><b id="${base + 6}" B="${base + 2}" E="${base + 3}"/>
+    <b id="${base + 7}" B="${base + 3}" E="${base + 4}"/></fragment>`;
+  const source = `<CDXML LabelFont="3" LabelSize="10" BondLength="14.3984375" LineWidth="0.907073974609375" MarginWidth="1.6015625">
+    <fonttable><font id="3" name="Helvetica" charset="utf-8"/></fonttable>
+    <page id="100">${chain(0, 160, 120)}${chain(10, 300, 148)}</page></CDXML>`;
+  return { name: "short-bonds-with-labels.cdxml", mimeType: "application/xml", buffer: Buffer.from(source) };
+}
+
+test("show the short bonds that would disappear after a drawing style change", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 900, height: 550 } });
+  const status = page.getByRole("status");
+  const open = async file => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+  };
+  await open(labelledBondStyleSource());
+  const original = await lineGeometry(canvas);
+  const markings = canvas.locator("[data-style-obstructed-bond]");
+  const offscreen = () => canvas.evaluate(svg =>
+    svg.querySelector('[data-bond="16"]').getBoundingClientRect().right < svg.getBoundingClientRect().left);
+  await canvas.hover();
+  await page.mouse.wheel(1800, 0);
+  await page.waitForFunction(() => {
+    const svg = document.querySelector("svg.canvas");
+    return svg.querySelector('[data-bond="16"]').getBoundingClientRect().right < svg.getBoundingClientRect().left;
+  });
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Drawing style…", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Drawing style", exact: true });
+  const margin = dialog.getByLabel("Label margin (pt)", { exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const error = dialog.getByRole("alert").filter({ hasText: "These settings would hide 2 bonds." });
+  await margin.fill("4");
+  await error.waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  assert.deepEqual(await markings.evaluateAll(items =>
+    items.map(item => Number(item.dataset.styleObstructedBond)).sort((a, b) => a - b)), [6, 16]);
+  assert.deepEqual(await lineGeometry(canvas), original);
+  assert.equal(await offscreen(), true);
+  const show = dialog.getByRole("button", { name: "Show bonds", exact: true });
+  await show.click();
+  const affected = canvas.locator("[data-style-obstructed-bond], [data-style-obstructing-label]");
+  const revealed = await affected.evaluateAll(items => {
+    const pane = document.querySelector("svg.canvas").getBoundingClientRect();
+    const form = document.querySelector(".drawing-style-editor").getBoundingClientRect();
+    return { pane: pane.toJSON(), form: form.toJSON(), marks: items.map(item => item.getBoundingClientRect().toJSON()) };
+  });
+  const { pane, form, marks } = revealed;
+  assert.equal(marks.length, 6);
+  assert.ok(marks.every(box =>
+    box.left >= pane.left && box.right <= pane.right && box.top >= pane.top && box.bottom <= pane.bottom &&
+    (box.left >= form.right || box.right <= form.left || box.top >= form.bottom || box.bottom <= form.top)),
+    `Show bonds reveals both bonds and their labels clear of the form: ${JSON.stringify(revealed)}`);
+  let downloads = 0;
+  page.on("download", () => downloads++);
+  await margin.press("ControlOrMeta+s");
+  await error.waitFor();
+  assert.equal(downloads, 0);
+  await screenshot(page, "drawing-style-blocked-bonds.png");
+
+  await margin.fill("2");
+  await error.waitFor({ state: "detached" });
+  await show.waitFor({ state: "detached" });
+  await markings.first().waitFor({ state: "detached" });
+  const preview = await lineGeometry(canvas);
+  assert.equal(preview.length, 6);
+  assert.notDeepEqual(preview, original);
+  await apply.click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    const saved = await saveChainFixture(page, tools, "visible-bond-style", format);
+    await open(saved);
+    assert.deepEqual(await lineGeometry(canvas), preview);
+  }
+});
+
+test("preserve painted bonds when changing one or several local margins", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(labelledBondStyleSource());
+  await countBonds(6);
+  const original = await lineGeometry(canvas);
+  const middle = id => canvas.locator(`[data-bond="${id}"] line`).evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const check = async ids => {
+    const multiple = ids.length > 1;
+    const dialog = page.getByRole("dialog", { name: multiple ? "Edit selected bonds" : "Edit bond", exact: true });
+    const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+    await openBondSettings(dialog);
+    if (!multiple) await dialog.getByText("Dimensions", { exact: true }).click();
+    const margin = dialog.getByLabel("Label margin (pt)", { exact: true });
+    const markings = canvas.locator("[data-style-obstructed-bond]");
+    await margin.fill("4");
+    await dialog.getByRole("alert").filter({ hasText: /These settings would hide/ }).waitFor();
+    assert.equal(await apply.isDisabled(), true);
+    assert.deepEqual(await markings.evaluateAll(items =>
+      items.map(item => Number(item.dataset.styleObstructedBond)).sort((a, b) => a - b)), ids);
+    assert.deepEqual(await lineGeometry(canvas), original);
+    await margin.fill("2");
+    await markings.first().waitFor({ state: "detached" });
+    const preview = await lineGeometry(canvas);
+    assert.equal(preview.length, 6);
+    [5, 6, 7, 15, 16, 17].forEach((id, index) => {
+      if (ids.includes(id)) assert.notDeepEqual(preview[index], original[index]);
+      else assert.deepEqual(preview[index], original[index]);
+    });
+    await apply.click();
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual(await lineGeometry(canvas), preview);
+    await canvas.press("ControlOrMeta+z");
+    await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), original);
+  };
+  await page.mouse.move(...await middle(6));
+  await canvas.press("Enter");
+  await check([6]);
+  await page.mouse.click(...await middle(6));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await middle(16));
+  await page.keyboard.up("Shift");
+  await selectionAction(page, "Bond formatting").click();
+  await check([6, 16]);
+});
+
 test("wait for a valid formula before saving a drawing with the keyboard", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, countBonds } = session;

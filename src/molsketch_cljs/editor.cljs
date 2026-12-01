@@ -1897,14 +1897,17 @@
                     (seq (:label-runs node)) (assoc :label-runs (:runs scaled)))))
       document)))
 
+(defn- newly-unpainted-bond? [before after id]
+  (let [bond (get-in after [:bonds id])]
+    (and (= (get-in before [:bonds id :nodes]) (:nodes bond))
+         (not (:hidden? bond))
+         (nil? (drawing/bond-ink-box (drawing/bond after id)))
+         (some? (drawing/bond-ink-box (drawing/bond before id))))))
+
 (defn- newly-hidden-label-bond [before after atoms]
   (when (and (seq atoms) (not (identical? before after)))
     (some (fn [[id bond]]
-            (when (and (some atoms (:nodes bond))
-                       (= (get-in before [:bonds id :nodes]) (:nodes bond))
-                       (not (:hidden? bond))
-                       (nil? (drawing/bond-ink-box (drawing/bond after id)))
-                       (drawing/bond-ink-box (drawing/bond before id)))
+            (when (and (some atoms (:nodes bond)) (newly-unpainted-bond? before after id))
               id))
           (:bonds after))))
 
@@ -6848,16 +6851,28 @@
         fields (dimension-fields drawing-dimensions (:style base))]
     (assoc state :style-edit {:base base :initial fields :fields fields} :hover nil)))
 
+(defn- check-styled-bonds [before after ids]
+  (when-not (identical? before after)
+    (let [blocked (filterv #(newly-unpainted-bond? before after %) ids)]
+      (when (seq blocked)
+        (throw (ex-info (str "These settings would hide "
+                             (if (next blocked) (str (count blocked) " bonds.") "a bond."))
+                        {:unpainted-bonds blocked})))))
+  after)
+
 (defn preview-style-dimension [state field value]
   (let [{:keys [base initial fields] :as edit} (:style-edit state)
         fields (assoc fields field value)
-        edit (-> edit (assoc :fields fields) (dissoc :preview :error :error-field))]
+        edit (-> edit (assoc :fields fields) (dissoc :preview :error :error-field :unpainted-bonds))]
     (try
       (let [dimensions (patch-dimensions (:style base) initial fields)
-            style (merge drawing-dimension-defaults dimensions)]
-        (assoc state :style-edit (assoc edit :preview (mechanism-arrows/reflow-edited-ink base (assoc base :style style)))))
+            style (merge drawing-dimension-defaults dimensions)
+            styled (check-styled-bonds base (assoc base :style style) (keys (:bonds base)))]
+        (assoc state :style-edit (assoc edit :preview (mechanism-arrows/reflow-edited-ink base styled))))
       (catch :default error
-        (assoc state :style-edit (assoc edit :error (.-message error) :error-field (:field (ex-data error))))))))
+        (let [{:keys [field unpainted-bonds]} (ex-data error)]
+          (assoc state :style-edit (assoc edit :error (.-message error) :error-field field
+                                         :unpainted-bonds unpainted-bonds)))))))
 
 (defn apply-style-edit [state]
   (let [{:keys [base preview error]} (:style-edit state)]
@@ -6955,7 +6970,7 @@
 (defn preview-selected-bonds [state {:keys [dimensions] :as fields}]
   (let [draft (-> (:bond-edit state) (merge (dissoc fields :dimensions))
                   (update :changes merge dimensions) (update :fields merge dimensions)
-                  (dissoc :preview :error :error-field :reaction-spacing-message))
+                  (dissoc :preview :error :error-field :unpainted-bonds :reaction-spacing-message))
         {:keys [ids base changes order double-side]} draft]
     (try
       (let [styled (set-bond-dimensions base ids changes)
@@ -6965,12 +6980,14 @@
                      styled)
             {:keys [initial-side] :as strokes} (selected-bond-strokes shaped ids)
             chosen-side (if (and (contains? draft :double-side) (not= :mixed double-side)) double-side initial-side)
-            changed (format-bond-strokes shaped ids draft)
+            changed (check-styled-bonds base (format-bond-strokes shaped ids draft) ids)
             {:keys [document spacing]} (prepare-edit base changed)]
         (assoc state :bond-edit
                (assoc (merge draft strokes) :preview document :shown-side chosen-side :reaction-spacing-message spacing)))
       (catch :default error
-        (assoc state :bond-edit (assoc draft :error (.-message error) :error-field (:field (ex-data error))))))))
+        (let [{:keys [field unpainted-bonds]} (ex-data error)]
+          (assoc state :bond-edit (assoc draft :error (.-message error) :error-field field
+                                        :unpainted-bonds unpainted-bonds)))))))
 
 (defn preview-bond [state field value]
   (let [{:keys [id base initial fields] :as draft} (:bond-edit state)
@@ -6983,7 +7000,8 @@
                  (assoc fields field value))
         properties (into {} (remove (fn [[key value]] (= value (initial key))))
                          (select-keys fields edited-bond-keys))
-        edit (-> draft (assoc :fields fields) (dissoc :preview :error :error-field :covered-labels :reaction-spacing-message))]
+        edit (-> draft (assoc :fields fields)
+                 (dissoc :preview :error :error-field :covered-labels :unpainted-bonds :reaction-spacing-message))]
     (try
       (let [format-bond (fn [resized]
                           (let [before (get-in resized [:bonds id :style])
@@ -6994,13 +7012,14 @@
                       (format-bond base)
                       (arrange/resize-bond base id (second (read-dimension :length (:length fields)))
                                            (:fixed fields) format-bond))
+            changed (check-styled-bonds base changed [id])
             changed (mechanism-arrows/reflow-edited-ink base changed)
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base changed)]
         (assoc state :bond-edit (assoc edit :preview document :reaction-spacing-message (reaction-spacing-message reflow))))
       (catch :default error
-        (let [{:keys [field covered-labels]} (ex-data error)]
+        (let [{:keys [field covered-labels unpainted-bonds]} (ex-data error)]
           (assoc state :bond-edit (assoc edit :error (.-message error) :error-field field
-                                        :covered-labels covered-labels)))))))
+                                        :covered-labels covered-labels :unpainted-bonds unpainted-bonds)))))))
 
 (defn preview-bond-dimension [state key value]
   (preview-bond state :dimensions (assoc (get-in state [:bond-edit :fields :dimensions]) key value)))

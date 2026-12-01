@@ -199,16 +199,18 @@
 
 (declare inline-control-boxes screen-ink-box)
 
-(defn- floating-selection-box [svg]
-  (when-let [bar (some-> svg .-parentElement (.querySelector ".selection-toolbar"))]
-    (let [left (.-offsetLeft bar) top (.-offsetTop bar)
-          width (.-offsetWidth bar) height (.-offsetHeight bar)]
+(defn- floating-control-box [svg selector]
+  (when-let [control (some-> svg .-parentElement (.querySelector selector))]
+    (let [left (.-offsetLeft control) top (.-offsetTop control)
+          width (.-offsetWidth control) height (.-offsetHeight control)]
       (when (and (pos? width) (pos? height))
         [left top (+ left width) (+ top height)]))))
 
-(defn- fit-items! [{:keys [app-state svg-element]} state items]
+(defn- fit-items! [{:keys [app-state svg-element]} state items & [control-selector]]
   (let [document (editor/document state)
         bounds (arrange/selection-bounds document items)
+        bounds (if (and bounds control-selector) (mapv + bounds [-2.5 -2.5 2.5 2.5]) bounds)
+        control-box #(floating-control-box @svg-element (or control-selector ".selection-toolbar"))
         apply! (fn [update!]
                  (flushSync (fn []
                               (swap! app-state update!)
@@ -219,8 +221,9 @@
     (apply! #(measure-viewport % @svg-element bounds))
     (let [{:keys [size view]} @app-state]
       (when bounds
-        (when-let [[left top right bottom :as bar] (floating-selection-box @svg-element)]
-          (let [ink (filterv #(v/boxes-intersect? bounds %) (inline-control-boxes document nil))
+        (when-let [[left top right bottom :as bar] (control-box)]
+          (let [ink (if control-selector [bounds]
+                        (filterv #(v/boxes-intersect? bounds %) (inline-control-boxes document nil)))
                 overlaps? (fn [view control]
                             (and control (some #(v/boxes-intersect? control (screen-ink-box view %)) ink)))
                 place! (fn [camera] (apply! #(update-viewport % @svg-element camera size)))]
@@ -229,7 +232,7 @@
               ;; clear view in order of zoom, with no intermediate paint.
               (when-not (some (fn [camera]
                                 (place! camera)
-                                (not (overlaps? camera (floating-selection-box @svg-element))))
+                                (not (overlaps? camera (control-box))))
                               (editor/fitted-views-beside-control bounds size view [(- right left) (- bottom top)]))
                 (place! view)))))))))
 
@@ -3118,7 +3121,8 @@
        [:button {:type "button" :title "Esc" :on-click #(finish-transform! session false)} "Cancel"]
        [:button {:type "submit" :disabled (nil? preview)} "Flip"]]]]))
 
-(defn drawing-style-editor [{:keys [app-state id-prefix] :as session} {:keys [fields error error-field]}]
+(defn drawing-style-editor [{:keys [app-state id-prefix] :as session}
+                            {:keys [fields error error-field unpainted-bonds]}]
   [:form.atom-editor.drawing-style-editor
    {:role "dialog" :aria-label "Drawing style"
     :on-submit #(do (.preventDefault %) (finish-style! session true))
@@ -3132,6 +3136,10 @@
    [:p.dimension-help {:id (str id-prefix "-drawing-dimensions-help")} "Clear a field to restore its reference value."]
    (when error [:p.atom-error {:role "alert"} error])
    [:div.atom-actions
+    (when (seq unpainted-bonds)
+      [:button {:type "button"
+                :on-click #(fit-items! session @app-state (mapv (fn [id] [:bonds id]) unpainted-bonds) ".drawing-style-editor")}
+       (if (next unpainted-bonds) "Show bonds" "Show bond")])
     [:button {:type "button" :on-click #(finish-style! session false)} "Cancel"]
     [:button {:type "submit" :disabled (boolean error)} "Apply"]]])
 
@@ -7370,6 +7378,13 @@
                       (atom-label-obstruction-overlay document covered-labels :data-bond-length-label zoom)
                       (when (and id (= :settings panel) (or (:fixed fields) (m/positionable-double? fields)))
                         [bond-end-labels document id (:fixed fields) zoom])])
+                   (when-let [bonds (or (get-in state [:style-edit :unpainted-bonds])
+                                        (get-in state [:bond-edit :unpainted-bonds]))]
+                     (let [labelled (into #{} (comp (mapcat #(m/ends (get-in document [:bonds %])))
+                                                    (filter #(seq (drawing/atom-runs document %)))) bonds)]
+                       [:g {:aria-hidden true :pointer-events "none"}
+                        (bond-obstruction-overlay document bonds :data-style-obstructed-bond)
+                        (atom-label-obstruction-overlay document labelled :data-style-obstructing-label zoom)]))
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
                      (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
