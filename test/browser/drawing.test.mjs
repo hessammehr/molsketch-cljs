@@ -1213,6 +1213,13 @@ async function openArrowSettings(dialog, input = "click") {
   if (await settings.getAttribute("aria-expanded") !== "true") await settings[input]();
 }
 
+async function setArrowShaft(dialog, name) {
+  const toggle = dialog.getByRole("button", { name: "Shaft style", exact: true });
+  if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+  await dialog.getByRole("group", { name: "Shaft styles", exact: true })
+    .getByRole("button", { name, exact: true }).click();
+}
+
 async function selectFormatOption(dialog, trigger, group, label) {
   const button = dialog.getByRole("button", { name: trigger, exact: true });
   if (await button.getAttribute("aria-expanded") !== "true") await button.click();
@@ -14237,6 +14244,60 @@ test("format the arrows in a selected two-step route together", async t => {
     await layer.locator("text").filter({ hasText: /^H[₂2]O$/ }).waitFor();
     assert.equal((await save("smiles")).buffer.toString(), identity);
   }
+
+  const narrowBefore = await geometry();
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+  await canvas.press("ControlOrMeta+a");
+  await page.getByRole("button", { name: "Fit drawing in canvas", exact: true }).click();
+  await selectionAction(page, "Arrow formatting").click();
+  const settings = selected.getByRole("button", { name: "Arrow settings", exact: true });
+  const apply = selected.getByRole("button", { name: "Apply", exact: true });
+  const [origin, applyOrigin] = await Promise.all([settings.boundingBox(), apply.boundingBox()]);
+  const checkAnchor = async () => {
+    for (const [control, initial] of [[settings, origin], [apply, applyOrigin]]) {
+      const box = await control.boundingBox();
+      near(box.x, initial.x, 0.5);
+      near(box.y, initial.y, 0.5);
+    }
+  };
+  await selected.getByRole("button", { name: "Shaft style", exact: true }).click();
+  await selected.getByRole("group", { name: "Shaft styles", exact: true }).waitFor();
+  await checkAnchor();
+  await selected.getByRole("button", { name: "Arrowhead options", exact: true }).click();
+  await selected.getByRole("group", { name: "Tail arrowhead shapes", exact: true }).waitFor();
+  await checkAnchor();
+
+  await settings.click();
+  const width = selected.getByRole("spinbutton", { name: "Line width (pt)", exact: true });
+  await width.waitFor();
+  await checkAnchor();
+  const body = selected.locator(".arrow-edit-drawer");
+  const [field, drawer] = await Promise.all([width.boundingBox(), body.boundingBox()]);
+  assert.ok(field.y >= drawer.y && field.y + field.height <= drawer.y + drawer.height + 0.1);
+  assert.deepEqual(await selected.getByRole("combobox").evaluateAll(choices => choices.map(choice => choice.getAttribute("aria-label"))),
+    ["No-reaction mark"]);
+  assert.ok(await body.evaluate(drawer => {
+    drawer.scrollTop = drawer.scrollHeight;
+    return drawer.scrollTop > 0;
+  }));
+  await checkAnchor();
+  await settings.press("ArrowDown");
+  assert.ok(await width.evaluate(field => field === document.activeElement));
+  await width.press("ArrowUp");
+  assert.ok(await width.evaluate(field => field === document.activeElement));
+  await width.fill("0");
+  await status.getByText(/Enter a positive line width/).waitFor();
+  assert.ok(await apply.isDisabled());
+  await checkAnchor();
+  await width.fill("1.6");
+  await page.waitForFunction(() => document.querySelectorAll(
+    'svg.canvas [data-canvas-layer] path[fill="none"][stroke-width="1.6"]').length === 3);
+  await checkAnchor();
+  await screenshot(page, "selected-reaction-arrows-short-pane.png");
+  await selected.getByRole("button", { name: "Cancel", exact: true }).click();
+  await selected.waitFor({ state: "detached" });
+  assert.deepEqual(await geometry(), narrowBefore);
 });
 
 test("sample the stroke of a drawn arrow for both arrows in a route", async t => {
@@ -14958,8 +15019,7 @@ test("edit bonds and shafts without covering neighbouring reactions", async t =>
   await canvas.locator("[data-transform-frame]").waitFor({ state: "detached" });
   assert.equal(await canvas.locator("[data-arrow-handle]").count(), 3);
   assert.ok(await panelClear(arrow.locator(".arrow-edit-tools")));
-  await openArrowSettings(arrow);
-  await arrow.getByLabel("Shaft", { exact: true }).selectOption("dash");
+  await setArrowShaft(arrow, "Dashed");
   await routeShaft.and(canvas.locator("[stroke-dasharray]")).waitFor({ state: "attached" });
   await cancel.click();
   await arrow.waitFor({ state: "detached" });
@@ -14971,8 +15031,8 @@ test("edit bonds and shafts without covering neighbouring reactions", async t =>
   await aim();
   await canvas.and(page.locator(".arrow-shaft")).waitFor();
   await canvas.press("Enter");
+  await setArrowShaft(arrow, "Dashed");
   await openArrowSettings(arrow);
-  await arrow.getByLabel("Shaft", { exact: true }).selectOption("dash");
   await arrow.getByText("Arrowhead dimensions", { exact: true }).click();
   await arrow.getByLabel("Head length (pt)", { exact: true }).fill("5");
   await page.waitForFunction(() => {
@@ -48984,8 +49044,8 @@ test("draw and edit free lines alongside a linked reaction", async t => {
   await click(290, 425);
   await canvas.press("Enter");
   const inspector = page.getByRole("dialog", { name: "Edit arrow" });
+  await setArrowShaft(inspector, "Dashed");
   await openArrowSettings(inspector);
-  await inspector.getByLabel("Shaft", { exact: true }).selectOption({ label: "Dashed" });
   await inspector.getByLabel("Line width (pt)", { exact: true }).fill("1.25");
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
@@ -49081,7 +49141,7 @@ test("edit a no-reaction mark and keep it aligned with a curved arrow", async t 
   assert.deepEqual(await geometry(), before);
   await edit();
   await mark.selectOption({ label: "Double slash" });
-  await inspector.getByLabel("Shaft", { exact: true }).selectOption({ label: "Bold" });
+  await setArrowShaft(inspector, "Bold");
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
   await inspector.waitFor({ state: "detached" });
   const bold = await geometry();
@@ -59189,10 +59249,12 @@ test("reopen hollow, open, and right-barbed Bézier arrows with their controls",
     await drag([x, y], [x + 223, y - 42]);
     await page.keyboard.up("Control");
     await canvas.press("Enter");
-    await openArrowSettings(inspector);
-    await inspector.getByLabel("Head", { exact: true }).selectOption(head);
-    await inspector.getByLabel("Arrowhead fill", { exact: true }).selectOption(fill);
-    await inspector.getByLabel("Shaft", { exact: true }).selectOption(shaft);
+    await inspector.getByRole("button", { name: "Arrowhead options", exact: true }).click();
+    await inspector.getByRole("group", { name: "Arrowhead shapes", exact: true })
+      .getByRole("button", { name: { full: "Full", "half-right": "Half right" }[head], exact: true }).click();
+    await inspector.getByRole("group", { name: "Arrowhead fills", exact: true })
+      .getByRole("button", { name: { solid: "Solid", hollow: "Hollow", open: "Open" }[fill], exact: true }).click();
+    await setArrowShaft(inspector, { solid: "Solid", dash: "Dashed", bold: "Bold", wavy: "Wavy" }[shaft]);
     await inspector.getByRole("button", { name: "Apply", exact: true }).click();
     await inspector.waitFor({ state: "detached" });
     await editHandle(1, [-13, -55]);

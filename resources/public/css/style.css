@@ -322,6 +322,11 @@
 :where(.molsketch-editor) .arrow-clearance { flex-wrap: nowrap; }
 :where(.molsketch-editor) .arrow-clearance .atom-error { flex: 1; }
 :where(.molsketch-editor) .arrow-edit-toolbar .arrow-preview { width: 22px; height: 15px; }
+:where(.molsketch-editor) .arrow-edit-tools { display: flex; flex-direction: column; overflow: hidden; }
+:where(.molsketch-editor) .arrow-edit-tools > .arrow-edit-toolbar { position: static; flex: none; }
+:where(.molsketch-editor) .arrow-edit-tools > .arrow-edit-drawer { flex: 0 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+:where(.molsketch-editor) .arrow-edit-tools[data-drawer-above] .arrow-edit-drawer { padding-block-end: 3px; border-bottom: 1px solid #e1e8e5; }
+:where(.molsketch-editor) .arrow-edit-tools[data-drawer-above] .arrow-edit-drawer > :is(.format-drawer-options, .arrow-settings) { border-top: 0; }
 :where(.molsketch-editor) .format-drawer-options .arrow-preview { width: 28px; height: 20px; }
 :where(.molsketch-editor) .format-drawer-options { padding-top: 2px; margin-top: 2px; }
 :where(.molsketch-editor) .format-drawer-options button { flex-basis: 34px; min-height: 26px; padding: 2px; }
@@ -330,6 +335,9 @@
 :where(.molsketch-editor) .arrow-edit-head-options .format-drawer-options + .format-drawer-options { padding-inline-start: 4px; border-inline-start: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .arrow-edit-tail-options { flex: 1 1 100%; padding-top: 2px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .arrow-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(100px, 100%), 1fr)); gap: 8px; }
+:where(.molsketch-editor) .arrow-edit-drawer > .arrow-settings { margin: 0; padding: 4px; }
+:where(.molsketch-editor) .arrow-settings > :is(.arrow-additional-settings, .caption-controls) { margin-top: 6px; }
+:where(.molsketch-editor) .arrow-settings label span { margin-bottom: 2px; font-size: 12px; }
 :where(.molsketch-editor) .bridge-tools label { display: flex; gap: 4px; align-items: center; padding-inline: 3px; }
 :where(.molsketch-editor) .bridge-tools select {
   appearance: none; box-sizing: border-box; color: inherit; font: inherit; min-height: 27px;
@@ -390,6 +398,7 @@
 :where(.molsketch-editor) .selected-bond-settings .atom-properties { grid-template-columns: repeat(auto-fit, minmax(min(92px, 100%), 1fr)); gap: 6px; }
 :where(.molsketch-editor) .selected-bond-settings label span { margin-bottom: 2px; font-size: 12px; }
 :where(.molsketch-editor) .bond-tools .selected-bond-settings :is(input, select) { box-sizing: border-box; min-height: 26px; padding: 3px 5px; }
+:where(.molsketch-editor) .arrow-edit-drawer > .arrow-settings :is(input, select) { box-sizing: border-box; min-height: 26px; padding: 3px 5px; }
 :where(.molsketch-editor) .selected-bond-settings > label { display: block; margin-top: 6px; padding-top: 5px; border-top: 1px solid #e1e8e5; }
 :where(.molsketch-editor) .selected-bond-settings .dimension-help { margin: 5px 0; }
 :where(.molsketch-editor) .atom-label-settings .atom-hydrogens { max-width: 100%; text-align: left; white-space: normal; }

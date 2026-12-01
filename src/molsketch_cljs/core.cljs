@@ -3722,37 +3722,34 @@
 (defn arrow-choice [{:keys [app-state]} field label value options]
   [:label [:span label]
    [:select {:aria-label label :value (name value)
-             :auto-focus (= field :head)
              :on-change #(swap! app-state editor/preview-arrow field (keyword (.-value (.-target %))))}
     (when (= value :mixed) [:option {:value "mixed" :disabled true} "Mixed"])
     (for [[choice label] options] ^{:key choice} [:option {:value (name choice)} label])]])
 
-(defn arrow-dimension [{:keys [app-state]} field label value]
+(defn arrow-dimension [{:keys [app-state]} field label value & [focus?]]
   (let [{:keys [ids initial]} (:arrow-edit @app-state)]
     [:label [:span label]
      [:input {:type "number" :step "any" :required (nil? ids)
+              :auto-focus focus?
               :value (if (= value :mixed) "" value) :placeholder (when (= :mixed (initial field)) "Mixed")
               :on-change #(swap! app-state editor/preview-arrow field (.-value (.-target %)))}]]))
 
-(defn- arrow-editor-settings [session arrow-type {:keys [base fields] :as edit}]
-  [:div.atom-label-settings.arrow-settings
-   (when (next (filter #(= :arrow (:kind %)) (vals (:objects base))))
-     [sampling-controls session edit "arrow"
-      [["Sample stroke…" "Copy a reference arrow’s ink, widths, and shaft pattern" editor/begin-arrow-stroke-match]]])
+(defn- arrow-editor-settings [session {:keys [base fields focus-drawer?] :as edit} clearance]
+  [:div.atom-label-settings.arrow-settings {:data-format-options "settings"}
    [:div.atom-properties
+    [arrow-dimension session :line-width (if (= :bold (:line-type fields)) "Head scale (pt)" "Line width (pt)")
+     (:line-width fields) focus-drawer?]
+    (when (:shaft-spacing fields) [arrow-dimension session :shaft-spacing "Shaft gap (pt)" (:shaft-spacing fields)])]
+   clearance
+   [:div.atom-properties.arrow-additional-settings
     (when (:equilibrium-ratio fields) [arrow-dimension session :equilibrium-ratio "Forward to reverse ratio" (:equilibrium-ratio fields)])
-    (when (and (:head fields) (not= :retrosynthetic arrow-type))
-      [:<>
-       [arrow-choice session :head "Head" (:head fields) arrowheads]
-       [arrow-choice session :tail "Tail" (:tail fields) arrowheads]
-       [arrow-choice session :head-type "Arrowhead fill" (:head-type fields) arrow-head-fills]])
-    [arrow-choice session :line-type "Shaft" (:line-type fields) arrow-shaft-styles]
-    [arrow-dimension session :line-width (if (= :bold (:line-type fields)) "Head scale (pt)" "Line width (pt)") (:line-width fields)]
     [arrow-choice session :no-go "No-reaction mark" (:no-go fields) [[:none "None"] [:cross "Cross"] [:hash "Double slash"]]]
     (when (:path-kind fields)
       [arrow-choice session :path-kind "Curve controls" (:path-kind fields)
-       [[:bend "Bend handle"] [:bezier "Bézier handles"]]])
-    (when (:shaft-spacing fields) [arrow-dimension session :shaft-spacing "Shaft gap (pt)" (:shaft-spacing fields)])]
+       [[:bend "Bend handle"] [:bezier "Bézier handles"]]])]
+   (when (next (filter #(= :arrow (:kind %)) (vals (:objects base))))
+     [sampling-controls session edit "arrow"
+      [["Sample stroke…" "Copy a reference arrow’s ink, widths, and shaft pattern" editor/begin-arrow-stroke-match]]])
    (when (:head-length fields)
      [:details.arrow-dimensions
       [:summary "Arrowhead dimensions"]
@@ -3760,6 +3757,20 @@
        [arrow-dimension session :head-length "Head length (pt)" (:head-length fields)]
        (when (:head-center fields) [arrow-dimension session :head-center "Head inset (pt)" (:head-center fields)])
        (when (:head-width fields) [arrow-dimension session :head-width "Head half-width (pt)" (:head-width fields)])]])])
+
+(defn- arrow-toolbar-style [{:keys [size] :as state} base ids button-count]
+  (let [pitch 32
+        width (+ 8 (* pitch button-count))
+        available (min width (- (first size) 8))
+        columns (max 1 (quot (- available 6) pitch))
+        row-height (+ 6 (* pitch (js/Math.ceil (/ button-count columns))))
+        items (mapv #(vector :objects %) ids)
+        options {:gap 4 :ink (delay (formatting-ink base))}
+        place (fn [room] (artwork-formatting-style state base items width (+ row-height 186)
+                                                    (+ row-height room) options))
+        layout (place 40)]
+    (if (:max-width layout) layout
+      (place 28))))
 
 (defn- format-drawer-options [drawer label options current preview-icon change! focus?]
   (let [focused (when focus? (if (some #(= current (first %)) options) current (ffirst options)))]
@@ -3845,27 +3856,14 @@
                     {:keys [id ids base styled preview fields panel error obstacles allow-overlap? type-options focus-drawer?]
                      :as edit}]
   (let [state @app-state
-        short? (< (second (:size state)) 240)
         document (or preview styled base)
         arrow-type (get-in document [:objects id :arrow-type] :normal)
         {:keys [head tail head-type line-type]} fields
-        tail-drawer? (and tail (not= :retrosynthetic arrow-type)
-                          (or (#{:equilibrium :both} arrow-type) (not= :none tail)))
+        head-control? (or head (not ids))
+        tail-drawer? (and tail (not= :retrosynthetic arrow-type))
         barb? (and (not ids) (not (#{:equilibrium :retrosynthetic} arrow-type)) (#{:half-left :half-right} head))
-        toolbar-width (if barb? 234 202)
-        width (case panel
-                :settings 318
-                :types (max toolbar-width (+ 10 (* 36 (count type-options))))
-                :heads 274
-                toolbar-width)
-        height (+ 40 (case panel :settings 260 :heads (if tail-drawer? 76 42) nil 0 42)
-                  (if (or error allow-overlap?) 52 0))
-        minimum-height (case panel
-                         :settings (if short? 74 126)
-                         nil 40
-                         69)
-        layout (artwork-formatting-style state document (mapv #(vector :objects %) (or ids [id])) width height
-                                         minimum-height {:gap (when (and short? panel) 4)})
+        button-count (+ 4 (if ids 0 1) (if head-control? 1 0) (if barb? 1 0))
+        layout (arrow-toolbar-style state base (or ids [id]) button-count)
         toggle! (partial toggle-format-drawer! app-state :arrow-edit)
         change! #(swap! app-state editor/preview-arrow %1 %2)
         shaft-icon #(arrow-appearance-icon :none {:line-type %})
@@ -3873,7 +3871,15 @@
                                                    :head-type (if (= :mixed head-type) :solid head-type)})
         fill-icon #(arrow-appearance-icon :normal {:head-type %})
         tail-icon #(arrow-appearance-icon :normal {:head :none :tail %
-                                                   :head-type (if (= :mixed head-type) :solid head-type)})]
+                                                   :head-type (if (= :mixed head-type) :solid head-type)})
+        clearance (when (or error allow-overlap?)
+                    [:div.caption-controls.arrow-clearance
+                     (when error [:p.atom-error {:role "alert"} error])
+                     (when (or allow-overlap? (seq obstacles))
+                       [:button {:type "button" :aria-label "Allow overlap"
+                                 :title (if ids "Allow overlap on selected arrows" "Allow nearby artwork to overlap this arrow")
+                                 :aria-pressed (boolean allow-overlap?) :on-click #(swap! app-state editor/toggle-arrow-overlap)}
+                        (tool-icons/icon :overlap)])])]
     [:form.inline-text-editor.arrow-editor
      {:role "dialog" :aria-label (if ids "Edit selected arrows" "Edit arrow")
       :aria-description (when ids (str (count ids) " arrows"))
@@ -3883,10 +3889,12 @@
                      (case (.-key event)
                        "Escape" (do (.preventDefault event) (finish-arrow! session false))
                        "Enter" (do (.preventDefault event) (finish-arrow! session true))
-                       (or (inline-drawer-navigation! event toggle!)
-                           (inline-toolbar-navigation! event))))}
+                       (when (= "BUTTON" (.. event -target -tagName))
+                         (or (inline-drawer-navigation! event toggle!)
+                             (inline-toolbar-navigation! event)))))}
      [:div.inline-text-tools.arrow-edit-tools
-      {:style layout :on-click #(focus-inline-button! app-state :arrow-edit %)}
+      {:style layout :data-drawer-above (when (number? (:bottom layout)) true)
+       :on-click #(focus-inline-button! app-state :arrow-edit %)}
       [:div.caption-controls.floating-formatting-toolbar.arrow-edit-toolbar {:role "toolbar" :aria-label "Arrow formatting"}
        (when-not ids
          [:button {:type "button" :aria-label "Arrow style" :title "Arrow style" :aria-expanded (= panel :types)
@@ -3899,7 +3907,7 @@
                  :data-format-drawer "shafts"
                  :auto-focus (not (next type-options)) :on-click #(toggle! :shafts)}
         (if (= line-type :mixed) (tool-icons/icon :stroke-width) (shaft-icon line-type))]
-       (when (or head (not ids))
+       (when head-control?
          [:button {:type "button" :aria-label "Arrowhead options"
                    :title (if (or (= :mixed head) (= :mixed head-type)) "Mixed arrowheads" "Arrowhead options")
                    :aria-expanded (= panel :heads) :data-format-drawer "heads"
@@ -3910,33 +3918,29 @@
                    :on-click #(change! :head (if (= :half-right head) :half-left :half-right))}
           (tool-icons/icon :flip-barb)])
        [:button {:type "button" :aria-label "Arrow settings" :title "Arrow settings" :aria-expanded (= panel :settings)
+                 :data-format-drawer "settings"
                  :on-click #(toggle! :settings)}
         (tool-icons/icon :more)]
        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc" :on-click #(finish-arrow! session false)}
         (tool-icons/icon :cancel)]
        [:button {:type "submit" :aria-label "Apply" :title "Apply · Enter" :disabled (boolean error)}
         (tool-icons/icon :apply)]]
-      (when (or error allow-overlap?)
-        [:div.caption-controls.arrow-clearance
-         (when error [:p.atom-error {:role "alert"} error])
-         (when (or allow-overlap? (seq obstacles))
-           [:button {:type "button" :aria-label "Allow overlap"
-                     :title (if ids "Allow overlap on selected arrows" "Allow nearby artwork to overlap this arrow")
-                     :aria-pressed (boolean allow-overlap?) :on-click #(swap! app-state editor/toggle-arrow-overlap)}
-            (tool-icons/icon :overlap)])])
-      (case panel
-        :types [format-drawer-options :types "Arrow types" (filter (comp type-options first) arrow-type-labels) arrow-type
-                #(arrow-appearance-icon % {}) #(swap! app-state editor/preview-arrow-type %) focus-drawer?]
-        :shafts [format-drawer-options :shafts "Shaft styles" arrow-shaft-styles line-type shaft-icon
-                 #(change! :line-type %) focus-drawer?]
-        :heads [:div.arrow-edit-head-options {:data-format-options "heads"}
-                [format-drawer-options nil "Arrowhead shapes" arrowheads head head-icon #(change! :head %) focus-drawer?]
-                [format-drawer-options nil "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %) false]
-                (when tail-drawer?
-                  [:div.arrow-edit-tail-options
-                   [format-drawer-options nil "Tail arrowhead shapes" tail-arrowheads tail tail-icon #(change! :tail %) false]])]
-        :settings [arrow-editor-settings session arrow-type edit]
-        nil)]]))
+      (when (or panel clearance)
+        [:div.arrow-edit-drawer
+         (when-not (= panel :settings) clearance)
+         (case panel
+           :types [format-drawer-options :types "Arrow types" (filter (comp type-options first) arrow-type-labels) arrow-type
+                   #(arrow-appearance-icon % {}) #(swap! app-state editor/preview-arrow-type %) focus-drawer?]
+           :shafts [format-drawer-options :shafts "Shaft styles" arrow-shaft-styles line-type shaft-icon
+                    #(change! :line-type %) focus-drawer?]
+           :heads [:div.arrow-edit-head-options {:data-format-options "heads"}
+                   [format-drawer-options nil "Arrowhead shapes" arrowheads head head-icon #(change! :head %) focus-drawer?]
+                   [format-drawer-options nil "Arrowhead fills" arrow-head-fills head-type fill-icon #(change! :head-type %) false]
+                   (when tail-drawer?
+                     [:div.arrow-edit-tail-options
+                      [format-drawer-options nil "Tail arrowhead shapes" tail-arrowheads tail tail-icon #(change! :tail %) false]])]
+           :settings [arrow-editor-settings session edit clearance]
+           nil)])]]))
 
 (defn- selection-colour-items [document selection]
   (let [items (into #{} (remove #(artwork/graphic? (get-in document %))) selection)
@@ -7928,6 +7932,8 @@
                    (if (caption-enter-applies? caption-draft)
                      "Enter applies · Shift+Enter adds a line · Esc cancels"
                      "⌘/Ctrl+Enter applies · Enter adds a line · Esc cancels")))
+             (when-let [draft (:arrow-edit state)]
+               (or (:error draft) "Enter applies · Esc cancels"))
              (when-let [message (editor/open-message state)]
                (or (when (and (not (:pending-open state)) (not (:item-menu state))
                               (#{:select :lasso} (:tool state)) (nil? (:gesture state)))
