@@ -48452,6 +48452,91 @@ test("sweep wedge bonds from the pointed ends and keep them through brush change
   }
 });
 
+const shortSiliconBonds = `{:nodes {1 {:elem :Si :pos [140 120]} 2 {:elem :Si :pos [149 120]}
+  3 {:elem :Si :pos [191 120]} 4 {:elem :Si :pos [213 120]}}
+  :bonds {10 {:nodes #{1 2} :ends [1 2] :order 1} 11 {:nodes #{3 4} :ends [3 4] :order 1}} :objects {}}`;
+
+test("keep short bonds visible when changing order by key or sweeping the brush", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 900, height: 580 } });
+  const status = page.getByRole("status");
+  const open = async input => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(2);
+  };
+  await open({ name: "short-silicon-bonds.molsketch", mimeType: "application/edn",
+    buffer: Buffer.from(shortSiliconBonds) });
+  const mark = canvas.locator('[data-style-obstructed-bond="10"]');
+  const warning = status.getByText("Would hide a bond. Move the atoms apart.", { exact: true });
+  const midpoint = id => canvas.locator(`[data-bond="${id}"] line`).first().evaluate(line => {
+    const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const [short, long] = await Promise.all([midpoint(10), midpoint(11)]);
+  const original = await lineGeometry(canvas);
+  assert.equal(original.length, 2);
+
+  await page.mouse.move(...short);
+  await canvas.press("2");
+  await warning.waitFor();
+  await mark.waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await page.mouse.click(...short);
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...long);
+  await page.keyboard.up("Shift");
+  await selectionAction(page, "Bond formatting").getByText("2 bonds").waitFor();
+  await canvas.press("2");
+  await warning.waitFor();
+  await mark.waitFor({ state: "attached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await page.mouse.click(860, 490);
+  await mark.waitFor({ state: "detached" });
+
+  await tool("Double bond");
+  await page.mouse.move(...short);
+  await warning.waitFor();
+  await mark.waitFor({ state: "attached" });
+  await page.mouse.click(...short);
+  await warning.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await page.mouse.down();
+  await page.mouse.move(...long, { steps: 5 });
+  await mark.waitFor({ state: "attached" });
+  await screenshot(page, "blocked-bond-order-sweep.png");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("1");
+  await mark.waitFor({ state: "detached" });
+  await canvas.press("2");
+  await mark.waitFor({ state: "attached" });
+  await page.mouse.up();
+  await warning.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+
+  await page.mouse.move(long[0] + 35, long[1]);
+  await page.mouse.move(...long);
+  const secondStroke = canvas.locator('[data-bond="11"] line').nth(1);
+  await secondStroke.waitFor({ state: "attached" });
+  const preview = await lineGeometry(canvas);
+  assert.equal(preview.length, 3);
+  assert.deepEqual(await lineGeometry(canvas, [10]), [original[0]]);
+  await page.mouse.click(...long);
+  await secondStroke.waitFor({ state: "attached" });
+  await tool("Select");
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    const saved = await saveChainFixture(page, tools, "visible-silicon-bond-orders", format);
+    await open(saved);
+    assert.equal((await lineGeometry(canvas)).length, 3);
+  }
+});
+
 test("sweep the bond brush through three alcohols to draw ketones", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
   await tool("Ring");

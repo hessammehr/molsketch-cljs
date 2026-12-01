@@ -659,10 +659,10 @@
         (if (nil? (:at command))
           (update-in context [:document :objects bracket] dissoc :annotation-pos)
           (update context :document annotations/move-mark mark (v/displacement (:pos mark) (point (:at command))))))
-      "set-bond" (assoc context :document (construction/change-bond document (reference context :bonds id) (bond-properties properties)))
+      "set-bond" (update context :document editor/edit-bonds [(reference context :bonds id)] (bond-properties properties))
       "set-bonds" (let [ids (m/bonds-in-selection document (chemical-targets context command))]
                     (require! (seq ids) "Select bonds or both endpoints of a bond")
-                    (assoc context :document (construction/change-bonds document ids (bond-properties properties))))
+                    (update context :document editor/edit-bonds ids (bond-properties properties)))
       "format-bonds"
       (let [ids (m/bonds-in-selection document (chemical-targets context command))
             fields (select-keys command [:bold :hollow-wedges :double-side])]

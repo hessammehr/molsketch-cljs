@@ -7390,7 +7390,10 @@
                       (when (and id (= :settings panel) (or (:fixed fields) (m/positionable-double? fields)))
                         [bond-end-labels document id (:fixed fields) zoom])])
                    (unpainted-bond-overlay document (or (get-in state [:style-edit :unpainted-bonds])
-                                                        (get-in state [:bond-edit :unpainted-bonds])) zoom)
+                                                        (get-in state [:bond-edit :unpainted-bonds])
+                                                        (get-in state [:gesture :unpainted-bonds])
+                                                        (get-in state [:bond-edit-warning :bonds])
+                                                        (get-in state [:bond-hover-preview :unpainted-bonds])) zoom)
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
                      (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
@@ -7596,6 +7599,7 @@
              (when (= :arrow (:tool state)) (or (:error arrow-placement) (:blocked-arrow-message state)))
              (when (:chemistry-check state) "Checking structures…")
              (chemistry-issue-message (:chemistry-issue state))
+             (get-in state [:bond-edit-warning :message])
              (message-with-analysis document (:message state))
              (when-let [draft (:math-edit state)]
                (if (:finish-after-preview draft)

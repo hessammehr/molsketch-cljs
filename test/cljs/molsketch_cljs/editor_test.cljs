@@ -433,6 +433,22 @@
     (is (= [:nodes 2] (e/hit label-doc [(- right 0.1) (/ (+ top bottom) 2)] 0.5)))
     (is (some? (e/atom-at base midpoint 20)))))
 
+(deftest bond-order-edit-checks-neighbouring-strokes-when-a-label-grows
+  (let [base (assoc m/blank
+                    :nodes {1 {:elem :P :pos [40 40]} 2 {:pos [56 40]}
+                            3 {:pos [37 45.1961524]} 4 {:pos [69 48]}}
+                    :bonds {10 {:nodes #{1 2} :ends [1 2] :order 2}
+                            11 {:nodes #{1 3} :ends [1 3] :order 1}
+                            12 {:nodes #{2 4} :ends [2 4] :order 1}})
+        edited (construction/change-bond base 10 {:order 1})
+        ink? (fn [document id] (some? (drawing/bond-ink-box (drawing/bond document id))))
+        error (try (e/edit-bonds base [10] {:order 1})
+                   (catch cljs.core.ExceptionInfo error (ex-data error)))]
+    (is (ink? base 11))
+    (is (ink? edited 10))
+    (is (not (ink? edited 11)))
+    (is (= [11] (:unpainted-bonds error)))))
+
 (deftest drawing-dimensions-preview-and-commit-with-local-overrides
   (let [base (-> ethanol
                  (assoc-in [:style :bond-spacing-abs] 5.5)

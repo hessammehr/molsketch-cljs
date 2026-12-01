@@ -114,9 +114,10 @@
         offset (v/scale (v/displacement [x y] point) zoom)
         moved? (or (nil? pointer-offset) (> (v/distance-squared pointer-offset offset) 1e-6))]
     (cond-> (assoc state :pointer-offset offset :pointer-modifiers modifiers)
+      moved? (dissoc :bond-edit-warning)
       (and ring-preview-paused? moved?) (dissoc :ring-preview-paused?)
       (and arrow-preview-paused? moved?) (dissoc :arrow-preview-paused?)
-      (and (= ::history bond-preview-paused) moved?) (dissoc :bond-preview-paused))))
+      (and (= ::until-pointer-moves bond-preview-paused) moved?) (dissoc :bond-preview-paused))))
 
 (defn pointer-position [{:keys [view size pointer-offset]}]
   (when (and pointer-offset (selection/inside-box? (into [0 0] size) pointer-offset))
@@ -216,7 +217,7 @@
                 :transform-edit :alignment :branch-edit :reaction-edit :reaction-extension :bridge :structure-preview
                 :stereocentre-edit :alternative-edit :math-edit :condense-edit :molecular-properties :sdf-edit
                 :structure-search :similar-selection :chemistry-issue :chemistry-check :bond-preview-paused :blocked-arrow-message :arrow-preview-paused?
-                :pending-arrow)
+                :pending-arrow :bond-edit-warning)
         (update :selection #(m/expand-selection document (selection/retain-items % items)))
         (update :hover #(when (items %) %))
         (cond-> (and drawing-bookmarks (seq (:future history)) (not (identical? history updated)))
@@ -284,7 +285,7 @@
                   :transform-edit :alignment :branch-edit :template-preview :reaction-extension :bridge :structure-preview
                   :stereocentre-edit :alternative-edit :number-edit :math-edit :condense-edit :molecular-properties :sdf-edit :structure-search
                   :paste-placement? :chemistry-issue :chemistry-check :bond-preview-paused :import-drop :blocked-arrow-message :arrow-preview-paused?
-                  :pending-arrow :similar-selection)
+                  :pending-arrow :similar-selection :bond-edit-warning)
     (get-in state [:message :open-result]) dismiss-open-result
     (:alternative-edit state) (assoc :message "R-group cancelled")
     (:stereocentre-edit state) (assoc :message "Stereocentre edit cancelled")
@@ -1168,8 +1169,9 @@
 
 (defn- construction-error [error]
   (let [message (.-message error)
-        {:keys [bond-collision chain-collision ring-collision side feature coincident? obstacles]} (ex-data error)]
+        {:keys [bond-collision chain-collision ring-collision side feature coincident? obstacles unpainted-bonds]} (ex-data error)]
     (cond-> {:error message}
+      (seq unpainted-bonds) (assoc :unpainted-bonds unpainted-bonds)
       (= :mechanism-clearance feature) (assoc :curve-obstacles obstacles)
       bond-collision (assoc :bond-collision bond-collision
                             :error (if (seq (:unpainted-ends bond-collision)) message
@@ -1912,6 +1914,20 @@
                                          (if (next blocked) (str (count blocked) " bonds.") "a bond.")))
                         {:unpainted-bonds blocked})))))
   after)
+
+(defn- check-bond-edits [before after ids & [message]]
+  (if (identical? before after)
+    after
+    ;; Changing valence can grow a label into another bond at that atom.
+    (let [ends (into #{} (mapcat #(m/ends (get-in before [:bonds %]))) ids)
+          nearby (keep (fn [[id bond]] (when (some ends (:nodes bond)) id)) (:bonds before))]
+      (check-styled-bonds before after nearby message))))
+
+(def ^:private bond-edit-clearance-message
+  "Would hide a bond. Move the atoms apart.")
+
+(defn edit-bonds [document ids properties]
+  (check-bond-edits document (construction/change-bonds document ids properties) ids bond-edit-clearance-message))
 
 (defn- newly-hidden-label-bond [before after atoms]
   (when (and (seq atoms) (not (identical? before after)))
@@ -4000,13 +4016,11 @@
                                  [id]))))))))
 
 (defn- painted-bond-preview [{:keys [base start target bond-properties painted-bonds swept?]} click?]
-  {:document (cond
-               swept? (reduce (fn [document [id contact]]
-                                (paint-bond document id (pointed-bond-properties base id contact bond-properties swept?)))
-                              base (sort-by key painted-bonds))
-               click? (let [id (second target)]
-                        (paint-bond base id (pointed-bond-properties base id start bond-properties)))
-               :else base)})
+  (let [contacts (cond swept? painted-bonds click? {(second target) start})
+        painted (reduce (fn [document [id point]]
+                          (paint-bond document id (pointed-bond-properties base id point bond-properties swept?)))
+                        base (sort-by key contacts))]
+    {:document (check-bond-edits base painted (keys contacts) bond-edit-clearance-message)}))
 
 (defonce ^:private construction-hover-previews (js/WeakMap.))
 
@@ -4019,7 +4033,7 @@
 
 (defn- changed-bond-preview [document id properties]
   (cached-construction-preview document [id properties]
-    #(let [painted (paint-bond document id properties)]
+    #(let [painted (check-bond-edits document (paint-bond document id properties) [id] bond-edit-clearance-message)]
        (when-not (identical? document painted)
          {:document (:document (prepare-edit document painted)) :bond id :existing? true}))))
 
@@ -4034,7 +4048,7 @@
     {:document document :bond bond :free? true}))
 
 (defn- bond-brush-hover [state base]
-  (when (and (= :bond (:tool state)) (not= ::history (:bond-preview-paused state)))
+  (when (and (= :bond (:tool state)) (not= ::until-pointer-moves (:bond-preview-paused state)))
     (when-let [point (pointer-position state)]
       (let [[kind id :as target] (:hover state)
             alt? (get-in state [:pointer-modifiers :alt])
@@ -4671,7 +4685,7 @@
                                                   :preview-bounds bounds
                                                   :reaction-arrow-obstacles (:arrow-artwork reflow)
                                                   :reaction-spacing-message (reaction-spacing-message reflow))
-                                         (dissoc :error :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom :side
+                                         (dissoc :error :unpainted-bonds :bond-collision :chain-collision :ring-collision :attachment :fusion :shared-atom :side
                                                  :connect-to :replaced-hydrogens :condition-drop :removed-maps? :curve-obstacles)))
         (and error (= error (:message state))) (dissoc :message)
         selection (assoc-in [:gesture :selection] selection)
@@ -4686,7 +4700,7 @@
     (catch :default error
       (let [failure (construction-error error)]
         (-> state
-            (update :gesture #(merge (dissoc % :preview :preview-bounds :bond-target :bond-collision :chain-collision :ring-collision
+            (update :gesture #(merge (dissoc % :preview :preview-bounds :bond-target :unpainted-bonds :bond-collision :chain-collision :ring-collision
                                               :attachment :fusion :shared-atom :side :connect-to
                                               :reaction-spacing-message :reaction-arrow-obstacles
                                               :replaced-hydrogens :condition-drop :removed-maps? :curve-obstacles) failure))
@@ -5011,10 +5025,10 @@
           :plus (assoc state :cursor point :hover nil)
           :bond (let [hover (target state point)
                       paused (:bond-preview-paused state)
-                      history? (= ::history paused)]
+                      paused-until-move? (= ::until-pointer-moves paused)]
                   (cond-> (assoc state :cursor point :hover hover)
-                    (not history?) clear-hover-message
-                    (and (not history?) (not= hover paused)) (dissoc :bond-preview-paused)))
+                    (not paused-until-move?) clear-hover-message
+                    (and (not paused-until-move?) (not= hover paused)) (dissoc :bond-preview-paused)))
           :text (assoc (clear-hover-message state) :cursor point :hover (text-target state point))
           :shape (assoc state :cursor point
                         :hover (when (brackets/shapes (:shape-brush state)) (bracket-target state point)))
@@ -5284,9 +5298,13 @@
       (assoc :hover item :bond-preview-paused item))))
 
 (defn- finish-bond [state preview point]
-  (let [{:keys [base bond-properties bond-target bond-collision error dragged?]} (:gesture state)
+  (let [{:keys [base bond-properties bond-target bond-collision error dragged? unpainted-bonds]} (:gesture state)
         display (:display bond-properties)]
     (cond
+      (seq unpainted-bonds)
+      (-> state cancel repoint (dissoc :message)
+          (assoc :bond-preview-paused ::until-pointer-moves
+                 :bond-edit-warning {:bonds unpainted-bonds :message error}))
       (and error (or (not dragged?) (seq (:unpainted-ends bond-collision))))
       (assoc (repoint (cancel state)) :message error)
       (or error bond-target) (cancel state)
@@ -5753,7 +5771,7 @@
       cancel-formula? (update :pending-imports #(filterv (complement :formula-draft) %))
       moved? (resume-history state (cond-> message cancel-formula? (str " · Pending formula cancelled")))
       ;; Releasing the shortcut's modifiers can retarget a stationary brush.
-      (and moved? (= :bond (:tool state))) (assoc :bond-preview-paused ::history)
+      (and moved? (= :bond (:tool state))) (assoc :bond-preview-paused ::until-pointer-moves)
       (and moved? (= :arrow (:tool state))) (assoc :arrow-preview-paused? true)
       (= :arrow (:tool state)) repoint
       (= :ring-fill (:tool state)) (assoc :ring-preview-paused? true))))
@@ -6759,10 +6777,14 @@
 
 (defn set-bond [state properties & [ids]]
   (let [ids (or ids (keep (fn [[kind id]] (when (= kind :bonds) id)) (active-selection state)))
-        base (document state)]
+        base (document state)
+        state (dissoc state :bond-edit-warning)]
     (try
-      (hold-bond-direction (commit state (construction/change-bonds base ids properties)) base (:hover state))
-      (catch :default error (assoc state :message (.-message error))))))
+      (hold-bond-direction (commit state (edit-bonds base ids properties)) base (:hover state))
+      (catch :default error
+        (if-let [bonds (:unpainted-bonds (ex-data error))]
+          (assoc (dismiss-open-result state) :bond-edit-warning {:bonds bonds :message (.-message error)})
+          (assoc state :message (.-message error)))))))
 
 (defn set-bond-at [state id point properties]
   (set-bond state (if point (pointed-bond-properties (document state) id point properties) properties) [id]))
@@ -6989,7 +7011,7 @@
                      styled)
             {:keys [initial-side] :as strokes} (selected-bond-strokes shaped ids)
             chosen-side (if (and (contains? draft :double-side) (not= :mixed double-side)) double-side initial-side)
-            changed (check-styled-bonds base (format-bond-strokes shaped ids draft) ids)
+            changed (check-bond-edits base (format-bond-strokes shaped ids draft) ids)
             {:keys [document spacing]} (prepare-edit base changed)]
         (assoc state :bond-edit
                (assoc (merge draft strokes) :preview document :shown-side chosen-side :reaction-spacing-message spacing)))
@@ -7021,7 +7043,7 @@
                       (format-bond base)
                       (arrange/resize-bond base id (second (read-dimension :length (:length fields)))
                                            (:fixed fields) format-bond))
-            changed (check-styled-bonds base changed [id])
+            changed (check-bond-edits base changed [id])
             changed (mechanism-arrows/reflow-edited-ink base changed)
             {:keys [document] :as reflow} (reaction-geometry/reflow-edited-participants base changed)]
         (assoc state :bond-edit (assoc edit :preview document :reaction-spacing-message (reaction-spacing-message reflow))))
