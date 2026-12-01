@@ -1915,13 +1915,31 @@
                         {:unpainted-bonds blocked})))))
   after)
 
+(defn- incident-bond-ids [document atoms]
+  (when (seq atoms)
+    (keep (fn [[id bond]] (when (some atoms (:nodes bond)) id)) (:bonds document))))
+
 (defn- check-bond-edits [before after ids & [message]]
   (if (identical? before after)
     after
     ;; Changing valence can grow a label into another bond at that atom.
-    (let [ends (into #{} (mapcat #(m/ends (get-in before [:bonds %]))) ids)
-          nearby (keep (fn [[id bond]] (when (some ends (:nodes bond)) id)) (:bonds before))]
-      (check-styled-bonds before after nearby message))))
+    (let [ends (into #{} (mapcat #(m/ends (get-in before [:bonds %]))) ids)]
+      (check-styled-bonds before after (incident-bond-ids before ends) message))))
+
+(defn set-drawing-style [document style]
+  (let [styled (assoc document :style style)]
+    (if (= (dissoc (:style document) :color) (dissoc style :color))
+      styled
+      (check-styled-bonds document styled (keys (:bonds document))))))
+
+(defn style-items [document items properties]
+  (let [styled (m/style-items document items properties)]
+    (if (seq (dissoc properties :color))
+      (let [{nodes :nodes bonds :bonds} (group-by first items)
+            affected (into (into #{} (map second) bonds)
+                           (incident-bond-ids document (into #{} (map second) nodes)))]
+        (check-styled-bonds document styled affected))
+      styled)))
 
 (def ^:private bond-edit-clearance-message
   "Would hide a bond. Move the atoms apart.")
@@ -6875,7 +6893,7 @@
                      (let [[field size] (read-dimension key input)] (assoc style field size))))))
              style draft))
 
-(defn set-bond-dimensions [document ids fields]
+(defn- patch-bond-dimensions [document ids fields]
   (let [properties (patch-dimensions {} {} fields)
         replaced (mapcat #(if (= :spacing %) [:bond-spacing :bond-spacing-abs] [%]) (keys fields))]
     (reduce (fn [drawing id]
@@ -6884,6 +6902,9 @@
                 (if (= (not-empty style) (not-empty (:style bond))) drawing
                   (assoc-in drawing [:bonds id] (if (seq style) (assoc bond :style style) (dissoc bond :style))))))
             document ids)))
+
+(defn set-bond-dimensions [document ids fields]
+  (check-styled-bonds document (patch-bond-dimensions document ids fields) ids))
 
 (defn begin-style-edit [state]
   (let [state (cancel state)
@@ -6898,7 +6919,7 @@
     (try
       (let [dimensions (patch-dimensions (:style base) initial fields)
             style (merge drawing-dimension-defaults dimensions)
-            styled (check-styled-bonds base (assoc base :style style) (keys (:bonds base)))]
+            styled (set-drawing-style base style)]
         (assoc state :style-edit (assoc edit :preview (mechanism-arrows/reflow-edited-ink base styled))))
       (catch :default error
         (let [{:keys [field unpainted-bonds]} (ex-data error)]
@@ -6952,7 +6973,7 @@
                    (construction/change-bond drawing id {:display display}))))
              document (fillable-wedges document ids)))
 
-(defn format-bond-strokes [document ids {:keys [bold? wedge-outline? double-side] :as format}]
+(defn- apply-bond-format [document ids {:keys [bold? wedge-outline? double-side] :as format}]
   (let [weighted (if (some? bold?)
                    (let [display (if bold? :bold :solid)
                          changed (remove #(= display (get-in document [:bonds % :display] :solid))
@@ -6965,6 +6986,9 @@
                             (positionable-bonds outlined ids))]
         (construction/change-bonds outlined changed {:double-side double-side}))
       outlined)))
+
+(defn format-bond-strokes [document ids format]
+  (check-bond-edits document (apply-bond-format document ids format) ids))
 
 (defn- shared-pressed-state [active total]
   (cond (zero? active) false (= active total) true :else "mixed"))
@@ -7004,14 +7028,14 @@
                   (dissoc :preview :error :error-field :unpainted-bonds :reaction-spacing-message))
         {:keys [ids base changes order double-side]} draft]
     (try
-      (let [styled (set-bond-dimensions base ids changes)
+      (let [styled (patch-bond-dimensions base ids changes)
             shaped (if (some? order)
                      (construction/change-bonds styled ids (if (m/bond-order-queries order)
                                                              {:query-order order} {:order order}))
                      styled)
             {:keys [initial-side] :as strokes} (selected-bond-strokes shaped ids)
             chosen-side (if (and (contains? draft :double-side) (not= :mixed double-side)) double-side initial-side)
-            changed (check-bond-edits base (format-bond-strokes shaped ids draft) ids)
+            changed (check-bond-edits base (apply-bond-format shaped ids draft) ids)
             {:keys [document spacing]} (prepare-edit base changed)]
         (assoc state :bond-edit
                (assoc (merge draft strokes) :preview document :shown-side chosen-side :reaction-spacing-message spacing)))

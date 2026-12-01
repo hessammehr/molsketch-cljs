@@ -23423,6 +23423,90 @@ test("preserve painted bonds when changing one or several local margins", async 
   await check([6, 16]);
 });
 
+test("reject command plans that would hide bonds and apply repaired styles in one step", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 900, height: 620 } });
+  const status = page.getByRole("status");
+  const open = async source => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+    await countBonds(6);
+  };
+  await open(labelledBondStyleSource());
+  await clickSvgGlyph(page, canvas.getByText("O", { exact: true }).first());
+  await selectionAction(page, "Atom label").waitFor();
+  const initial = await lineGeometry(canvas);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…", exact: true }).click();
+  const commandPanel = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+  const snapshot = commandPanel.getByRole("textbox", { name: "Drawing snapshot", exact: true });
+  const startingSnapshot = await snapshot.inputValue();
+  const before = JSON.parse(startingSnapshot);
+  assert.deepEqual(before.selection, [["nodes", 2]]);
+  const input = commandPanel.getByRole("textbox", { name: "Command plan", exact: true });
+  const apply = commandPanel.getByRole("button", { name: "Apply commands", exact: true });
+  const after = commandPanel.getByRole("img", { name: "After commands", exact: true });
+  const warnings = canvas.locator("[data-style-obstructed-bond]");
+  const preview = async commands => {
+    await input.fill(JSON.stringify({ version: 1, base: before.revision, commands }));
+    await commandPanel.getByRole("button", { name: "Preview commands", exact: true }).click();
+  };
+  const colour = { op: "style", items: [["bonds", 17]], properties: { color: "#21773F" } };
+  await preview([colour]);
+  await after.waitFor();
+  assert.equal(await apply.isEnabled(), true);
+  const invalid = [
+    [{ op: "style", scope: "document", properties: { margin: 4 } }, "These settings would hide 2 bonds. Affected bond IDs 6, 16.", [6, 16]],
+    [{ op: "style", items: [["bonds", 6]], properties: { margin: 4 } }, "These settings would hide a bond. Affected bond IDs 6."],
+    [{ op: "style", properties: { "font-size": 30 } }, "These settings would hide a bond. Affected bond IDs 6."],
+    [{ op: "set-bond-dimensions", items: [["bonds", 6]], dimensions: { margin: 4 } },
+      "These settings would hide a bond. Affected bond IDs 6."],
+  ];
+  for (const [command, message, ids = [6]] of invalid) {
+    await preview([colour, command]);
+    await commandPanel.getByRole("alert").getByText(`Command 2: ${message}`, { exact: true }).waitFor();
+    assert.deepEqual(await warnings.evaluateAll(marks =>
+      marks.map(mark => Number(mark.dataset.styleObstructedBond)).sort((a, b) => a - b)), ids);
+    assert.equal(await apply.isDisabled(), true);
+    assert.equal(await after.count(), 0);
+    assert.equal(await snapshot.inputValue(), startingSnapshot);
+    assert.deepEqual(await lineGeometry(canvas), initial);
+    assert.equal(await canvas.locator('[data-bond="17"] [stroke="#21773F"]').count(), 0);
+  }
+  await screenshot(page, "style-plan-blocked.png");
+  await preview([colour,
+    { op: "style", scope: "document", properties: { margin: 2 } },
+    { op: "set-bond-dimensions", items: [["bonds", 6]], dimensions: { margin: 1.25 } },
+    { op: "style", properties: { "font-size": 12 } },
+  ]);
+  await after.waitFor();
+  assert.equal(await warnings.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  await apply.click();
+  await status.getByText("Applied 4 commands · one undo step", { exact: true }).waitFor();
+  const committedSnapshot = JSON.parse(await snapshot.inputValue());
+  assert.deepEqual(committedSnapshot.selection, before.selection);
+  assert.deepEqual(committedSnapshot.nodes.map(node => node.pos), before.nodes.map(node => node.pos));
+  assert.equal(committedSnapshot.style.margin, 2);
+  assert.equal(committedSnapshot.bonds.find(bond => bond.id === 6).style.margin, 1.25);
+  await commandPanel.getByRole("button", { name: "Close drawing commands", exact: true }).click();
+  const tinted = canvas.locator('[data-bond="17"] [stroke="#21773F" i]');
+  await tinted.waitFor({ state: "attached" });
+  const committed = await lineGeometry(canvas);
+  assert.equal(committed.length, 6);
+  assert.notDeepEqual(committed, initial);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), initial);
+  assert.equal(await tinted.count(), 0);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  for (const format of ["svg", "cdx", "cdxml"]) {
+    await open(await saveChainFixture(page, tools, "style-plan-repaired", format));
+    assert.deepEqual(await lineGeometry(canvas), committed);
+  }
+});
+
 test("wait for a valid formula before saving a drawing with the keyboard", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, countBonds } = session;

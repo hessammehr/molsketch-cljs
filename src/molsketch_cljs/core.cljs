@@ -7393,6 +7393,7 @@
                                                         (get-in state [:bond-edit :unpainted-bonds])
                                                         (get-in state [:gesture :unpainted-bonds])
                                                         (get-in state [:bond-edit-warning :bonds])
+                                                        (agent-panel/blocked-bonds state)
                                                         (get-in state [:bond-hover-preview :unpainted-bonds])) zoom)
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]

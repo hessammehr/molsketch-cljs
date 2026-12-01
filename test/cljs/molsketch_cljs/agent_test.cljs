@@ -154,6 +154,24 @@
                                [(assoc command :double-side 2) #"double-side must be"]]]
       (is (thrown-with-msg? js/Error message (agent/execute context command))))))
 
+(deftest formatting-a-short-double-reports-the-bond-that-loses-its-strokes
+  (async done
+    (let [document (assoc m/blank :nodes {1 {:elem :Si :pos [140 120]} 2 {:elem :Si :pos [149 120]}}
+                          :bonds {10 {:nodes #{1 2} :ends [1 2] :order 2 :double-side 1}})
+          selection #{[:bonds 10]}
+          command {:op "format-bonds" :double-side 0}
+          moved (:document (agent/execute {:document document :selection selection}
+                                          (assoc command :double-side -1)))]
+      (is (= 2 (count (drawing/bond-primitives (drawing/bond document 10)))))
+      (is (= -1 (get-in moved [:bonds 10 :double-side])))
+      (is (= 2 (count (drawing/bond-primitives (drawing/bond moved 10)))))
+      (-> (agent/apply-plan document selection (plan document selection [command]))
+          (.then (fn [_] (is false "The plan should reject the centred double"))
+                 (fn [error]
+                   (is (= {:index 0 :unpainted-bonds [10]} (ex-data error)))
+                   (is (str/includes? (.-message error) "Affected bond IDs 10."))))
+          (.finally done)))))
+
 (deftest changing-order-replaces-incompatible-bond-strokes
   (let [nodes (into {} (for [id (range 1 7)] [id {:pos [(* 15 id) 0]}]))
         document (-> (assoc m/blank :nodes nodes)

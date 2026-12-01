@@ -22,6 +22,10 @@
 (defn- stale? [state]
   (not= (context state) (get-in state [:agent-edit :context])))
 
+(defn blocked-bonds [state]
+  (when-let [bonds (seq (get-in state [:agent-edit :unpainted-bonds]))]
+    (when-not (stale? state) bonds)))
+
 (defn open! [state]
   (swap! state #(cond (:agent-edit %) %
                      (agent/ready? %) (capture %)
@@ -35,7 +39,7 @@
             [document selection :as base] (context current)
             request (js-obj)
             current? #(identical? request (get-in @state [:agent-edit :request]))]
-        (swap! state update :agent-edit #(-> % (dissoc :error :result :comparison :before? :whole?) (assoc :request request)))
+        (swap! state update :agent-edit #(-> % (dissoc :error :unpainted-bonds :result :comparison :before? :whole?) (assoc :request request)))
         (-> (js/Promise.resolve input)
             (.then (fn [input]
                      (let [plan (agent/parse input)]
@@ -52,7 +56,10 @@
                                                              (assoc :result result :comparison comparison)))))))
             (.catch (fn [error]
                       (when (current?)
-                        (swap! state update :agent-edit #(-> % (dissoc :request) (assoc :error (.-message error))))))))))))
+                        (let [bonds (filterv #(drawing/bond-ink-box (drawing/bond document %))
+                                             (:unpainted-bonds (ex-data error)))]
+                          (swap! state update :agent-edit #(-> % (dissoc :request)
+                                                                (assoc :error (.-message error) :unpainted-bonds bonds))))))))))))
 
 (defn apply! [state]
   (try
@@ -121,6 +128,7 @@
          [:textarea {:aria-label "Command plan" :value input :rows 8 :spell-check false :auto-focus true
                      :on-change #(let [value (.-value (.-target %))]
                                    (swap! state update :agent-edit
-                                          (fn [panel] (-> panel (dissoc :result :comparison :error :request) (assoc :input value)))))}]]
+                                          (fn [panel] (-> panel (dissoc :result :comparison :error :unpainted-bonds :request)
+                                                          (assoc :input value)))))}]]
         [:label [:span "Drawing snapshot"]
          [:textarea {:aria-label "Drawing snapshot" :value snapshot :read-only true :rows 3}]]]])))

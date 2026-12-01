@@ -402,7 +402,8 @@
 :where(.molsketch-editor) .command-heading button { display: inline-grid; place-items: center; min-width: 30px; height: 30px; padding: 4px 7px; }
 :where(.molsketch-editor) .command-apply:enabled { background: #345e5c; border-color: #345e5c; color: white; }
 :where(.molsketch-editor) .command-body { overflow: auto; overscroll-behavior: contain; container-type: size; padding: 7px 10px; }
-:where(.molsketch-editor) .command-panel p { margin: 0 0 8px; color: #526865; line-height: 1.4; }
+:where(.molsketch-editor) .command-panel p { margin: 0 0 8px; line-height: 1.4; }
+:where(.molsketch-editor) .command-panel p:where(:not(.atom-error)) { color: #526865; }
 :where(.molsketch-editor) .command-panel label { display: block; margin: 0 0 8px; }
 :where(.molsketch-editor) .command-panel label span { display: block; margin-bottom: 6px; }
 :where(.molsketch-editor) .command-panel textarea { width: 100%; padding: 8px; resize: vertical; border: 1px solid #d5ded9; border-radius: 4px; font: 11px/1.4 monospace; color: #26383b; background: white; }

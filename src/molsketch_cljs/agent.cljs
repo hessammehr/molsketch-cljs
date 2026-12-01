@@ -1286,13 +1286,12 @@
                            (layout-options command))
       "style" (let [properties (style properties)]
                 (if (= "document" (:scope command))
-                  (update-in context [:document :style]
-                             (fn [style]
-                               (cond-> (m/inherit-style style properties)
-                                 (and (contains? properties :bond-spacing-abs) (nil? (:bond-spacing-abs properties)))
-                                 (dissoc :bond-spacing-abs))))
+                  (let [updated (cond-> (m/inherit-style (:style document) properties)
+                                  (and (contains? properties :bond-spacing-abs) (nil? (:bond-spacing-abs properties)))
+                                  (dissoc :bond-spacing-abs))]
+                    (update context :document editor/set-drawing-style updated))
                   (do (require! (or (nil? (:scope command)) (= "selection" (:scope command))) "Style scope must be document or selection")
-                      (update context :document m/style-items (targets context command) properties))))
+                      (update context :document editor/style-items (targets context command) properties))))
       "repeat-unit" (update context :document repeat-units/save (targets context command)
                             (cond-> (select-keys command [:label])
                               (contains? command :shape)
@@ -1347,6 +1346,18 @@
                                      (update :selection selection/retain-items (m/all-items document)))))))
       (throw (ex-info (str "Unknown operation: " op) {})))))
 
+(defn- command-error [index error]
+  (let [bonds (sort (:unpainted-bonds (ex-data error)))
+        shown (take 5 bonds)
+        more (- (count bonds) (count shown))]
+    (ex-info (str "Command " (inc index) ": " (.-message error)
+                  (when (seq shown)
+                    (str " Affected bond IDs " (str/join ", " shown)
+                         (when (pos? more) (str " and " more " more")) ".")))
+             (cond-> {:index index}
+               (seq bonds) (assoc :unpainted-bonds (vec bonds)))
+             error)))
+
 (defn apply-plan [document selection plan]
   (-> (js/Promise.resolve nil)
       (.then (fn [_]
@@ -1384,7 +1395,7 @@
                                                          (cond-> (assoc (dissoc result :ring-resize?) :document document)
                                                            bonds-changed?
                                                            (update :selection #(m/expand-selection document %))))))
-                                              (.catch #(throw (ex-info (str "Command " (inc index) ": " (.-message %)) {:index index} %)))))))
+                                              (.catch #(throw (command-error index %)))))))
                        (js/Promise.resolve {:document document :selection selection :ids {}})
                        (map-indexed vector (:commands plan)))))
       (.then (fn [{result :document :as context}]
