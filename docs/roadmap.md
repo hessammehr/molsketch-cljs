@@ -1000,6 +1000,7 @@ The standalone Chromium toolbar measures 43 CSS pixels at widths of 1280 and 960
 - [x] Recover all pages from a draw.io Desktop 32.7.4 all-pages SVG with the diagram included. Match cell IDs within each page. The standalone walkthrough edits an attached carbonyl mechanism and reopens SVG and draw.io saves with the thick curved arrow and vector-only notes intact. A hidden duplicate stays excluded. The full specimen plus mechanism reopens with 124 editable bonds, the original stereochemical SMILES, and identical coordinates on the specimen page. Inkscape 1.4.4 retains all 56 text origins, three aromatic circles and 61 line segments in its plain SVG save of the current specimen. [Native control](../test/fixtures/native/drawio-all-pages.svg) · [Expected render](../test/fixtures/expected/drawio-all-pages.svg)
 - [ ] Edited/new CDX and CDXML reopen in ChemDraw with the expected chemistry and drawing style.
 - [ ] Final visual and chemical rechecks of every destination after the renderer/format work is complete.
+- [x] Accept embedded image URLs from a browser drag, copied HTML and **Paste and place…**. The Chromium drag supplies HTML and a URI with zero files. When a transfer has both SVG and a bitmap preview, use the SVG when readable and fall back to the image with a notice if it cannot be read. Standalone and React checks keep images separate from editable benzene through preview, Undo, Redo and SVG reopening. Inkscape re-saves all four original PNG payloads, nine bond strokes and a vector rectangle.
 
 ## Agent skill
 

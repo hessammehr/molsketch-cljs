@@ -4472,6 +4472,87 @@ test("paste SVG clipboard representations and retain independent files in a drop
   assert.equal(await vector.locator('rect[fill="#990000"]').count(), 0);
 });
 
+test("import inline raster images by drop, paste and Paste and place", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const png = await readFile(new URL("../fixtures/transfer/transparent-artwork.png", import.meta.url));
+  const source = "data:image/png;base64," + png.toString("base64");
+  const html = `<p><img src="/unused-inline-preview.png"><img src="${source}"></p>`;
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="20"><rect width="28" height="16" fill="#367d80"/></svg>';
+  const image = canvas.locator("[data-canvas-layer] [data-raster-artwork]:not([data-template-free-preview] *)");
+  const status = page.getByRole("status");
+  let externalRequests = 0;
+  await page.route("**/unused-inline-preview.png", route => {
+    externalRequests++;
+    return route.abort();
+  });
+  await tool("Benzene");
+  await click(235, 220);
+  await countBonds(6);
+  await tool("Select");
+  const chemistry = await lineGeometry(canvas);
+  const transfer = formats => page.evaluateHandle(formats => {
+    const data = new DataTransfer();
+    for (const [type, contents] of Object.entries(formats)) data.setData(type, contents);
+    return data;
+  }, formats);
+  const paste = async formats => canvas.evaluate((element, clipboardData) => {
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, await transfer(formats));
+  const [clientX, clientY] = await point([470, 235]);
+  await canvas.dispatchEvent("drop", {
+    dataTransfer: await transfer({ "text/uri-list": "# Embedded photograph\n" + source, "text/html": html }),
+    clientX, clientY,
+  });
+  await image.first().waitFor();
+  assert.equal(await image.count(), 1);
+
+  await page.mouse.move(...await point([630, 235]));
+  await paste({ "text/html": html, "text/plain": "Supplementary diagram" });
+  await image.nth(1).waitFor();
+  await page.mouse.move(...await point([790, 235]));
+  await paste({ "text/html": svg + html });
+  await canvas.locator('[data-svg-artwork] rect[fill="#367d80"]').waitFor();
+  assert.equal(await image.count(), 2);
+  await page.mouse.move(...await point([930, 235]));
+  await paste({ "text/plain": "data:image/svg+xml;base64,%%%invalid%%%", "text/html": html });
+  await image.nth(2).waitFor();
+  await status.getByText(/Could not read the SVG/).waitFor();
+
+  await page.evaluate(html => {
+    navigator.clipboard.read = async () => [{
+      types: ["text/html"],
+      getType: async () => new Blob([html], { type: "text/html" }),
+    }];
+  }, html);
+  const file = tools.getByLabel("File", { exact: true });
+  await page.mouse.move(...await point([600, 450]));
+  await file.click();
+  await tool("Paste and place…");
+  const preview = canvas.locator("[data-template-free-preview] [data-raster-artwork]");
+  await preview.waitFor({ state: "attached" });
+  assert.equal(await image.count(), 3);
+  await canvas.press("Enter");
+  await preview.waitFor({ state: "detached" });
+  await image.nth(3).waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await image.nth(3).waitFor({ state: "detached" });
+  await canvas.press("ControlOrMeta+Shift+z");
+  await image.nth(3).waitFor();
+  const imageSources = () => image.evaluateAll(elements => elements.map(el => el.getAttribute("xlink:href")));
+  assert.deepEqual(await imageSources(), Array(4).fill(source));
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+  assert.equal(externalRequests, 0);
+  await screenshot(page, "inline-image-transfers.png");
+
+  const saved = await saveChainFixture(page, tools, "inline-image-transfers", "svg");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  assert.deepEqual(await imageSources(), Array(4).fill(source));
+  assert.deepEqual(await lineGeometry(canvas), chemistry);
+});
+
 test("drop self-contained SVG from a vector drag and keep the receiving chemistry editable", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const artwork = canvas.locator("[data-svg-artwork]");

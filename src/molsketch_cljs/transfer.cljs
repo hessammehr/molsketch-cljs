@@ -238,25 +238,31 @@
       {:source text :format "SDF" :filename "clipboard.sdf"}
       {:source text :format "MOL" :filename "clipboard.mol"})))
 
-(defn- transferred-svg [get-data text]
-  (let [text (str/trim text)]
-    (or (when (or (svg/data-url? text) (re-find #"<svg\b" text)) text)
-        (not-empty (get-data "image/svg+xml"))
-        (some (fn [entry]
-                (let [source (str/trim entry)]
-                  (when (svg/data-url? source) source)))
-              (str/split-lines (get-data "text/uri-list")))
-        (when-let [html (not-empty (get-data "text/html"))]
-          ;; A detached template keeps linked images and scripts inert.
-          (let [template (.createElement js/document "template")
-                _ (set! (.-innerHTML template) html)
-                content (.-content template)]
-            (or (when-let [element (.querySelector content "svg")]
-                  (.serializeToString (js/XMLSerializer.) element))
-                (some (fn [element]
-                        (let [source (.getAttribute element "src")]
-                          (when (svg/data-url? source) source)))
-                      (array-seq (.querySelectorAll content "img[src]")))))))))
+(defn- transferred-artwork [get-data text include-raster?]
+  (let [text (str/trim text)
+        urls (map str/trim (str/split-lines (get-data "text/uri-list")))
+        html (delay
+               (when-let [source (not-empty (get-data "text/html"))]
+                 ;; A detached template keeps linked images and scripts inert.
+                 (let [template (.createElement js/document "template")]
+                   (set! (.-innerHTML template) source)
+                   (.-content template))))
+        images (delay (when-let [content @html]
+                        (map #(str/trim (.getAttribute % "src"))
+                             (array-seq (.querySelectorAll content "img[src]")))))
+        vector (or (when (or (svg/data-url? text) (re-find #"<svg\b" text)) text)
+                   (not-empty (get-data "image/svg+xml"))
+                   (first (filter svg/data-url? urls))
+                   (when-let [element (some-> @html (.querySelector "svg"))]
+                     (.serializeToString (js/XMLSerializer.) element))
+                   (first (filter svg/data-url? @images)))
+        raster (when include-raster?
+                 (or (when (raster-artwork/data-url? text) text)
+                     (first (filter raster-artwork/data-url? urls))
+                     (first (filter raster-artwork/data-url? @images))))]
+    (cond-> []
+      vector (conj {:source vector :filename "artwork.svg" :format "SVG"})
+      raster (conj {:source raster :format "embedded image"}))))
 
 (defn- read-clipboard-format [{:keys [source filename files format]} style fallback]
   (let [read (-> (if files (read-files files style) (read-text source filename style))
@@ -299,24 +305,19 @@
           text (.getData data "text/plain")
           get-data #(.getData data %)
           ;; Files and a full drawing take precedence over alternate artwork.
-          dropped-svg (when (and (not clipboard?) (empty? files)
-                                 (not (str/starts-with? (str/triml text) "{"))
-                                 (not (clipboard-chemical-text text)))
-                        (transferred-svg get-data text))
+          chemical (clipboard-chemical-text text)
           pdf-preview? (and clipboard? (= 2 (count files)) (some pdf-file? files) (some raster-file? files))
-          formats (when clipboard?
-                    (into [] (keep identity)
-                          [(when (every? (some-fn raster-file? svg-file? pdf-file?) files)
-                             (clipboard-chemical-text text))
-                           (when (every? (some-fn raster-file? pdf-file?) files)
-                             (when-let [source (transferred-svg get-data text)]
-                               {:source source :filename "clipboard.svg" :format "SVG"}))
-                           (when pdf-preview?
-                             {:files (filterv pdf-file? files) :format "PDF"})]))
+          artwork? (if clipboard?
+                     (every? (some-fn raster-file? pdf-file?) files)
+                     (and (empty? files) (not chemical) (not (str/starts-with? (str/triml text) "{"))))
+          formats (cond-> []
+                    (and clipboard? chemical (every? (some-fn raster-file? svg-file? pdf-file?) files))
+                    (conj chemical)
+                    artwork? (into (transferred-artwork get-data text (empty? files)))
+                    pdf-preview? (conj {:files (filterv pdf-file? files) :format "PDF"}))
           ordinary (cond
                      pdf-preview? #(read-files (filter raster-file? files) style)
                      (seq files) #(read-files files style)
-                     dropped-svg #(read-text dropped-svg "artwork.svg" style)
                      (and (not (str/blank? text))
                           (not-any? (fn [entry] (= (str/trim text) (str/trim (:source entry)))) formats))
                      #(read-text text nil style))]
@@ -325,7 +326,8 @@
 (def ^:private clipboard-text-types #{"text/plain" "text/html" "text/uri-list" "image/svg+xml"})
 
 (def ^:private clipboard-format-rank
-  (zipmap ["CDX" "CDXML" "draw.io" "RXN" "SDF" "MOL" "SMILES" "SVG" "PDF" "PNG" "WebP" "GIF" "JPEG"] (range)))
+  (zipmap ["CDX" "CDXML" "draw.io" "RXN" "SDF" "MOL" "SMILES" "SVG" "PDF" "PNG" "WebP" "GIF" "JPEG"
+           "embedded image"] (range)))
 
 (defn- read-clipboard-entry [item type]
   (let [mime (mime-type type)
@@ -350,11 +352,10 @@
         texts (into {} (comp (filter :text) (map (juxt :mime :text))) available)
         get-data #(get texts % "")
         text (get-data "text/plain")
-        svg (transferred-svg get-data text)
         formats (sort-by #(clipboard-format-rank (:format %))
                          (concat (filter :files available)
-                                 (keep identity [(clipboard-chemical-text text)
-                                                 (when svg {:source svg :filename "clipboard.svg" :format "SVG"})])))
+                                 (when-let [chemical (clipboard-chemical-text text)] [chemical])
+                                 (transferred-artwork get-data text true)))
         fallback (when (and (not (str/blank? text))
                             (not-any? #(= (str/trim text) (some-> (:source %) str/trim)) formats))
                    #(read-text text nil style))]
