@@ -1120,6 +1120,25 @@
         (is (< (v/distance expected-label [x script-y]) tolerance) (str bond-id))
         (is (every? #(< % 0.36) errors) (str bond-id " " errors))))))
 
+(deftest a-terminal-nitrile-label-keeps-all-three-strokes-visible
+  (doseq [stroke-style [nil {:bond-spacing-abs 3.2}]]
+    (let [document (assoc m/blank
+                          :nodes {1 {:pos [100 86]} 2 {:elem :N :pos [114.3984375 86]} 3 {:pos [93 73.5]}}
+                          :bonds {4 (cond-> {:nodes #{1 2} :ends [1 2] :order 3}
+                                      stroke-style (assoc :style stroke-style))
+                                  5 {:nodes #{1 3} :ends [1 3] :order 1}})
+          atom (assoc (get-in document [:nodes 2]) :isotope 15)
+          unspaced (m/edit-atom document 2 atom)
+          drafted (editor/edit-atom-label document 2 atom {:isotope 15})
+          spacing #(drawing/bond-separation % (get-in % [:bonds 4]))
+          lengths #(map (partial apply v/distance) (rendered-lines % 4))]
+      (is (or (< (count (lengths unspaced)) 3) (< (reduce min (lengths unspaced)) (spacing document))))
+      (is (= 3 (count (lengths drafted))))
+      (is (every? #(>= % 5.4) (lengths drafted)))
+      (is (< (abs (- (spacing document) (spacing drafted))) 1e-8))
+      (is (= (rendered-lines document 5) (rendered-lines drafted 5)))
+      (is (= 86 (get-in drafted [:nodes 2 :pos 1]))))))
+
 (deftest native-straight-alkenes-show-the-same-axial-strokes
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/straight-backbone-doubles.cdxml" "utf8"))
         native (native-bond-strokes "test/fixtures/native/straight-backbone-doubles.svg")

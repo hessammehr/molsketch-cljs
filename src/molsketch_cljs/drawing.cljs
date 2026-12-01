@@ -659,20 +659,70 @@
        (assoc-in document [:nodes terminal :pos] (v/translate from (v/normalize axis required)))
        document))))
 
-(defn space-terminal-label [document id]
-  (let [[neighbour & rest] (m/neighbours document id)
-        bond (when (and neighbour (empty? rest))
-               (first (filter #(= #{id neighbour} (:nodes %)) (m/incident-bonds document id))))]
-    (if (and bond (m/plain-single-bond? bond) (seq (atom-runs document id))
-             (nil? (get-in document [:nodes id :label-pos])))
-      (let [width (:line-width (style document bond))
-            margin (get-in bond [:style :margin])
-            axis (visible-bond-axis document neighbour id width margin)
-            length (if axis (apply v/distance axis) 0)
-            minimum (* 0.38 (:bond-length (style document {})))]
-        (if (< length (- minimum 1e-8))
-          (space-new-bond document neighbour id width margin)
+(declare bond-paint-regions)
+
+(defn- shortest-parallel-stroke [document bond-id direction order]
+  (let [strokes (vec (bond-paint-regions document bond-id))]
+    (if (= order (count strokes))
+      (reduce min (for [{:keys [contours]} strokes
+                        :let [projections (map #(v/inner-product direction %) (mapcat identity contours))]]
+                    (- (reduce max projections) (reduce min projections))))
+      0)))
+
+(defn- space-terminal-multiple [document id neighbour bond-id bond]
+  (let [point (get-in document [:nodes id :pos])
+        start (get-in document [:nodes neighbour :pos])
+        axis (v/displacement start point)
+        length (v/len axis)
+        direction (v/normalize axis 1)
+        ink (style document bond)
+        gap (bond-separation document bond)
+        order (:order bond)
+        minimum (max gap (* 2 (:line-width ink)))
+        shortest #(shortest-parallel-stroke % bond-id direction order)]
+    (if (and (> length 1e-8) (< (shortest document) minimum))
+      (let [target (max minimum (* 0.38 (:bond-length (style document {}))))
+            ;; Keep the gap in points throughout the search. The terminal has
+            ;; no other attachments, and its label travels along the same ray.
+            fixed (assoc-in document [:bonds bond-id :style :bond-spacing-abs] (m/stroke-gap ink length))
+            trial #(assoc-in fixed [:nodes id :pos] (v/translate point (v/scale direction %)))
+            fits? #(>= (shortest (trial %)) target)
+            label-span (fn [atom]
+                         (let [{:keys [runs box]} (label-layout document atom)]
+                           (if (seq runs) (apply v/distance box) 0)))
+            upper (+ (label-span id) (label-span neighbour) (* 2 (+ target gap (:margin ink))))]
+        (if (fits? upper)
+          (let [extra (loop [lo 0 hi upper]
+                        (if (< (- hi lo) 0.01) hi
+                          (let [mid (* 0.5 (+ lo hi))]
+                            (if (fits? mid) (recur lo mid) (recur mid hi)))))
+                moved (assoc-in document [:nodes id :pos] (get-in (trial extra) [:nodes id :pos]))]
+            (m/preserve-multiple-bond-spacing document moved #{id}))
           document))
+      document)))
+
+(defn space-terminal-label [document id]
+  (let [[neighbour & others] (m/neighbours document id)
+        bond (when (and neighbour (empty? others))
+               (first (filter #(= #{id neighbour} (:nodes %)) (m/incident-bonds document id))))]
+    (if (and bond (seq (atom-runs document id)) (nil? (get-in document [:nodes id :label-pos])))
+      (cond
+        (m/plain-single-bond? bond)
+        (let [width (:line-width (style document bond))
+              margin (get-in bond [:style :margin])
+              axis (visible-bond-axis document neighbour id width margin)
+              length (if axis (apply v/distance axis) 0)
+              minimum (* 0.38 (:bond-length (style document {})))]
+          (if (< length (- minimum 1e-8))
+            (space-new-bond document neighbour id width margin)
+            document))
+
+        (and (#{2 3} (:order bond)) (nil? (:query-order bond)) (not (:hidden? bond))
+             (#{:solid :bold} (:display bond :solid)) (#{:solid :bold} (or (:display2 bond) :solid)))
+        (let [bond-id (some (fn [[key candidate]] (when (identical? bond candidate) key)) (:bonds document))]
+          (space-terminal-multiple document id neighbour bond-id bond))
+
+        :else document)
       document)))
 
 (defn space-abbreviation [document id]

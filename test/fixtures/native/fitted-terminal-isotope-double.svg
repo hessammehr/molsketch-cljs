@@ -1,0 +1,11 @@
+<?xml version="1.0" standalone="no" ?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<svg width="36px" height="21px" viewBox="0 0 36 21" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.1" >
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 18.2486 13.7044)" style="font:normal normal normal 150px 'Helvetica'" >
+18</text>
+<text x="0" y="0" stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 26.5909 17.2908)" style="font:normal normal normal 200px 'Helvetica'" >
+O</text>
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -90 -71)" d="M 1848.16,1475.15 L 1863.87,1466.08 L 2005.24,1710.93 L 1994.76,1729.07 L 1848.16,1475.15 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -90 -71)" d="M 2139.44,1710.93 L 2139.44,1729.07 L 1994.76,1729.07 L 2005.24,1710.93 L 2139.44,1710.93 Z " />
+<path stroke="transparent" fill="#000000" transform="matrix(0.05 0 0 0.05 -90 -71)" d="M 2139.44,1659.1 L 2139.44,1677.25 L 2029.92,1677.25 L 2029.92,1659.1 L 2139.44,1659.1 Z " />
+</svg>

@@ -29112,6 +29112,97 @@ test("keep both strokes of a tilted isotope-labelled double through editing and 
   }
 });
 
+test("make room for both strokes when adding a wide terminal isotope label", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([300, 265], [273, 238]);
+  await tool("Double bond");
+  await page.keyboard.down("Alt");
+  await drag([300, 265], [336, 265]);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  const bond = canvas.locator("[data-bond]").nth(1);
+  const id = await bond.getAttribute("data-bond");
+  const terminal = await lineEnd(canvas, 1, 2);
+  const before = await lineGeometry(canvas);
+  const gap = Math.abs(before[2][1] - before[1][1]);
+  const label = canvas.getByText("18O", { exact: true });
+  const editor = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const input = editor.getByRole("textbox", { name: "Atom or label" });
+
+  async function editLabel(toolName) {
+    await tool(toolName);
+    if (toolName === "Text") {
+      await page.mouse.click(...terminal);
+    } else {
+      await page.mouse.move(...terminal);
+      await canvas.press("t");
+    }
+    await input.fill("18O");
+    await label.waitFor();
+    const strokes = await lineGeometry(canvas, [id]);
+    assert.equal(strokes.length, 2);
+    assert.ok(Math.min(...strokes.map(bondLength)) >= 5.4, JSON.stringify(strokes));
+    near(Math.abs(strokes[1][1] - strokes[0][1]), gap, 1e-4);
+    return strokes;
+  }
+
+  const preview = await editLabel("Text");
+  await input.press("Escape");
+  await label.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await editLabel("Select");
+  await input.press("Enter");
+  await editor.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), [before[0], ...preview]);
+  await screenshot(page, "horizontal-terminal-isotope.png");
+  await canvas.press("ControlOrMeta+z");
+  await label.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await label.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), [before[0], ...preview]);
+
+  const files = [];
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    files.push(await saveChainFixture(page, tools, "horizontal-terminal-isotope", format));
+  }
+  for (const saved of files) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await label.waitFor();
+    const [main, inset] = (await lineGeometry(canvas)).slice(-2);
+    near(Math.abs(main[1] - inset[1]), gap, 0.005);
+    [main, inset].forEach((stroke, index) => near(bondLength(stroke), bondLength(preview[index]), 0.035));
+  }
+});
+
+test("preview terminal label spacing without crossing a nearby bond", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const source = `{:nodes {1 {:pos [100 86]} 2 {:pos [114.3984375 86]} 3 {:pos [92.80078125 73.53058735]}
+    4 {:pos [120.5 75]} 5 {:pos [120.5 91]}}
+    :bonds {6 {:nodes #{1 3} :ends [1 3] :order 1} 7 {:nodes #{1 2} :ends [1 2] :order 2}
+      8 {:nodes #{4 5} :ends [4 5] :order 1}} :objects {}}`;
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "crowded-terminal-label.molsketch", mimeType: "application/edn", buffer: Buffer.from(source),
+  });
+  await countBonds(3);
+  const geometry = await lineGeometry(canvas);
+  const point = await lineEnd(canvas, 1, 2);
+  await page.mouse.move(...point);
+  await canvas.press("t");
+  const editor = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const input = editor.getByRole("textbox", { name: "Atom or label" });
+  await input.fill("18O");
+  await editor.getByRole("alert").getByText(/Extending the attachment bond would cross/).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await input.press("Escape");
+  await editor.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+});
+
 test("drag a terminal ethyl with Chain using the same junction as Bond", async t => {
   const { page, canvas, tool, click, countBonds } = await drawing(t);
   await tool("Benzene");

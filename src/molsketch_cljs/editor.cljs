@@ -3811,7 +3811,13 @@
 
 (defn reflow-atom-label [document id properties]
   (if (some #(contains? properties %) (into atoms/chemical-keys [:label :mol-alias]))
-    (-> document (space-around-atom id) (drawing/space-terminal-label id))
+    (let [around (space-around-atom document id)
+          fitted (drawing/space-terminal-label around id)]
+      (when (and (not (identical? around fitted)) (> (m/bond-order around id) 1))
+        (let [obstacles (arrange/expansion-obstacles around fitted)]
+          (when-let [message (arrange/branch-obstruction-message "Extending the attachment bond" obstacles)]
+            (throw (ex-info message {:feature :terminal-label-spacing :obstacles obstacles})))))
+      fitted)
     document))
 
 (defn- check-abbreviation-clearance [document id]
