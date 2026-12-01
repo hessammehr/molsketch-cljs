@@ -336,6 +336,8 @@ transfer/dragged-coproduct.cdxml and native/dragged-coproduct.cdx record a two-s
 
 transfer/split-intermediate.cdxml and native/split-intermediate.cdx record a route after erasing a bond in its shared intermediate and repositioning the two pieces. ChemDraw saved the connected steps as separate schemes in reverse order. On import Molsketch joins the uniquely tagged, still-connected steps and restores their order. Both conditions and both molecular fragments remain assigned.
 
+native/cut-tagged-intermediate.cdx and .cdxml are ChemDraw 18 re-saves after the standalone Eraser cuts the shared intermediate in native/tagged-intermediate.cdxml. Both keep 19 atoms, 18 bonds and two shared participants. ChemDraw reverses their order in both role lists, and the sample tag stays on the six-atom fragment. The browser test reopens both files and checks bond-ordering references, participants and tag ownership.
+
 ## Reviewing changes
 
 transfer/doublet-resources-input.cdxml records the corrected exporter output for the synthetic atom sheet. transfer/doublet-resources-native.cdxml is ChemDraw 18's saved result from an XML-equivalent control with its resource tables before the page. The doublet remains chemically identified, without an unspecified-node warning. Moving only the tables resolved the CDXML failure; FractionalWidths-only and InterpretChemically-only controls did not. These are interoperability evidence, not additional independent visual targets. The separate binary CDX doublet issue and native triplet normalization remain under investigation.

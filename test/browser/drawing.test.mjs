@@ -77669,13 +77669,24 @@ test("save an erased bond on a ChemDraw intermediate with a sample tag", async t
 
   const verify = output => {
     const xml = new DOMParser().parseFromString(output.buffer.toString(), "text/xml");
+    assert.equal(xml.getElementsByTagName("n").length, 19);
+    const bonds = Array.from(xml.getElementsByTagName("b"));
+    assert.equal(bonds.length, 18);
+    const bondIds = new Set(bonds.map(bond => bond.getAttribute("id")));
+    assert.ok(!bondIds.has("44"));
+    for (const bond of bonds) {
+      const neighbours = (bond.getAttribute("BondCircularOrdering") ?? "").trim().split(/\s+/).filter(Boolean);
+      assert.ok(neighbours.every(id => id === "0" || bondIds.has(id)), "bond ordering has no dangling references");
+    }
     const notes = Array.from(xml.getElementsByTagName("objecttag")).filter(note => note.getAttribute("Name") === "sample-batch");
     assert.equal(notes.length, 1);
     assert.equal(notes[0].getAttribute("Value"), "Batch E-17");
     const table = notes[0].parentNode;
     assert.equal(table.getAttribute("id"), "47");
     assert.equal(table.getElementsByTagName("n").length, 6);
-    const [first, second] = Array.from(xml.getElementsByTagName("step"));
+    const steps = Array.from(xml.getElementsByTagName("step"));
+    assert.equal(steps.length, 2);
+    const [first, second] = steps;
     const products = first.getAttribute("ReactionStepProducts").trim().split(/\s+/).sort();
     assert.equal(products.length, 2);
     assert.deepEqual(second.getAttribute("ReactionStepReactants").trim().split(/\s+/).sort(), products);
@@ -77686,7 +77697,13 @@ test("save an erased bond on a ChemDraw intermediate with a sample tag", async t
   const editableSvg = await save("svg");
   await canvas.press("ControlOrMeta+z");
   await countBonds(19);
-  for (const output of [binary, editableSvg]) {
+  const native = await Promise.all(["cdx", "cdxml"].map(async format => {
+    const name = `cut-tagged-intermediate.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+    return { name, mimeType: "application/octet-stream", buffer };
+  }));
+  verify(native[1]);
+  for (const output of [binary, editableSvg, ...native]) {
     await open(output);
     await countBonds(18);
     verify(await save("cdxml"));
