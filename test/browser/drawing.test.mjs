@@ -61,6 +61,17 @@ async function chooseArrangement(page, label, action = "click") {
   await menu.getByRole("menuitem", { name: label, exact: true })[action]();
 }
 
+async function assertSelectionOptionsExpandedInPlace(toolbar, panel) {
+  const [bar, box] = await Promise.all([toolbar.boundingBox(), panel.boundingBox()]);
+  const trigger = toolbar.getByRole("button", { name: "Selection options", exact: true });
+  assert.ok(box.x >= bar.x && box.x + box.width <= bar.x + bar.width);
+  assert.ok(box.y >= bar.y && box.y + box.height <= bar.y + bar.height);
+  assert.ok(await trigger.evaluate(element => {
+    const box = element.getBoundingClientRect();
+    return element.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }), "the expanded toolbar leaves its toggle reachable");
+}
+
 function selectedReaction(page) {
   return page.getByRole("toolbar", { name: "Selection actions", exact: true })
     .getByRole("button", { name: "Reaction", exact: true });
@@ -295,7 +306,8 @@ test("fit the filled-ring toolbar to its controls at desktop and narrow widths",
   await arrange.waitFor();
   const assertFit = async labelled => {
     const fit = await toolbar.evaluate(bar => {
-      const controls = Array.from(bar.firstElementChild.children, element => element.getBoundingClientRect());
+      const controls = Array.from(bar.firstElementChild.children, element =>
+        (element.matches(".selection-arrange-menu") ? element.firstElementChild : element).getBoundingClientRect());
       const box = bar.getBoundingClientRect();
       return { rows: new Set(controls.map(control => Math.round(control.top))).size,
         spare: box.right - Math.max(...controls.map(control => control.right)),
@@ -8184,6 +8196,57 @@ test("keep stereo group controls beside their marker in a shallow pane", async t
   assert.deepEqual(await lineGeometry(canvas), strokes);
 });
 
+test("expand selection options and flip only the selected branch", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(365, 250);
+  await countBonds(6);
+  await tool("Bond");
+  await drag([401, 250], [437, 250]);
+  await drag([437, 250], [468, 232]);
+  await countBonds(8);
+  await tool("Select");
+  await drag([423, 209], [497, 270]);
+  const actions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  const options = actions.getByRole("menu", { name: "Selection options", exact: true });
+  const toggle = selectionAction(page, "Selection options");
+  const before = await lineGeometry(canvas);
+  const closed = await actions.boundingBox();
+  await toggle.click();
+  await assertSelectionOptionsExpandedInPlace(actions, options);
+  assert.ok((await actions.boundingBox()).height > closed.height);
+  assert.equal(await options.getByRole("menuitem", { name: /Flip (horizontally|vertically)/ }).count(), 0);
+  const flip = options.getByRole("group", { name: "Transform", exact: true })
+    .getByRole("menuitem", { name: "Flip branch", exact: true });
+  await screenshot(page, "selection-options-expand-for-branch.png");
+  await flip.click();
+  const preview = page.getByRole("toolbar", { name: "Flip branch", exact: true });
+  const apply = preview.getByRole("button", { name: "Apply", exact: true, disabled: false });
+  await apply.waitFor();
+  assert.equal(await preview.getByRole("button", { name: "Switch end", exact: true }).count(), 0);
+  const after = await lineGeometry(canvas);
+  assert.deepEqual(after.slice(0, -1), before.slice(0, -1), "the ring and attachment bond stay fixed");
+  const axis = before.at(-2)[1];
+  for (const index of [0, 2]) near(after.at(-1)[index], before.at(-1)[index], 0.001);
+  for (const index of [1, 3]) near(after.at(-1)[index], 2 * axis - before.at(-1)[index], 0.001);
+  await screenshot(page, "selected-branch-flip.png");
+  await apply.click();
+  await preview.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), after);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), before);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Redo", exact: true }).click();
+  await page.getByRole("status").getByText("Redone", { exact: true }).waitFor();
+  const output = await saveChainFixture(page, tools, "flipped-selected-branch", "svg");
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(output);
+  await page.getByRole("status").getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), after);
+});
+
 test("drag a selected ethyl branch without stretching its attachment", async t => {
   const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Ring");
@@ -11768,7 +11831,8 @@ test("switch and dismiss crowded selection menus from their own toolbar", async 
   }
 
   await trigger("Selection options").click();
-  assert.ok((await verifyMenu(options)).height >= 72, "Several commands remain visible without scrolling");
+  await options.waitFor();
+  await assertSelectionOptionsExpandedInPlace(toolbar, options);
   await screenshot(page, "short-pane-selection-options-beside-toolbar.png");
   await trigger("Selection colour").tap();
   await options.waitFor({ state: "hidden" });
@@ -11777,7 +11841,7 @@ test("switch and dismiss crowded selection menus from their own toolbar", async 
   await colour.waitFor({ state: "hidden" });
 
   await trigger("Selection options").press("ArrowDown");
-  await verifyMenu(options);
+  await assertSelectionOptionsExpandedInPlace(toolbar, options);
   const last = options.getByRole("menuitem").last();
   await page.keyboard.press("End");
   assert.equal(await last.evaluate(button => button === document.activeElement), true);
@@ -11822,7 +11886,8 @@ test("keep reaction menus beside their toolbar when editing an arrow by touch", 
     await reaction.tap();
     await menu.waitFor({ state: "hidden" });
     await options.tap();
-    await checkMenu(arrangement);
+    await arrangement.waitFor();
+    await assertSelectionOptionsExpandedInPlace(toolbar, arrangement);
     await reaction.tap();
     await arrangement.waitFor({ state: "hidden" });
     await checkMenu(menu);
@@ -11958,11 +12023,15 @@ test("keep open selection menus clear of a tightly fitted ecdysteroid", async t 
     const box = await panel.boundingBox();
     assert.ok(box.x >= bounds.x && box.x + box.width <= bounds.x + bounds.width);
     assert.ok(box.y >= bounds.y && box.y + box.height <= bounds.y + bounds.height);
-    const gapX = Math.max(0, toolbar.x - box.x - box.width, box.x - toolbar.x - toolbar.width);
-    const gapY = Math.max(0, toolbar.y - box.y - box.height, box.y - toolbar.y - toolbar.height);
-    assert.ok(Math.hypot(gapX, gapY) <= 36, `${name} opens beside its toolbar`);
+    if (name === "Selection options") {
+      await assertSelectionOptionsExpandedInPlace(actions, panel);
+    } else {
+      const gapX = Math.max(0, toolbar.x - box.x - box.width, box.x - toolbar.x - toolbar.width);
+      const gapY = Math.max(0, toolbar.y - box.y - box.height, box.y - toolbar.y - toolbar.height);
+      assert.ok(Math.hypot(gapX, gapY) <= 36, `${name} opens beside its toolbar`);
+      assert.deepEqual(await drawingInkUnder(canvas, box), [], `${name} leaves the bond strokes and labels visible`);
+    }
     await screenshot(page, `ecdysteroid-open-${name.toLowerCase().replaceAll(" ", "-")}.png`);
-    assert.deepEqual(await drawingInkUnder(canvas, box), [], `${name} leaves the bond strokes and labels visible`);
     await trigger.press("Escape");
     await panel.waitFor({ state: "hidden" });
     assert.ok(await trigger.evaluate(node => node === document.activeElement));
@@ -34056,10 +34125,7 @@ test("fit, duplicate and delete a ring by touch in a short pane", async t => {
   const [box, area] = await Promise.all([menu.boundingBox(), canvas.boundingBox()]);
   assert.ok(box.x >= area.x && box.x + box.width <= area.x + area.width);
   assert.ok(box.y >= area.y && box.y + box.height <= area.y + area.height);
-  assert.ok(await canvas.evaluate(svg => {
-    const { x, y } = svg.getBoundingClientRect();
-    return svg.contains(document.elementFromPoint(x + 132, y + 42));
-  }), "the ring remains reachable beside the open drawer");
+  await assertSelectionOptionsExpandedInPlace(actions, menu);
   await screenshot(page, "arrange-short-pane.png");
   const original = await lineGeometry(canvas);
   await chooseArrangement(page, "Fit selection", "tap");
@@ -43911,6 +43977,72 @@ test("retain native aromatic circles when recolouring and thickening imported ri
     });
     assert.equal((await save("smiles")).buffer.toString().trim(), identity);
   }
+});
+
+test("keep selection chevron menus attached to their triggers", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+    viewport: { width: 480, height: 390 }, hasTouch: true,
+  });
+  const command = (menu, name) => menu.getByRole("menuitem", { name, exact: true });
+  async function checkPlacement(trigger, menu, action) {
+    await action.waitFor();
+    const [anchor, panel, pane] = await Promise.all([trigger.boundingBox(), menu.boundingBox(), canvas.boundingBox()]);
+    const dx = Math.max(0, panel.x - anchor.x - anchor.width, anchor.x - panel.x - panel.width);
+    const dy = Math.max(0, panel.y - anchor.y - anchor.height, anchor.y - panel.y - panel.height);
+    assert.ok(dx || dy, "the open menu must leave its own trigger exposed");
+    assert.ok(Math.hypot(dx, dy) <= 36, `menu is detached from its trigger by ${dx} × ${dy} px`);
+    assert.ok(panel.x >= pane.x && panel.x + panel.width <= pane.x + pane.width);
+    assert.ok(panel.y >= pane.y && panel.y + panel.height <= pane.y + pane.height);
+    assert.ok(await trigger.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return el.contains(el.ownerDocument.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+    }));
+  }
+  const centre = [336, 168];
+  await tool("Benzene");
+  await click(...centre);
+  await countBonds(6);
+  await tool("Select");
+  await page.mouse.click(...await point(centre), { button: "right" });
+  await selectPointedRing(page);
+  const ring = selectionAction(page, "Selected ring options");
+  const ringMenu = page.getByRole("menu", { name: "Selected ring options", exact: true });
+  const showCircles = command(ringMenu, "Show aromatic circles");
+  await ring.click();
+  await checkPlacement(ring, ringMenu, showCircles);
+  assert.equal(await showCircles.innerText(), "");
+  assert.equal(await showCircles.locator("svg").count(), 1);
+  assert.match(await showCircles.getAttribute("title"), /Show aromatic circles/);
+  await screenshot(page, "attached-ring-menu.png");
+  await showCircles.press("Escape");
+  assert.ok(await ring.evaluate(el => el === document.activeElement));
+  await ring.press("ArrowDown");
+  await checkPlacement(ring, ringMenu, showCircles);
+  assert.ok(await showCircles.evaluate(el => el === document.activeElement));
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+  await checkPlacement(ring, ringMenu, showCircles);
+  assert.ok(await showCircles.evaluate(el => el === document.activeElement));
+  await ring.tap();
+  await ringMenu.waitFor({ state: "hidden" });
+  await ring.tap();
+  await checkPlacement(ring, ringMenu, showCircles);
+  await screenshot(page, "attached-ring-menu-touch.png");
+  await showCircles.tap();
+  await canvas.locator("[data-delocalized]").first().waitFor();
+  await countBonds(6);
+
+  await page.setViewportSize({ width: 620, height: 430 });
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name: "sample-text.cdxml", mimeType: "application/xml",
+    buffer: Buffer.from('<CDXML><page id="1"><t id="2" p="20 40"><s size="8">Reagent</s></t></page></CDXML>'),
+  });
+  await clickSvgGlyph(page, canvas.getByText("Reagent", { exact: true }));
+  const typography = selectionAction(page, "Typography");
+  const typographyMenu = page.getByRole("menu", { name: "Typography", exact: true });
+  await typography.click();
+  await checkPlacement(typography, typographyMenu, command(typographyMenu, "Sample size from drawing…"));
 });
 
 test("switch aromatic depiction directly on one connected system", async t => {

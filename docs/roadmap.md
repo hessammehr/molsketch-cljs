@@ -19,6 +19,8 @@ Measured typography evidence, native vector comparisons, and remaining visual di
 
 ## Drawing and interaction
 
+- [x] Expand **… Options** inside the floating selection toolbar. Group actions by selection, transform, arrangement, layers, typography and inspection. Keep the toggle reachable and switch to Colour or Reaction in one tap in short panes. Ring and typography chevrons open attached icon drawers. On ethylcyclohexane, **Flip branch** mirrors the selected tail around its attachment and keeps the ring and attachment fixed through Undo, Redo and SVG reopening. Verified in standalone and React in Chromium and WebKit.
+
 The standalone Chromium toolbar measures 43 CSS pixels at widths of 1280 and 960 pixels, and 73 at widths of 720, 480, 360 and 320 pixels. The 320-pixel pane gained a 32-pixel row of drawing space. The five reaction actions fit on one row down to 320 pixels.
 
 - [x] Start a blank drawing from the top **Bond** tool, which focuses the canvas. **File → Insert structure…** keeps its input, linking option and actions within a 280 × 184 pane that previously clipped Insert. Chromium, WebKit and the React host retain the 93 px canvas at that size. The README walkthrough draws cyclohexanol and cyclohexene by pointing and clicking, links them into one step, and reopens the same reaction from editable SVG and CDX.

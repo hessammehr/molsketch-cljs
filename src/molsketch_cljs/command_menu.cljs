@@ -7,8 +7,9 @@
 (defn- commands [menu]
   (vec (array-seq (.querySelectorAll menu "button[role=menuitem]:not(:disabled)"))))
 
-(defn- open! [menu last?]
+(defn- open! [menu last? position!]
   (set! (.-open menu) true)
+  (when position! (position! menu))
   (some-> ((if last? peek first) (commands menu)) .focus))
 
 (def navigation-keys #{"ArrowDown" "ArrowUp" "Home" "End"})
@@ -26,7 +27,7 @@
                  (mod (+ index step) (count items))))]
       (.focus (items to)))))
 
-(defn- key-down! [nested? disabled? closed-key! ^js event]
+(defn- key-down! [nested? disabled? closed-key! position! ^js event]
   (let [menu (.-currentTarget event)
         key (.-key event)
         step ({"ArrowDown" 1 "ArrowUp" -1} key)]
@@ -40,19 +41,26 @@
           (navigation-keys key)
           (do (.preventDefault event) (move-focus! (commands menu) (.-target event) key))))
       (if (and (not disabled?) (or step (and nested? (= key "ArrowRight"))))
-        (do (.preventDefault event) (.stopPropagation event) (open! menu (= step -1)))
+        (do (.preventDefault event) (.stopPropagation event) (open! menu (= step -1) position!))
         (when closed-key! (closed-key! event))))))
 
-(defn menu [{:keys [label trigger class nested? disabled? closed-key! panel]} & children]
+(defn menu [{:keys [label trigger class nested? disabled? closed-key! panel position! focus-scope]} & children]
   [:details {:class class
-             :on-key-down #(key-down! nested? disabled? closed-key! %)
+             :ref (when position!
+                    (fn [menu]
+                      (when (and menu (.-open menu))
+                        ;; The parent's ref fits the toolbar during the same commit.
+                        (js/requestAnimationFrame #(when (and (.-isConnected menu) (.-open menu))
+                                                     (position! menu))))))
+             :on-key-down #(key-down! nested? disabled? closed-key! position! %)
              :on-toggle (fn [event]
                           (let [menu (.-currentTarget event)]
                             (.setAttribute (.querySelector menu "summary") "aria-expanded" (str (.-open menu)))))
              :on-blur (fn [event]
                         (let [menu (.-currentTarget event)
+                              scope (if focus-scope (.closest menu focus-scope) menu)
                               target (.-relatedTarget event)]
-                          (when-not (and (instance? js/Node target) (.contains menu target))
+                          (when-not (and (instance? js/Node target) (.contains scope target))
                             (set! (.-open menu) false))))}
    [:summary {:role "button" :aria-label label :title label
               :aria-haspopup "menu" :aria-expanded false :aria-disabled (when disabled? true)
@@ -61,6 +69,6 @@
                           (.preventDefault event)
                           (when-not disabled?
                             (let [menu (.-parentElement (.-currentTarget event))]
-                              (if (.-open menu) (close! menu) (open! menu false)))))}
+                              (if (.-open menu) (close! menu) (open! menu false position!)))))}
     trigger]
    (into [:div (assoc panel :role "menu" :aria-label label)] children)])

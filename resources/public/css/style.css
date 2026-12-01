@@ -461,9 +461,31 @@
 :where(.molsketch-editor) .compact-placement-tools .tool-controls button { width: 24px; min-height: 27px; padding: 2px; justify-content: center; }
 :where(.molsketch-editor) .compact-placement-tools :is(.tool-label, kbd) { display: none; }
 :where(.molsketch-editor) .compact-placement-tools .tool-compact { display: inline-flex; }
-:where(.molsketch-editor) .selection-toolbar { pointer-events: none; }
+:where(.molsketch-editor) .selection-toolbar { pointer-events: none; width: var(--selection-action-width, max-content); }
 :where(.molsketch-editor) .selection-toolbar :is(button, summary, .toolbox-popover) { pointer-events: auto; }
 :where(.molsketch-editor) .selection-toolbar:has(details[open]) { overflow: visible; }
+:where(.molsketch-editor) .selection-toolbar:has(.selection-arrange-menu[open]) {
+  width: var(--selection-expanded-width, var(--selection-action-width, max-content));
+  max-width: calc(100% - 12px) !important;
+  max-height: none !important;
+  transform: translate(var(--selection-expanded-shift-x, 0px), var(--selection-expanded-shift-y, 0px));
+}
+:where(.molsketch-editor) .selection-arrange-menu { display: contents; }
+:where(.molsketch-editor) .selection-arrange-menu::details-content { display: contents; }
+:where(.molsketch-editor) .selection-arrange-menu:not([open]) .arrange-commands { display: none; }
+:where(.molsketch-editor) .selection-arrange-menu .arrange-commands {
+  box-sizing: border-box; flex: 0 0 100%; min-width: 0; max-height: var(--selection-expanded-room, 144px);
+  margin-top: 2px; padding: 3px 1px; border-top: 1px solid #dce2de; overflow-y: auto;
+  overscroll-behavior: contain; pointer-events: auto;
+}
+:where(.molsketch-editor) .selection-arrange-menu .arrange-commands button {
+  text-align: left; white-space: normal; overflow-wrap: anywhere;
+}
+:where(.molsketch-editor) .selection-toolbar[data-options-up] .selection-arrange-menu .arrange-commands {
+  order: -1; margin-block: 0 2px; border-top: 0; border-bottom: 1px solid #dce2de;
+}
+:where(.molsketch-editor) .selection-command-section + .selection-command-section { margin-top: 3px; padding-top: 3px; border-top: 1px solid #e6ede8; }
+:where(.molsketch-editor) .selection-command-heading { padding: 1px 5px; color: #52605c; font-size: 11px; font-weight: 650; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; -webkit-tap-highlight-color: transparent; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary::after { content: none; }
@@ -472,9 +494,11 @@
 :where(.molsketch-editor[data-short-pane]) .selection-toolbar .toolbox-popover[aria-label="Reaction"] button { min-height: 24px; padding-block: 2px; }
 :where(.molsketch-editor) .selection-split-controls { display: inline-flex; align-items: center; }
 :where(.molsketch-editor) .selection-split-controls > button { display: inline-flex; align-items: center; gap: 4px; }
-:where(.molsketch-editor) .selection-split-controls .toolbox-menu > summary { min-width: 20px; padding-inline: 4px; justify-content: center; }
-:where(.molsketch-editor) .selection-split-controls .toolbox-menu > summary::after { content: '\25be'; }
-:where(.molsketch-editor) .compact-selection-toolbar .arrange-command-group { grid-template-columns: minmax(0, 1fr); }
+:where(.molsketch-editor) .selection-split-controls .toolbox-menu > summary { min-width: 24px; padding-inline: 4px; justify-content: center; border-inline-start: 1px solid #dce2de; border-radius: 0 4px 4px 0; }
+:where(.molsketch-editor) .selection-split-controls .toolbox-menu > summary::after { content: '\25be'; font-size: 12px; }
+:where(.molsketch-editor) .selection-icon-drawer { display: flex; flex-wrap: wrap; gap: 0; padding: 4px; border-radius: 4px; }
+:where(.molsketch-editor) .selection-icon-drawer button { display: grid; place-items: center; flex: 0 0 28px; padding: 2px; }
+:where(.molsketch-editor) .compact-selection-toolbar .selection-arrange-menu > summary { width: 24px; min-width: 24px; justify-content: center; padding-inline: 2px; }
 :where(.molsketch-editor) .bracket-mark-commands { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 :where(.molsketch-editor) .bracket-mark-commands button { display: grid; place-items: center; padding-inline: 3px; }
 :where(.molsketch-editor) .compact-selection-toolbar > .caption-controls > button,

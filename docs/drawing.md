@@ -4,7 +4,9 @@ The top toolbar uses icons at every width. Hover for the tool name and its short
 
 Below 277 px, find double and wedge strokes under **Bond options**, benzene under **Ring options**, and **Lasso** in the **Tools** ellipsis. The main Bond and Ring buttons reuse the last choice from their drawers.
 
-Right-click an item or press **Shift+F10** over it to open its context menu. On touch screens, touch and hold. The active item is teal. At an overlap, pointing at or focusing another choice previews it in amber. Click it or press **Enter** to make it active. **→** opens a submenu. **←**, **Esc**, or **Back** returns to the same item’s menu.
+Use the floating toolbar to format the current selection. **… Options** expands the toolbar with grouped selection, transform, arrangement, layer and inspection commands. Tap it again or press **Esc** to retract the extra rows.
+
+Right-click or press **Shift+F10** over the drawing to pick a specific object at an overlap, a face in a fused ring, or one side of an attachment bond. On touch screens, touch and hold. The current target is teal. Focusing another choice previews it in amber. Click it or press **Enter** to make it active. **→** opens a submenu. **←**, **Esc**, or **Back** returns to the same item’s menu.
 
 ## Ring fills and atom numbers
 
@@ -16,7 +18,7 @@ With **Select**, point inside a ring to see which face you can grab. Click an un
 
 Choose **Add ring to selection** to work on several faces together. **Select ring system** picks the fused, spiro and bridged rings while leaving side chains and bonds to separate rings out of the selection. These commands also work inside grouped artwork. Point at an action to preview the resulting selection.
 
-With one face selected, **Fill** opens its colour palette. The chevron beside it opens the depiction and geometry options for that ring. In a short pane, the palette fits beside the face when there’s room. **Custom colour** opens the picker and hex field, and the back chevron returns to the swatches. On a bond that borders one face, the context menu can pick the ring too.
+With one face selected, **Fill** opens its colour palette. The chevron beside it opens an attached drawer with icons for ring depiction and geometry. Hover over an icon for its name. In a short pane, the palette fits beside the face when there’s room. **Custom colour** opens the picker and hex field, and the back chevron returns to the swatches. On a bond that borders one face, the context menu can pick the ring too.
 
 Open **Number atoms** from the chemical symbols drawer and click atoms in order. **Enter** applies the sequence as one edit. To enter a label such as `12a`, open the atom’s properties with **T** and edit **Atom number**.
 
@@ -58,6 +60,7 @@ Select an item and its editing toolbar appears next to the selection. Use **Atom
 - In **Edit atom → Atom properties**, set **Ring bonds (query)** to match chain atoms, ordinary ring atoms, fused junctions or spiro centres. **As drawn** counts ring bonds in the drawn query fragment. Click a query marker, then press **Enter** to edit its atom. Save queries in CDX, CDXML, MOL, SDF or editable SVG.
 - Select a branch attached by one single bond and drag it to pivot around the attachment. **Shift** snaps to 30° steps and **Alt/Option** duplicates. You can also right-click the attachment bond and choose **Branch → Rotate branch…** to rotate either side with the pointer or keyboard. Both previews highlight atom labels and foreground artwork the branch would cross. Transparent SVG openings stay clear. Hold **⌘/Ctrl** while aiming to allow deliberate overlap.
 - Right-click an attachment bond and choose **Branch → Reflect branch…** to mirror a substituent across the bond. Both ends of the attachment stay fixed, and Molsketch checks the assigned stereochemistry. **Switch end** or **← / →** previews the other side when available. **Enter** applies and **Esc** cancels.
+- With the branch already selected, expand **… Options → Transform** and choose **Flip branch**. The preview moves only the selected side. The attachment bond stays fixed. Apply or cancel from the preview.
 - Branch previews show a floating icon toolbar next to the attachment. Click either turn icon for 30° or hold **Alt/Option** for 1°.
 - Right-click a single attachment bond and choose **Branch → Copy branch to atom…** to preview and copy the smaller side onto other atoms. Select the atom at the root first to choose the other side. Each click places one copy and keeps the tool ready for another. **Esc** or **Done copying** returns to Select.
 - Choose **Branch → Move branch to atom…** from the same menu to reattach a substituent on the same or a different molecule in one edit. Point at the new atom to preview, click to place, or drag from it to aim the bond. **Esc** cancels. Mechanism arrows follow their attachment sites, and the preview highlights artwork that would obstruct them. Linked reaction roles stay with the stationary molecules. The preview flags any atom maps that the move will remove.

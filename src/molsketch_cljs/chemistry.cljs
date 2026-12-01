@@ -504,8 +504,9 @@
                  (or (not-empty (filterv some? (array-seq verified)))
                      (throw (ex-info "The flip would change neighbouring stereochemistry" {}))))))))
 
-(defn branch-reflections [document id]
-  (let [sides (arrange/branch-reflection-sides document id)]
+(defn branch-reflections [document id & [fixed]]
+  (let [sides (cond->> (arrange/branch-reflection-sides document id)
+                fixed (filterv #(= fixed (:fixed %))))]
     (when-not (seq sides)
       (throw (ex-info "Choose a non-ring single bond with a branch off its axis" {})))
     (let [selection (into #{} (map #(vector :nodes %))

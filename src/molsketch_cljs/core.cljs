@@ -1036,11 +1036,13 @@
   (swap! app-state (if apply? editor/place-branch editor/cancel))
   (events/focus-canvas! @svg-element))
 
-(defn begin-branch-preview! [{:keys [app-state]} id operation]
-  (let [{:keys [base request]} (:branch-edit (swap! app-state editor/begin-branch-preview operation))
+(defn begin-branch-preview! [{:keys [app-state]} id operation & [fixed]]
+  (let [{:keys [base request]} (:branch-edit
+                               (swap! app-state #(cond-> (editor/begin-branch-preview % operation)
+                                                   fixed (assoc-in [:branch-edit :selected-side?] true))))
         preview (case operation
                   :flip-alkene chemistry/alkene-flips
-                  :reflect chemistry/branch-reflections
+                  :reflect #(chemistry/branch-reflections %1 %2 fixed)
                   :clean chemistry/branch-cleanups)]
     (-> (js/Promise.resolve)
         (.then #(preview base id))
@@ -3893,9 +3895,13 @@
                                 details-attrs)
    [:summary summary-attrs label] content])
 
-(defn dismiss-menus! [editor target]
+(defn dismiss-menus! [editor target & [pointer-down?]]
   (doseq [menu (array-seq (.querySelectorAll editor "details.toolbox-menu[open]"))]
-    (when-not (and target (.contains menu target))
+    (when-not (and target
+                   (or (.contains menu target)
+                       (and pointer-down? (.matches menu ".selection-arrange-menu")
+                            (.contains (.closest menu ".selection-toolbar") target)
+                            (.closest target "button, summary"))))
       (set! (.-open menu) false))))
 
 (defn menu-action [{:keys [svg-element]} label run & [{:keys [disabled title dialog? pressed aria-label shortcut drag-start drag-end]}]]
@@ -4432,15 +4438,19 @@
     (finally (clear-file-hover! hover))))
 
 (def ^:private selection-options
-  [[["Duplicate" :duplicate nil "⌘/Ctrl-D"] ["Delete selection" :delete nil "Delete"]
-    ["Fit selection" :fit nil "Shift-F"] ["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]]
-   [["Transform…" :transform nil "Shift-D"] ["Align to artwork…" :align-to nil]]
-   [["Align left" :align :left] ["Align centres" :align :center] ["Align right" :align :right]
-    ["Align top" :align :top] ["Align middles" :align :middle] ["Align bottom" :align :bottom]]
-   [["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]
-   [["Flip horizontally" :reflect :x "X"] ["Flip vertically" :reflect :y "Y"]
-    ["Scale up 10%" :scale 1.1 ">"] ["Scale down" :scale (/ 1 1.1) "<"]]
-   [["Bring to front" :layer :front] ["Send to back" :layer :back]]])
+  [["Selection"
+    [["Duplicate" :duplicate nil "⌘/Ctrl-D"] ["Delete selection" :delete nil "Delete"] ["Fit selection" :fit nil "Shift-F"]]]
+   ["Transform"
+    [["Flip branch" :flip-branch nil] ["Transform…" :transform nil "Shift-D"]
+     ["Flip horizontally" :reflect :x "X"] ["Flip vertically" :reflect :y "Y"]
+     ["Scale up 10%" :scale 1.1 ">"] ["Scale down" :scale (/ 1 1.1) "<"]]]
+   ["Arrange"
+    [["Group" :group nil "⌘/Ctrl-G"] ["Ungroup" :ungroup nil "⌘/Ctrl-Shift-G"]
+     ["Align to artwork…" :align-to nil]
+     ["Align left" :align :left] ["Align centres" :align :center] ["Align right" :align :right]
+     ["Align top" :align :top] ["Align middles" :align :middle] ["Align bottom" :align :bottom]
+     ["Space horizontally" :distribute :x] ["Space vertically" :distribute :y]]]
+   ["Layer order" [["Bring to front" :layer :front] ["Send to back" :layer :back]]]])
 
 (defn- molecule-commands [{:keys [app-state] :as session} document selection atoms]
   (let [record-atom (sdf-data/selected-record-atom document atoms)]
@@ -4453,9 +4463,9 @@
                      (when-let [n (types kind)] (str n " " (if (= 1 n) singular plural))))
                    [[:nodes "atom label" "atom labels"] [:objects "caption" "captions"]])]
     [["Sample size from drawing…" #(swap! app-state editor/begin-text-size-match)
-      (str "Copy the point size of a reference to " (str/join " and " scope))]]))
+      (str "Copy the point size of a reference to " (str/join " and " scope)) :sample-text-size]]))
 
-(defn- selection-menu-actions [{:keys [svg-element]} options]
+(defn- selection-menu-actions [{:keys [svg-element]} options & [icons?]]
   (for [[name apply! shortcut glyph] options]
     ^{:key name}
     [:button {:type "button" :role "menuitem" :aria-label name :tab-index -1
@@ -4464,11 +4474,54 @@
                           (command-menu/close! (.closest (.-currentTarget event) "details"))
                           (apply!)
                           (events/focus-canvas! @svg-element))}
-     (if glyph (tool-icons/icon glyph) name)]))
+     (if (and (not= false icons?) glyph) (tool-icons/icon glyph) name)]))
 
-(defn- selection-options-menu [{:keys [app-state svg-element] :as session} document selection style
+(defn- expand-selection-toolbar! [^js menu]
+  (let [bar (.closest menu ".selection-toolbar")
+        pane (.getBoundingClientRect (.closest bar ".canvas-wrap"))
+        panel (.-lastElementChild menu)
+        style (.-style bar)
+        inset 6
+        width (min (if (.contains (.-classList bar) "compact-selection-toolbar") 200 286)
+                   (- (.-width pane) (* 2 inset)))
+        ceiling (+ (.-top pane) inset)
+        floor (- (.-bottom pane) inset)]
+    (.removeAttribute bar "data-options-up")
+    (.setProperty style "--selection-expanded-width" (str width "px"))
+    (.setProperty style "--selection-expanded-shift-x" "0px")
+    (.setProperty style "--selection-expanded-shift-y" "0px")
+    (.setProperty style "--selection-expanded-room" "144px")
+    (let [box (.getBoundingClientRect bar)
+          commands (.getBoundingClientRect panel)
+          header (- (.-top commands) (.-top box))
+          above (- (.-top box) ceiling)
+          below (- floor (.-top box) header 4)
+          up? (and (< below 144) (> above below))
+          capacity (max 24 (- floor ceiling header 4))
+          minimum (min capacity 64)
+          room (min capacity (max minimum (min 144 (if up? above below))))
+          shift-x (min 0 (- (.-right pane) inset (.-right box)))
+          _ (when up? (.setAttribute bar "data-options-up" "true"))
+          _ (.setProperty style "--selection-expanded-room" (str room "px"))
+          panel-height (.-offsetHeight panel)
+          desired-top (- (.-top box) (if up? (+ panel-height 2) 0))
+          top (max ceiling (min desired-top (- floor (.-offsetHeight bar))))]
+      (.setProperty style "--selection-expanded-shift-x" (str shift-x "px"))
+      (.setProperty style "--selection-expanded-shift-y" (str (- top (.-top box)) "px")))))
+
+(defn- selection-command-section [title controls]
+  [:div.selection-command-section {:role "group" :aria-label title}
+   [:div.selection-command-heading {:aria-hidden true} title]
+   [:div.arrange-command-group controls]])
+
+(defn- selection-options-menu [{:keys [app-state svg-element] :as session} document selection
                                {:keys [inspection-atoms text-counts]}]
-  (let [layout? (arrange/spacing-available? document selection)
+  (let [expanded (m/expand-selection document selection)
+        layout? (arrange/spacing-available? document selection)
+        branch (arrange/selected-branch document expanded)
+        {:keys [attachment fixed]} branch
+        flip? (and attachment (some #(= fixed (:fixed %)) (arrange/branch-reflection-sides document attachment)))
+        whole? (arrange/complete-molecule-selection? document inspection-atoms)
         outer-groups (filter #(= :groups (first %)) (groups/roots (:groups document) selection))
         faded? (some #(contains? (:group-opacity document) (second %)) outer-groups)
         eligible? (fn [[_ operation]]
@@ -4476,6 +4529,8 @@
                       (:align :distribute) layout?
                       :group (next (m/group-members document selection))
                       :ungroup (seq outer-groups)
+                      :reflect whole?
+                      :flip-branch flip?
                       :layer (m/artwork-layer-items document selection)
                       true))]
     [command-menu/menu
@@ -4483,12 +4538,13 @@
       :label "Selection options"
       :trigger [:<> (tool-icons/icon :more) [:span.selection-action-label "Options"]]
       :nested? true
-      :panel {:class "toolbox-popover arrange-commands" :style style :on-mouse-down focus-pressed-button!}}
-     (for [[index options] (map-indexed vector selection-options)]
+      :position! expand-selection-toolbar!
+      :focus-scope ".selection-toolbar"
+      :panel {:class "arrange-commands" :on-mouse-down focus-pressed-button!}}
+     (for [[title options] selection-options]
        (when-let [available (seq (filter eligible? options))]
-         ^{:key (ffirst options)}
-         [:<>
-          [:div.arrange-command-group {:role "group" :aria-label (when (= :layer (second (first options))) "Layer order")}
+         ^{:key title}
+         [selection-command-section title
            (for [[label operation argument shortcut] available
                  :let [label (if (and (= :ungroup operation) faded?) "Ungroup and remove fade" label)]]
              ^{:key label}
@@ -4504,17 +4560,14 @@
                                    (case operation
                                      :fit (fit! session true)
                                      :delete (swap! app-state editor/delete-items selection)
+                                     :flip-branch (begin-branch-preview! session attachment :reflect fixed)
                                      (arrange! session operation argument))
                                    (when-not (:transform-edit @app-state) (events/focus-canvas! @svg-element)))}
-              label])]
-          (when (zero? index)
-            [:<>
-             (when text-counts
-               [:div.arrange-command-group {:role "group" :aria-label "Typography"}
-                (selection-menu-actions session (typography-options session text-counts))])
-             (when inspection-atoms
-               [:div.arrange-command-group {:role "group" :aria-label "Molecule"}
-                (selection-menu-actions session (molecule-commands session document (m/expand-selection document selection) inspection-atoms))])])]))]))
+              label])]))
+     (when text-counts
+       [selection-command-section "Typography" (selection-menu-actions session (typography-options session text-counts) false)])
+     (when inspection-atoms
+       [selection-command-section "Inspect" (selection-menu-actions session (molecule-commands session document expanded inspection-atoms))])]))
 
 (defn- open-tools-menu! [event]
   (when (= "ArrowDown" (.-key event))
@@ -5330,7 +5383,7 @@
     (aiming-area state from (v/displacement from to))))
 
 (defn- branch-controls [{:keys [app-state] :as session}
-                        {:keys [base sides side angle operation preview allow-overlap?]}]
+                        {:keys [base sides side angle operation preview allow-overlap? selected-side?]}]
   (let [rotate? (= operation :rotate)
         switch? (= 2 (count sides))
         obstructed? (some? (:obstacles side))
@@ -5357,7 +5410,7 @@
                                                 (finish! (= "Enter" (.-key event)))))}
      [:div.inline-text-tools.branch-tools
       {:style style :on-mouse-down focus-pressed-button!}
-      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label label}
+      [:div.caption-controls.floating-formatting-toolbar {:role "toolbar" :aria-label (if selected-side? "Flip branch" label)}
        (when switch?
          [:button {:type "button" :aria-label "Switch end"
                    :title (if rotate? "Rotate the other side of the bond" "Switch end · ← / →")
@@ -5699,13 +5752,75 @@
                              (when-not (:stereo-edit @app-state) (events/focus-canvas! @svg-element)))}
         label])]))
 
-(defn- selection-appearance-menu [session label icon style row? options]
+(defn- position-split-selection-menu! [preferred-width protected ^js menu]
+  (let [bar (.closest menu ".selection-toolbar")
+        pane (.getBoundingClientRect (.closest bar ".canvas-wrap"))
+        toolbar (.getBoundingClientRect bar)
+        trigger (.getBoundingClientRect (.-firstElementChild menu))
+        panel (.-lastElementChild menu)
+        style (.-style panel)
+        inset 6
+        gap 1
+        left (+ (.-left pane) inset)
+        right (- (.-right pane) inset)
+        top (+ (.-top pane) inset)
+        bottom (- (.-bottom pane) inset)
+        width (max 1 (min preferred-width (- right left)))
+        x (max left (min (.-left trigger) (- right width)))
+        _ (set! (.-width style) (str width "px"))
+        natural-height (+ (.-scrollHeight panel) (- (.-offsetHeight panel) (.-clientHeight panel)))
+        below (+ (.-bottom toolbar) gap)
+        above (- (.-top toolbar) gap)
+        regions (sort-by :distance [{:x x :y below :width width :room (- bottom below)
+                                     :distance (- below (.-bottom trigger))}
+                                    {:x x :y above :width width :room (- above top) :above? true
+                                     :distance (- (.-top trigger) above)}])
+        side-slots (fn [rect]
+                     (let [left-edge (- (.-left rect) gap)
+                           right-edge (+ (.-right rect) gap)
+                           y (max top (min (.-top trigger) (- bottom natural-height)))
+                           left-width (min width (- left-edge left))]
+                       (sort-by :distance
+                                [{:x (- left-edge left-width) :y y :width left-width :room (- bottom y)
+                                  :distance (- (.-left trigger) left-edge)}
+                                 {:x right-edge :y y :width (min width (- right right-edge)) :room (- bottom y)
+                                  :distance (- right-edge (.-right trigger))}])))
+        slots (sort-by :distance (concat regions (side-slots toolbar)))
+        adjacent (filter #(<= (:distance %) 36) slots)
+        usable? (fn [{:keys [width room]}] (and (>= width 36) (>= room natural-height)))
+        clear? (fn [{:keys [x y width room above?]}]
+                 (if protected
+                   (let [height (min room natural-height)
+                         start (if above? (- y height) y)
+                         x (- x (.-left pane))
+                         start (- start (.-top pane))]
+                     (not (v/boxes-intersect? [x start (+ x width) (+ start height)] protected)))
+                   true))
+        {:keys [x y width room above?]}
+        (or (first (filter #(and (usable? %) (clear? %)) adjacent))
+            (first (filter usable? adjacent))
+            ;; In a very short pane there may be no room clear of the whole
+            ;; toolbar. Keep the trigger available to dismiss the menu.
+            (first (filter usable? (side-slots trigger)))
+            (first (filter usable? slots))
+            (apply max-key :room regions))
+        border-top (.-clientTop bar)]
+    (set! (.-left style) (str (- x (.-left toolbar) (.-clientLeft bar)) "px"))
+    (set! (.-width style) (str width "px"))
+    (set! (.-maxHeight style) (str (max 1 room) "px"))
+    (set! (.-top style) (if above? "auto" (str (- y (.-top toolbar) border-top) "px")))
+    (set! (.-bottom style) (if above? (str (- (.-bottom toolbar) y border-top) "px") "auto"))))
+
+(defn- selection-appearance-menu [session label icon style row? options & [position!]]
   [command-menu/menu
    {:class "toolbox-menu"
     :label label
     :trigger (when icon [:<> (tool-icons/icon icon) [:span.selection-action-label label]])
     :nested? true
-    :panel {:class (if row? "toolbox-popover bracket-mark-commands" "toolbox-popover")
+    :position! position!
+    :panel {:class (cond position! "toolbox-popover selection-icon-drawer"
+                         row? "toolbox-popover bracket-mark-commands"
+                         :else "toolbox-popover")
             :style style :on-mouse-down focus-pressed-button!}}
    (selection-menu-actions session options)])
 
@@ -5719,8 +5834,8 @@
         (.set text-sample-counts document [selected counts])
         counts))))
 
-(defn- typography-menu [session icon style counts]
-  [selection-appearance-menu session "Typography" icon style false (typography-options session counts)])
+(defn- typography-menu [session icon style counts & [position!]]
+  [selection-appearance-menu session "Typography" icon style false (typography-options session counts) position!])
 
 (defn- shape-style-menu [{:keys [app-state] :as session} document items style]
   [selection-appearance-menu session "Shape style" :rectangle style false
@@ -5765,23 +5880,25 @@
     (cond-> []
       (or visible? (not-any? (partial saturated-carbon? document) ring))
       (conj [(if visible? "Use alternating bonds" "Show aromatic circles")
-             #(depict-aromatic! session (if visible? :bonds :circle) ring) "M"])
+             #(depict-aromatic! session (if visible? :bonds :circle) ring) "M"
+             (if visible? :benzene :aromatic-circle)])
       circle
-      (conj ["Circle settings…" #(swap! app-state editor/begin-circle-edit ring) "Shift+Enter over the ring"])
+      (conj ["Circle settings…" #(swap! app-state editor/begin-circle-edit ring) "Shift+Enter over the ring" :circle-radius])
       chair-bond
-      (conj ["Draw as chair…" #(draw-as-chair! session chair-bond)]))))
+      (conj ["Draw as chair…" #(draw-as-chair! session chair-bond) nil :chair]))))
 
 (defn- fit-selection-toolbar! [node]
   (when node
     (let [style (.-style node)]
-      (set! (.-width style) "")
+      (.removeProperty style "--selection-action-width")
       (let [row (.-firstElementChild node)
-            buttons (array-seq (.-children row))
+            buttons (map #(if (.matches % ".selection-arrange-menu") (.-firstElementChild %) %)
+                         (array-seq (.-children row)))
             right (reduce (fn [edge child] (max edge (+ (.-offsetLeft child) (.-offsetWidth child)))) 0 buttons)
             computed (js/getComputedStyle node)
             spare (- (.-clientWidth node) right (js/parseFloat (.-paddingRight computed)) 1)]
         (when (pos? spare)
-          (set! (.-width style) (str (- (.-offsetWidth node) spare) "px")))
+          (.setProperty style "--selection-action-width" (str (- (.-offsetWidth node) spare) "px")))
         (+ (.-offsetHeight row)
            (js/parseFloat (.-paddingTop computed)) (js/parseFloat (.-paddingBottom computed))
            (js/parseFloat (.-borderTopWidth computed)) (js/parseFloat (.-borderBottomWidth computed)))))))
@@ -5791,9 +5908,17 @@
     (when (not= layout (first @fit))
       ;; Changing the ref makes React fit the current rows before paint.
       (vreset! fit [layout (fn [node]
-                            (when-let [height (fit-selection-toolbar! node)]
-                              (when report-height! (report-height! height))))]))
-    [:div (assoc attrs :ref (second @fit)) controls]))
+                            (when (and node (not (.querySelector node ".selection-arrange-menu[open]")))
+                              (when-let [height (fit-selection-toolbar! node)]
+                                (when report-height! (report-height! height)))))]))
+    [:div (assoc attrs :ref (second @fit)
+                 :on-click (fn [event]
+                             (let [target (.-target event)]
+                               ;; The sibling command receives its click before the toolbar contracts.
+                               (when (and (.closest target "button, summary") (not (.closest target ".selection-arrange-menu")))
+                                 (when-let [menu (.querySelector (.-currentTarget event) ".selection-arrange-menu[open]")]
+                                   (set! (.-open menu) false))))))
+     controls]))
 
 (defn- selected-reaction-commands [{:keys [app-state]} document selected arrows]
   (let [linked? (some #(reactions/linked-step document %) arrows)
@@ -6058,13 +6183,13 @@
               (and (= :ring icon) ring-commands)
               [:div.selection-split-controls
                [selection-edit session label text icon action shortcut]
-               [selection-appearance-menu session "Selected ring options" nil
-                (menu-style (if compact? 160 184) (+ 16 (* 31 (count ring-commands))) compact?)
-                false ring-commands]]
+               [selection-appearance-menu session "Selected ring options" nil nil false ring-commands
+                (partial position-split-selection-menu! (+ 10 (* 28 (count ring-commands)))
+                         (some->> face-centre (screen-ink-box (:view state))))]]
               (and typography? (not compact?) (= text-control icon))
               [:div.selection-split-controls
                [selection-edit session label text icon action shortcut]
-               [typography-menu session nil (menu-style 198 46 false) text-counts]]
+               [typography-menu session nil nil text-counts (partial position-split-selection-menu! 38 nil)]]
               :else [selection-edit session label text icon action shortcut]))
           (when remove-repeat?
             (let [multiple? (> removable-repeats 1)]
@@ -6101,10 +6226,7 @@
                [bracket-mark-menu session document bracket-ids (menu-style 106 44 short?)])
              (when colour-items
                [selection-colour-menu session state document colour-items partial-colour?
-                (menu-style (if compact? 100 224) (if (and compact? partial-colour?) 189 173) compact?)])
-             [selection-options-menu session document selected
-              (menu-style (if compact? 104 258) 310 compact? 68)
-              {:inspection-atoms inspection-atoms :text-counts (when (and compact? typography?) text-counts)}]])
+                (menu-style (if compact? 100 224) (if (and compact? partial-colour?) 189 173) compact?)])])
           [charge-notation-control session document charge-ids]
           (when (= :lone-pair symbol)
             [toolbar-button session [:<> (tool-icons/icon :reset) [:span.selection-action-label "Auto position"]]
@@ -6112,7 +6234,11 @@
              {:description "Restore automatic position" :title "Restore automatic position of the selected lone pair"}])
           (when symbol
             [toolbar-button session [tool-icons/icon :eraser] nil false #(or (editor/delete-symbol %) %)
-             {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}])]]))))
+             {:description (str "Remove " (annotations/mark-name symbol)) :title "Remove the selected symbol (Delete)"}])
+          (when arrange?
+            ^{:key (str "options-" (pr-str (sort selected)))}
+            [selection-options-menu session document selected
+             {:inspection-atoms inspection-atoms :text-counts (when (and compact? typography?) text-counts)}])]]))))
 
 (defn- hydrogen-replacement-note [replacements]
   (let [replaced (reduce + (vals replacements))]
@@ -6417,7 +6543,7 @@
 (defn- dismiss-on-pointer-down! [{:keys [app-state svg-element]} event]
   (let [target (.-target event)
         state @app-state]
-    (dismiss-menus! (.-currentTarget event) target)
+    (dismiss-menus! (.-currentTarget event) target true)
     (when (and (:open? (transfer-details state))
                (not (.closest target ".transfer-details")))
       (swap! app-state close-transfer-details)

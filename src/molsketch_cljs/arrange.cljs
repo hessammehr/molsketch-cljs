@@ -419,7 +419,7 @@
 (defn- pivot-sides [document id]
   (when (= 1 (get-in document [:bonds id :order] 1))
     (mapv (fn [{:keys [fixed moving] :as side}]
-            (assoc side :limits (rotation-limits document fixed moving 6)))
+            (assoc side :attachment id :limits (rotation-limits document fixed moving 6)))
           (separable-bond-sides document id))))
 
 (defn alkene-sides [document id]
@@ -1467,12 +1467,15 @@
                               (cond-> (m/reflect-bond bond) axial-tie? (assoc :double-side (- side))))
                             bond)]))))
 
+(defn complete-molecule-selection? [document atoms]
+  (every? #(set/subset? (m/neighbours document %) atoms) atoms))
+
 (defn reflect [document selection axis & [{:keys [allow-overlap?]}]]
   (when-not (seq selection) (throw (ex-info "Select something to reflect" {})))
   (when-not (#{:x :y} axis) (throw (ex-info "Reflection axis must be x or y" {})))
   (let [items (transform-items document selection)
         ids (m/selection-nodes document items)
-        _ (when-not (every? #(set/subset? (m/neighbours document %) ids) ids)
+        _ (when-not (complete-molecule-selection? document ids)
             (throw (ex-info "Select complete structures before reflecting to preserve stereochemistry" {})))
         origin (center (bounds document selection))
         f #(v/transform-with-origin (fn [[x y]] (if (= axis :x) [(- x) y] [x (- y)])) % origin)
