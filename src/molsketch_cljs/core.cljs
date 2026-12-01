@@ -5618,11 +5618,11 @@
                              (when-not (:stereo-edit @app-state) (events/focus-canvas! @svg-element)))}
         label])]))
 
-(defn- selection-appearance-menu [session label icon style row? options & [text]]
+(defn- selection-appearance-menu [session label icon style row? options]
   [command-menu/menu
    {:class "toolbox-menu"
     :label label
-    :trigger (when icon [:<> (tool-icons/icon icon) [:span.selection-action-label (or text label)]])
+    :trigger (when icon [:<> (tool-icons/icon icon) [:span.selection-action-label label]])
     :nested? true
     :panel {:class (if row? "toolbox-popover bracket-mark-commands" "toolbox-popover")
             :style style :on-mouse-down focus-pressed-button!}}
@@ -5640,10 +5640,6 @@
 
 (defn- typography-menu [session icon style counts]
   [selection-appearance-menu session "Typography" icon style false (typography-options session counts)])
-
-(defn- molecule-menu [session document selection atoms style]
-  [selection-appearance-menu session "Molecule" :information style false
-   (molecule-commands session document selection atoms) "Info"])
 
 (defn- shape-style-menu [{:keys [app-state] :as session} document items style]
   [selection-appearance-menu session "Shape style" :rectangle style false
@@ -5744,7 +5740,7 @@
         selecting? (#{:select :lasso} (:tool state))
         {:keys [symbol box]} (editor/selected-symbol state)
         selection (m/expand-selection document selected)
-        inspection-atoms (when selecting? (m/selection-nodes document selection))
+        inspection-atoms (when selecting? (not-empty (m/selection-nodes document selection)))
         atoms (when selecting? (into #{} (keep (fn [[kind id]] (when (= :nodes kind) id))) selection))
         bonds (when selecting? (m/bonds-in-selection document selection))
         stereo (when (or (seq atoms) (seq bonds))
@@ -5827,21 +5823,19 @@
             estimated-width (+ 26 (* 82 (count edits)) (if remove-repeat? 124 0) (if condition? 36 0)
                                (if arrange? 74 0) (if colour-items 74 0) (if abbreviation-ids 112 0) (if stereo 70 0)
                                (if (seq selected-shapes) 96 0) (if bracket-ids 104 0)
-                               (if (seq inspection-atoms) 54 0)
                                (if typography? (if text-control 20 86) 0)
                                (if reaction-commands 86 0) (* 29 arrow-controls)
                                (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
             labelled-limit (if (= :arrow (:tool state)) estimated-width 326)
-            compact-controls (+ edit-count (if arrange? 1 0) (if colour-items 1 0) (if stereo 1 0) (if symbol 1 0)
-                                (if (seq inspection-atoms) 1 0)
-                                (if (= :lone-pair symbol) 1 0)
-                                (if ring-commands 1 0)
-                                arrow-controls (if reaction-commands 1 0)
-                                (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
+            action-count (+ edit-count (if arrange? 1 0) (if colour-items 1 0) (if stereo 1 0) (if symbol 1 0)
+                            (if (= :lone-pair symbol) 1 0)
+                            arrow-controls (if reaction-commands 1 0)
+                            (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             short? (and (< canvas-width 400) (< canvas-height 132))
-            compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> compact-controls 6)))
+            compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> action-count 6)))
             ;; Compact buttons use 24 px plus a 2 px gap. Include the ring
             ;; chevron as a slot because it shares its row with the Fill button.
+            compact-controls (+ action-count (if ring-commands 1 0))
             row-chrome 6
             slot-width 26
             compact-width (min (- canvas-width 12)
@@ -5892,7 +5886,7 @@
             narrow-position (when (and arrange? (not compact-pane?) (nil? (:max-width position)))
                               (floating-tools-style state bounds compact-width compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
-            icon-width (+ row-chrome (* slot-width (- compact-controls (if (seq inspection-atoms) 1 0))))
+            icon-width (+ row-chrome (* slot-width compact-controls))
             ;; A single row can fit above a crowded drawing when two rows can only overlap it.
             icon-height (cond shallow? 28 face-centre 36 :else 38)
             icon-candidate (when (and (not narrow?) (nil? (:max-width position))
@@ -5937,7 +5931,6 @@
             compact? (or compact-pane? narrow? icon-row? (some? ink-layout))
             shallow? (or shallow? (= tight-icon-height (:height ink-layout))
                          (and (nil? ink-layout) (some? tight-icon-position)))
-            shared-inspection (when (and (or compact-pane? icon-row?) (seq inspection-atoms)) inspection-atoms)
             stacked? (and stacked-position (not icon-row?))
             position (or (:style ink-layout) icon-position stacked-position face-position (if narrow? narrow-position position))
             height (or (:height ink-layout)
@@ -6010,9 +6003,7 @@
                 (menu-style (if compact? 100 224) (if (and compact? partial-colour?) 189 173) compact?)])
              [selection-options-menu session document selected
               (menu-style (if compact? 104 258) 310 compact?)
-              {:inspection-atoms shared-inspection :text-counts (when (and compact? typography?) text-counts)}]
-             (when (and (seq inspection-atoms) (nil? shared-inspection))
-               [molecule-menu session document selection inspection-atoms (menu-style 174 80 compact?)])])
+              {:inspection-atoms inspection-atoms :text-counts (when (and compact? typography?) text-counts)}]])
           [charge-notation-control session document charge-ids]
           (when (= :lone-pair symbol)
             [toolbar-button session [:<> (tool-icons/icon :reset) [:span.selection-action-label "Auto position"]]

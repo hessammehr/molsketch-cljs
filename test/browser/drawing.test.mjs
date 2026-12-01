@@ -293,39 +293,53 @@ test("fit the filled-ring toolbar to its controls at desktop and narrow widths",
   await fill.getByRole("button", { name: "Apply", exact: true }).click();
   const arrange = toolbar.getByRole("button", { name: "Selection options", exact: true });
   await arrange.waitFor();
-  const assertFit = async () => {
+  const assertFit = async labelled => {
     const fit = await toolbar.evaluate(bar => {
       const controls = Array.from(bar.firstElementChild.children, element => element.getBoundingClientRect());
       const box = bar.getBoundingClientRect();
       return { rows: new Set(controls.map(control => Math.round(control.top))).size,
         spare: box.right - Math.max(...controls.map(control => control.right)),
-        bottom: box.bottom - Math.max(...controls.map(control => control.bottom)) };
+        bottom: box.bottom - Math.max(...controls.map(control => control.bottom)),
+        width: box.width };
     });
     assert.equal(fit.rows, 2);
     assert.ok(fit.spare >= 3 && fit.spare <= 8, `unexpected space after controls: ${fit.spare}px`);
     assert.ok(fit.bottom >= 3, "the last row is entirely visible");
+    assert.ok(fit.width <= 265, `the ring actions use ${fit.width}px`);
+    assert.equal(await toolbar.getByRole("button", { name: "Molecule", exact: true }).count(), 0);
+    assert.equal(await toolbar.getByText("6 atoms", { exact: true }).isVisible(), labelled);
   };
-  await assertFit();
+  const properties = page.getByRole("region", { name: "Molecular properties", exact: true });
+  const inspectRing = async input => {
+    const entry = toolbar.getByRole("menuitem", { name: "Molecular properties…", exact: true });
+    if (input === "keyboard") {
+      await arrange.press("ArrowDown");
+      await entry.press("Enter");
+    } else {
+      await arrange.click();
+      await entry.click();
+    }
+    await properties.getByText("C₆H₆", { exact: true }).waitFor();
+    await properties.getByRole("button", { name: "Close molecular properties" }).click();
+  };
+  await assertFit(true);
   await screenshot(page, "benzene-toolbar-after.png");
+  await inspectRing("mouse");
   await arrange.press("ArrowDown");
   const menu = toolbar.getByRole("menu", { name: "Selection options", exact: true });
   await menu.getByRole("menuitem", { name: "Fit selection", exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
 
-  await page.setViewportSize({ width: 280, height: 375 });
-  await page.locator('.molsketch-editor[data-pane-size="[280 375]"]').waitFor();
-  await assertFit();
+  await page.setViewportSize({ width: 320, height: 535 });
+  await page.locator('.molsketch-editor[data-pane-size="[320 535]"]').waitFor();
+  await assertFit(true);
   await screenshot(page, "benzene-toolbar-narrow.png");
-  await arrange.click();
-  await toolbar.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
-  const properties = page.getByRole("region", { name: "Molecular properties", exact: true });
-  await properties.getByText("C₆H₆", { exact: true }).waitFor();
-  await properties.getByRole("button", { name: "Close molecular properties" }).click();
+  await inspectRing("keyboard");
 
   await page.setViewportSize({ width: 1000, height: 625 });
   await page.locator('.molsketch-editor[data-pane-size="[1000 625]"]').waitFor();
-  await assertFit();
+  await assertFit(true);
   assert.equal(await canvas.locator("[data-bond]").count(), 6);
   assert.equal(await canvas.locator("[data-ring-fill]").getAttribute("fill"), "#F5E7DE");
 });
@@ -6063,7 +6077,7 @@ test("fit a grouped spiro join with its live caption clear of foreground artwork
   await tool("Select");
   await page.mouse.click(...await point([377, 275]), { button: "right" });
   await page.getByRole("menuitem", { name: "Select molecule", exact: true }).click();
-  await chooseSelectionCommand(page, "Molecule", "Molecular properties…");
+  await chooseSelectionCommand(page, "Selection options", "Molecular properties…");
   const properties = page.getByRole("region", { name: "Molecular properties" });
   await properties.getByRole("combobox", { name: "Analysis caption fields" }).selectOption("formula");
   await properties.getByRole("button", { name: "Add live caption", exact: true }).click();
@@ -14033,7 +14047,7 @@ test("keep every selection action reachable on a reaction with captions", async 
   const buffer = await readFile(new URL("../fixtures/transfer/" + name, import.meta.url));
   const layer = canvas.locator("[data-canvas-layer]");
   const bar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
-  for (const [width, height, trigger] of [[500, 300, "Selection options"], [1280, 850, "Molecule"]]) {
+  for (const [width, height] of [[500, 300], [1280, 850]]) {
     const opened = `${width}-${name}`;
     await page.setViewportSize({ width, height });
     await page.waitForFunction(expected => document.querySelector("svg.canvas").clientWidth === expected, width);
@@ -14053,11 +14067,10 @@ test("keep every selection action reachable on a reaction with captions", async 
         return control.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
       });
     }, await bar.elementHandle());
-    const [actions, art] = await Promise.all([bar.boundingBox(), layer.boundingBox()]);
-    assert.ok(actions.y + actions.height <= art.y || art.y + art.height <= actions.y,
-      "the selection toolbar should leave the caption and both participants visible");
+    assert.ok(await fittedArtworkIsClear(canvas),
+      `the toolbar leaves the reaction artwork visible at ${width}px`);
     await screenshot(page, `reaction-selection-${width}.png`);
-    await bar.getByRole("button", { name: trigger, exact: true }).click();
+    await selectionAction(page, "Selection options").click();
     await bar.getByRole("menuitem", { name: "Molecular properties…", exact: true }).click();
     const properties = page.getByRole("region", { name: "Molecular properties", exact: true });
     await properties.getByText("C₁₂H₂₀O₂", { exact: true }).waitFor();
@@ -18173,7 +18186,7 @@ test("place live analysis captions on drawn molecules and reopen them", async t 
       return [p.x, p.y];
     });
     await page.mouse.click(...target);
-    await chooseSelectionCommand(page, "Molecule", "Molecular properties…");
+    await chooseSelectionCommand(page, "Selection options", "Molecular properties…");
     await add.waitFor();
   };
   const ethanol = canvas.locator("text").filter({ hasText: "Molecular Weight: 46.07" });
@@ -18282,7 +18295,7 @@ test("keep a live caption through branching and pruning a drawn fused ring", asy
   await tool("Select");
   await countBonds(10);
   await page.mouse.click(...await edgePoint(4));
-  await chooseSelectionCommand(page, "Molecule", "Molecular properties…");
+  await chooseSelectionCommand(page, "Selection options", "Molecular properties…");
   await page.getByRole("button", { name: "Add live caption", exact: true }).click();
   await text("C9H16").waitFor();
   const baseline = await save("cdx", "fused-ring-live-analysis");
@@ -26781,7 +26794,7 @@ test("open molecule actions from a ring through the transparent part of foregrou
 
   await rightClick(bare);
   await menu.getByRole("menuitem", { name: "Select molecule", exact: true }).click();
-  await chooseSelectionCommand(page, "Molecule", "Molecular properties…");
+  await chooseSelectionCommand(page, "Selection options", "Molecular properties…");
   await properties.getByText("C₉H₁₀", { exact: true }).waitFor();
   await properties.getByRole("button", { name: "Close molecular properties" }).click();
   await canvas.press("Escape");
@@ -43315,15 +43328,15 @@ test("edit SDF data from a retained counterion and author a new record", async t
   }
   async function edit(target) {
     await clickSvgGlyph(page, target);
-    await chooseSelectionCommand(page, "Molecule", "SDF data…");
+    await chooseSelectionCommand(page, "Selection options", "SDF data…");
     await data.waitFor();
   }
   const chloride = canvas.locator("text").filter({ hasText: /^Cl/ });
   await open(resolve(import.meta.dirname, "../fixtures/transfer/sdf-salt-records.sdf"));
   await countBonds(12);
   await canvas.press("ControlOrMeta+a");
-  await selectionAction(page, "Molecule").press("ArrowDown");
-  const moleculeMenu = page.getByRole("menu", { name: "Molecule", exact: true });
+  await selectionAction(page, "Selection options").press("ArrowDown");
+  const moleculeMenu = page.getByRole("menu", { name: "Selection options", exact: true });
   await moleculeMenu.getByRole("menuitem", { name: "Molecular properties…", exact: true }).waitFor();
   assert.equal(await moleculeMenu.getByRole("menuitem", { name: "SDF data…", exact: true }).count(), 0);
   await page.keyboard.press("Escape");
@@ -43413,7 +43426,7 @@ test("edit SDF data from a retained counterion and author a new record", async t
     return { x: p.x, y: p.y };
   });
   await page.mouse.click(midpoint.x, midpoint.y);
-  await chooseSelectionCommand(page, "Molecule", "SDF data…");
+  await chooseSelectionCommand(page, "Selection options", "SDF data…");
   await title.fill("Benzene control");
   await data.getByRole("button", { name: "Add field", exact: true }).click();
   await field(1, "name").fill("SERIES");
@@ -48009,7 +48022,7 @@ test("inspect and copy molecular properties from a drawn bond", async t => {
   await click(620, 400);
   await page.mouse.click(...await point([78, 250]), { button: "right" });
   await page.getByRole("menuitem", { name: "Select molecule", exact: true }).click();
-  await chooseSelectionCommand(page, "Molecule", "Molecular properties…");
+  await chooseSelectionCommand(page, "Selection options", "Molecular properties…");
   await formula("C₂H₆¹⁸O");
   assert.equal(await canvas.locator("[data-selection-preview] [data-bond-highlight]").count(), 2);
   await panel.getByText("48.04611 Da", { exact: true }).waitFor();
@@ -48042,7 +48055,7 @@ test("inspect and copy molecular properties from a drawn bond", async t => {
     await page.getByRole("status").getByText(`Opened ${file.name}`, { exact: false }).waitFor();
     await countBonds(8);
     await clickSvgGlyph(page, oxygen);
-    await chooseSelectionCommand(page, "Molecule", "Molecular properties…");
+    await chooseSelectionCommand(page, "Selection options", "Molecular properties…");
     await formula("C₂H₆¹⁸O");
     await close();
   }
