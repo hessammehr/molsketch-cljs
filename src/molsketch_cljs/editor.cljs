@@ -581,10 +581,11 @@
       (catch :default error (assoc state :message (.-message error))))))
 
 (defn apply-repeat [state]
-  (let [{:keys [base preview editing?]} (:repeat-edit state)]
+  (let [{:keys [base preview editing? bracket-items]} (:repeat-edit state)]
     (cond
       (not= base (get-in state [:history :present])) (assoc (cancel state) :message "The drawing changed. Open Repeat unit again.")
-      preview (assoc (commit state preview) :message (if editing? "Repeat unit updated" "Repeat unit added"))
+      preview (cond-> (assoc (commit state preview) :message (if editing? "Repeat unit updated" "Repeat unit added"))
+                (not editing?) (assoc :selection bracket-items :tool :select))
       :else state)))
 
 (defn remove-repeat [state & [items]]

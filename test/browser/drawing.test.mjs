@@ -33273,8 +33273,20 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   assert.equal(await selectionAction(page, "Remove repeat unit").count(), 0);
   assert.equal(await bar.getByRole("button", { name: "Remove repeat unit", exact: true }).count(), 0);
   await inspector.getByRole("button", { name: "Apply", exact: true }).click();
+  const appliedGeometry = await lineGeometry(canvas);
+  const removeNew = selectionAction(page, "Remove repeat unit");
+  await removeNew.waitFor();
+  assert.equal(await selectionAction(page, "Atom label").count(), 0, "Apply selects the new brackets");
+  await screenshot(page, "remove-new-repeat-unit.png");
+  await removeNew.click();
+  await brackets.first().waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), appliedGeometry);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await brackets.nth(1).waitFor();
 
   await pickInterior(4, 5);
+  await tool("Bond");
   const view = () => canvasMatrix(canvas);
   const initialView = await view();
   await canvas.press("Shift+p");
@@ -33291,6 +33303,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await screenshot(page, "standalone-repeat-preview.png");
   await page.keyboard.press("Enter");
   await inspector.waitFor({ state: "detached" });
+  await selectionAction(page, "Remove repeat unit").waitFor();
   await canvas.press("Control+z");
   await brackets.nth(2).waitFor({ state: "detached" });
   await canvas.press("Control+Shift+z");
