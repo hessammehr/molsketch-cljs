@@ -34756,8 +34756,9 @@ test("match the style of a pasted reaction from its placement preview", async t 
 });
 
 test("paste and place a copied ring onto a drawn seam", async t => {
+  const permissions = browser.browserType().name() === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t,
-    { permissions: ["clipboard-read", "clipboard-write"] });
+    { permissions });
   const status = page.getByRole("status");
   const file = tools.getByLabel("File", { exact: true });
   const save = format => saveChainFixture(page, tools, "pasted-ring-fusion", format);
@@ -35045,6 +35046,54 @@ test("place each clipboard item once and keep native chemistry ahead of its own 
   await countBonds(17);
 });
 
+test("copy and place selected SVG when the clipboard only exposes text", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
+  const clipboardPermissions = browser.browserType().name() === "webkit"
+    ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"];
+  await page.context().grantPermissions(clipboardPermissions);
+  await page.evaluate(() => {
+    const supports = ClipboardItem.supports;
+    ClipboardItem.supports = type => type !== "image/svg+xml" && supports.call(ClipboardItem, type);
+    navigator.clipboard.read = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
+  });
+
+  await tool("Benzene");
+  await click(240, 210);
+  await click(610, 210);
+  await countBonds(12);
+  await tool("Select");
+  await click(240, 210);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  for (const [copy, save] of [["Copy", "Save"], ["Copy selection", "Save selection"]]) {
+    await file.click();
+    await tools.getByLabel(copy, { exact: true }).hover();
+    await tools.getByRole("button", { name: "Vector artwork", exact: true }).click();
+    await status.getByText(`SVG link copied · File → ${save} → SVG`, { exact: true }).waitFor();
+  }
+
+  await page.mouse.move(...await point([425, 400]));
+  const preview = canvas.locator("[data-template-free-preview]");
+  const place = async () => {
+    await file.click();
+    await tools.getByRole("button", { name: "Paste and place…", exact: true }).click();
+    await preview.waitFor({ state: "attached" });
+    assert.equal(await preview.locator("[data-bond]").count(), 6);
+  };
+  await place();
+  await canvas.press("Escape");
+  await preview.waitFor({ state: "detached" });
+  await page.evaluate(() => { navigator.clipboard.read = async () => []; });
+  await place();
+  await click(425, 400);
+  await preview.waitFor({ state: "detached" });
+  await countBonds(18);
+  assert.equal((await saveChainFixture(page, tools, "placed-svg-from-clipboard-text", "smiles"))
+    .buffer.toString().trim(), "c1ccccc1.c1ccccc1.c1ccccc1");
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(12);
+});
+
 test("paste placement falls back to a normal clipboard event when direct reading is denied", async t => {
   const systemPaste = browser.browserType().name() === "chromium";
   const { page, canvas, tools, tool, point, countBonds } = await drawing(t,
@@ -35058,6 +35107,7 @@ test("paste placement falls back to a normal clipboard event when direct reading
   const ghost = canvas.locator("[data-template-free-preview]");
   await page.evaluate(async systemPaste => {
     navigator.clipboard.read = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
+    navigator.clipboard.readText = () => Promise.reject(new DOMException("Denied", "NotAllowedError"));
     if (systemPaste) await navigator.clipboard.writeText("CCO");
   }, systemPaste);
   const paste = () => systemPaste ? canvas.press("ControlOrMeta+v") : canvas.evaluate(element => {

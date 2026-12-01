@@ -397,16 +397,23 @@
       (not-any? some? results) (throw (ex-info "No supported drawing on the clipboard." {})))))
 
 (defn read-clipboard [style]
-  (let [clipboard (.-clipboard js/navigator)]
-    (if (and clipboard (.-read clipboard))
-      (-> (.read clipboard)
-          (.catch (constantly nil))
-          (.then (fn [items]
-                   (when items
-                     (-> (js/Promise.all (into-array (map #(read-clipboard-item % style) (array-seq items))))
-                         (.then combine-clipboard-items))))))
-      ;; A normal Paste event can still provide access when Clipboard.read is unavailable.
-      (js/Promise.resolve nil))))
+  (let [clipboard (.-clipboard js/navigator)
+        representations (if (some-> clipboard .-read)
+                          (-> (.read clipboard)
+                              (.catch (constantly nil))
+                              (.then (fn [items]
+                                       (when-let [items (some-> items array-seq seq)]
+                                         (-> (js/Promise.all (into-array (map #(read-clipboard-item % style) items)))
+                                             (.then combine-clipboard-items))))))
+                          (js/Promise.resolve nil))]
+    (.then representations
+           (fn [fragment]
+             (or fragment
+                 (when (some-> clipboard .-readText)
+                   (-> (.readText clipboard)
+                       (.catch (constantly nil))
+                       (.then #(when-not (str/blank? %)
+                                 (read-item-representations [{:mime "text/plain" :text %}] style))))))))))
 
 (defn- write-deferred-text [clipboard text]
   ;; WebKit requires initiating the write during the original click or key press.
@@ -487,7 +494,8 @@
           url (.then source svg/data-url)
           copy-link (fn []
                       (-> (write-deferred-text clipboard url)
-                          (.then (constantly "SVG link copied for draw.io or molsketch. Use Save SVG for an artwork file."))))
+                          (.then (constantly {:message "SVG link copied for draw.io or molsketch"
+                                             :svg-link? true}))))
           write (if (and (exists? js/ClipboardItem) (.-supports js/ClipboardItem)
                          (.supports js/ClipboardItem "image/svg+xml"))
                   (try
@@ -497,12 +505,12 @@
                                 #js {"image/svg+xml" (.then source #(js/Blob. #js [%] #js {:type "image/svg+xml"}))
                                      "text/plain" (.then url #(js/Blob. #js [%] #js {:type "text/plain"}))})]
                       (-> (.write clipboard #js [item])
-                          (.then (constantly "SVG artwork copied"))
+                          (.then (constantly {:message "SVG artwork copied"}))
                           (.catch (fn [_] (copy-link)))))
                     (catch :default _ (copy-link)))
                   (copy-link))]
       (-> (js/Promise.all #js [write export prepared])
-          (.then (fn [[message {:keys [warnings]} document]]
-                   {:message message
-                    :warnings (concat (analysis/warnings document) (drawing/artwork-warnings document) warnings)}))))
+          (.then (fn [[result {:keys [warnings]} document]]
+                   (assoc result :warnings
+                          (concat (analysis/warnings document) (drawing/artwork-warnings document) warnings))))))
     (js/Promise.reject (js/Error. "Clipboard access is unavailable. Use Save SVG."))))

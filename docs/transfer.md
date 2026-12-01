@@ -2,7 +2,7 @@
 
 ## Save, copy and print
 
-**Save SVG** exports the whole drawing. Use **Save selection as SVG** for selected artwork. The other export formats offer the same scope choices. SVG includes explicit styles and point dimensions. **Copy vector artwork** writes native SVG where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch.
+**Save SVG** exports the whole drawing. Use **Save selection as SVG** for selected artwork. The other export formats offer the same scope choices. SVG includes explicit styles and point dimensions. **Copy vector artwork** writes native SVG where the browser supports it and a self-contained SVG URL for draw.io and editable paste back into molsketch. If only the link can be copied, the status bar points to the SVG save command for the same scope.
 
 Downloads keep the name of the opened file with the new format’s extension. **Save selection** adds “selection” to the name. The browser’s autosave keeps the opened name when you reload.
 
@@ -76,7 +76,7 @@ Open or drop a Ketcher `.ket` file to bring in editable molecules, captions, plu
 
 Ketcher element lists, common generic atoms, alternative bond orders and ring or chain bond constraints stay editable and can be used in Find Structure. Molsketch reports unsupported content, including structural groups, multi-tail and unbalanced equilibrium arrows, custom SMARTS queries and exact ring-bond counts of four or higher. Save the converted drawing as Molsketch or editable SVG. [Ketcher file schema](https://github.com/epam/ketcher/blob/master/packages/ketcher-core/src/domain/serializers/ket/schema.json)
 
-When the browser exposes several clipboard items, **Paste and place…** keeps them together in one placement. Typed CDX and CDXML take precedence over image previews of the same item. If the browser restricts direct clipboard access, Molsketch prompts for the regular paste shortcut.
+When the browser exposes several clipboard items, **Paste and place…** keeps them together in one placement. Typed CDX and CDXML take precedence over image previews of the same item. If the browser only exposes clipboard text, **Paste and place…** can still read copied SVG links and chemical text. When neither is accessible, Molsketch prompts for the regular paste shortcut.
 
 Select an atom or bond and choose **Options → SDF data…** to give its record a title or edit its data fields. The command appears when the selection identifies one record. A counterion opens the same imported record as the rest of the salt. The drawing highlights that record while the editor is open. **Apply** saves the edits as one Undo step. Keep the data in SDF, an editable drawing, or editable SVG.
 

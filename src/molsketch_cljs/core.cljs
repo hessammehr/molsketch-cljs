@@ -381,7 +381,8 @@
                         :smiles [transfer/copy-smiles "copy SMILES"])
         base (current session)
         label (transfer-format-names format)
-        heading (str (if (and selection? (seq (:selection @app-state))) "Copied selection as " "Copied ") label)
+        scoped? (and selection? (seq (:selection @app-state)))
+        heading (str (if scoped? "Copied selection as " "Copied ") label)
         request (begin-transfer! session)
         failed! #(transfer-failed! session base (str "Could not " action ": ") % request)]
     (try
@@ -390,7 +391,12 @@
                        (= :smiles format) (exported-reaction session)
                        :else (exported session))]
         (-> (copy document)
-            (.then #(finish-transfer! session request label heading % " · "))
+            (.then (fn [result]
+                     (finish-transfer! session request label heading
+                       (cond-> result
+                         (:svg-link? result)
+                         (assoc :message (str "SVG link copied · File → " (if scoped? "Save selection" "Save") " → SVG")))
+                       " · ")))
             (.catch failed!)))
       (catch :default error (failed! error)))))
 
