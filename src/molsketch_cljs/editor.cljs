@@ -586,6 +586,14 @@
       :else (-> (commit state (repeat-units/remove-unit current (or bracket-items items (:selection state))))
                 (assoc :message "Repeat unit removed")))))
 
+(defn remove-selected-repeats [state]
+  (let [current (get-in state [:history :present])
+        selection (m/expand-selection current (:selection state))]
+    (if-let [units (repeat-units/removable-units current selection)]
+      (assoc (commit state (repeat-units/remove-units current units))
+             :message (if (next units) (str (count units) " repeat units removed") "Repeat unit removed"))
+      state)))
+
 (defn cancel-nudge [state]
   (cond-> (cancel state)
     (:symbol-selection state) (assoc :symbol-selection (:symbol-selection state))))

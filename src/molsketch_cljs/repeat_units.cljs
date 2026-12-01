@@ -41,33 +41,46 @@
       (throw (ex-info "Select a single repeat unit" {})))
     (some->> (first peers) seq (sort) (mapv (:objects document)))))
 
-(defn removable-selection? [document selection]
-  (when-let [[_ mark] (first (selected-marks document selection))]
-    (let [atoms (inside-atoms mark)
-          peers (:bracket-peers mark)
-          picked-atoms (m/selection-nodes document selection)]
-      (and (every? (fn [[kind id]]
-                     (case kind
-                       (:nodes :bonds) true
-                       :objects (peers id)
-                       false))
-                   selection)
-           (or (every? atoms picked-atoms)
-               (every? (m/component document (first atoms)) picked-atoms))))))
+(defn removable-units [document selection]
+  (let [units (selected-peer-sets document selection)]
+    (case (count units)
+      0 nil
+      1 (let [peers (first units)
+              atoms (inside-atoms (get-in document [:objects (first peers)]))
+              picked-atoms (m/selection-nodes document selection)]
+          (when (and (every? (fn [[kind id]]
+                               (case kind
+                                 (:nodes :bonds) true
+                                 :objects (peers id)
+                                 false))
+                             selection)
+                     (or (every? atoms picked-atoms)
+                         (every? (m/component document (first atoms)) picked-atoms)))
+            units))
+      ;; Multiple units need an explicit selection of their bracket marks.
+      (let [brackets (into #{} cat units)]
+        (when (every? (fn [[kind id]] (and (= :objects kind) (brackets id))) selection)
+          units)))))
+
+(defn remove-units [document units]
+  (let [selection (into #{} (comp cat (map #(vector :objects %))) units)
+        removed (m/delete-selection document selection)
+        interiors (into #{} (comp (map #(get-in document [:objects (first (sort %))]))
+                                  (map inside-atoms) (filter seq)) units)
+        remaining (into #{} (comp (filter #(seq (:bracket-peers %))) (map inside-atoms))
+                        (vals (:objects removed)))
+        cleared (into #{} (remove remaining) interiors)]
+    (cond-> removed
+      (and (seq cleared) (contains? removed :warnings))
+      (update :warnings (fn [warnings]
+                          (filterv (fn [{:keys [feature items unrendered-brackets?]}]
+                                     (not (and (= :bracketed-group feature) (not unrendered-brackets?)
+                                               (cleared (m/selection-nodes document items)))))
+                                   warnings))))))
 
 (defn remove-unit [document selection]
   (if-let [mark (first (selected-unit document selection))]
-    (let [inside (inside-atoms mark)
-          removed (m/delete-selection document (into #{} (map #(vector :objects %)) (:bracket-peers mark)))
-          shared-members? (some #(and (seq (:bracket-peers %)) (= inside (inside-atoms %)))
-                                (vals (:objects removed)))]
-      (cond-> removed
-        (and (seq inside) (contains? removed :warnings) (not shared-members?))
-        (update :warnings (fn [warnings]
-                            (filterv (fn [{:keys [feature items unrendered-brackets?]}]
-                                       (not (and (= :bracketed-group feature) (not unrendered-brackets?)
-                                                 (= inside (m/selection-nodes document items)))))
-                                     warnings)))))
+    (remove-units document #{(:bracket-peers mark)})
     (throw (ex-info "Select an existing repeat unit" {}))))
 
 (defn settings [marks]

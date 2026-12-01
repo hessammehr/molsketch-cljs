@@ -5731,8 +5731,8 @@
         selected-shapes (filter #(= :shape (:kind (get-in document %))) chosen-objects)
         bracket-ids (seq (brackets/annotation-targets document chosen-objects))
         repeat-mode (when selecting? (repeat-units/selection-mode document selected))
-        remove-repeat? (and (= :edit repeat-mode)
-                            (repeat-units/removable-selection? document selection))
+        removable-repeats (count (when selecting? (repeat-units/removable-units document selection)))
+        remove-repeat? (pos? removable-repeats)
         arrange? (and selecting? (seq selected))
         colour-items (when arrange? (not-empty (selection-colour-items document selection)))
         partial-colour? (and colour-items (not (every? colour-items selection)))
@@ -5925,9 +5925,13 @@
                [typography-menu session nil (menu-style 198 46 false) text-counts]]
               :else [selection-edit session label text icon action shortcut]))
           (when remove-repeat?
-            [toolbar-button session [:<> (tool-icons/icon :trash) [:span.selection-action-label "Remove brackets"]]
-             nil false editor/remove-repeat
-             {:description "Remove repeat unit" :title "Remove repeat brackets and keep the atoms and bonds"}])
+            (let [multiple? (> removable-repeats 1)]
+              [toolbar-button session
+               [:<> (tool-icons/icon :trash)
+                [:span.selection-action-label (if multiple? (str "Remove " removable-repeats " repeats") "Remove brackets")]]
+               nil false editor/remove-selected-repeats
+               {:description (if multiple? (str "Remove " removable-repeats " repeat units") "Remove repeat unit")
+                :title "Remove repeat brackets and keep the atoms and bonds"}]))
           (when reaction-commands
             [selection-appearance-menu session "Reaction" :reaction-steps
              (menu-style (if compact? 154 208) (+ 16 (* 31 (count reaction-commands))) compact?)

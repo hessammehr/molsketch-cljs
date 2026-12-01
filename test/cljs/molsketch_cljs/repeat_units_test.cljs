@@ -210,11 +210,12 @@
         connected (m/connect copied 4 (ids [:nodes 1]))
         both (m/molecular-items connected (set (keys (:nodes connected))))]
     (is (= :edit (repeat-units/selection-mode authored whole)))
-    (is (repeat-units/removable-selection? authored whole))
+    (is (= 1 (count (repeat-units/removable-units authored whole))))
     (is (= chain (dissoc removed :warnings)))
     (is (empty? (:warnings removed)))
     (is (= (:nodes chain) (:nodes (chemistry/require-chemical-graph removed))))
     (is (nil? (repeat-units/selection-mode connected both)))
+    (is (nil? (repeat-units/removable-units connected both)))
     (is (thrown-with-msg? js/Error #"single repeat unit" (repeat-units/remove-unit connected both)))))
 
 (deftest removed-native-repeats-stay-removed-after-svg-reopen

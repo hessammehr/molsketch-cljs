@@ -33258,6 +33258,53 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   assert.deepEqual(await lineGeometry(canvas), beforeRemoval);
 });
 
+test("remove explicitly selected repeat units together without deleting their chemistry", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 360, height: 430 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(8);
+  };
+  await open(resolve(import.meta.dirname, "../fixtures/native/annotated-repeat-unit.cdxml"));
+  const marks = canvas.locator("[data-repeat-bracket]");
+  const annotation = marks.getByText("‡ −", { exact: true });
+  const initial = await lineGeometry(canvas);
+  await annotation.waitFor();
+
+  await clickSvgGlyph(page, canvas.getByText("n", { exact: true }));
+  await selectionAction(page, "Remove repeat unit").waitFor();
+  await clickSvgGlyph(page, canvas.getByText("m", { exact: true }), { shift: true });
+  await selectionAction(page, "Edit repeat unit").waitFor({ state: "detached", timeout: 3000 });
+  const remove = selectionAction(page, "Remove 2 repeat units");
+  await remove.waitFor({ timeout: 3000 });
+  await screenshot(page, "remove-selected-repeat-units.png");
+  await remove.click();
+  await page.getByRole("status").getByText("2 repeat units removed", { exact: true }).waitFor();
+  assert.equal(await marks.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), initial);
+
+  const history = async name => {
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name, exact: true }).click();
+  };
+  await history("Undo");
+  await annotation.waitFor();
+  assert.equal(await marks.count(), 4);
+  await history("Redo");
+  await marks.first().waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), initial);
+
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    const saved = await saveChainFixture(page, tools, "selected-repeat-units-removed", format);
+    await open(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    assert.equal(await marks.count(), 0);
+    const smiles = (await saveChainFixture(page, tools, "unbracketed-chains", "smiles")).buffer;
+    assert.deepEqual(smiles.toString().trim().split(".").sort(), ["CCC(C)C", "CCCCC"]);
+  }
+});
+
 test("remove one repeat unit by touch without deleting its chemistry", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, {
     viewport: { width: 280, height: 184 }, hasTouch: true,
