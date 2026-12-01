@@ -4,10 +4,12 @@
             [goog.crypt.base64 :as base64]
             [molsketch-cljs.arrows :as arrows]
             [molsketch-cljs.drawing :as drawing]
+            [molsketch-cljs.embedded-artwork :as embedded]
             [molsketch-cljs.formats.emf-svg :as geometry]
             [molsketch-cljs.formats.svg :as svg]
             [molsketch-cljs.formats.xml :as xml]
             [molsketch-cljs.model :as m]
+            [molsketch-cljs.raster-artwork :as raster]
             [molsketch-cljs.svg-artwork :as artwork]
             [molsketch-cljs.util :as v]))
 
@@ -48,11 +50,12 @@
         (decompress payload))))
 
 (defn- image-source [style]
-  (when-let [[_ source encoding payload] (re-find #"(?i)(?:^|;)image=(data:image/svg\+xml(;base64)?,([^;]+))"
-                                                   (or style ""))]
+  (when-let [[_ source mime encoding payload]
+             (re-find #"(?i)(?:^|;)image=(data:(image/(?:svg\+xml|png|jpeg|gif|webp))(;base64)?,([^;]+))"
+                      (or style ""))]
     ;; draw.io usually omits the MIME parameter for Base64 cell images.
     (if (and (nil? encoding) (re-matches #"[A-Za-z0-9+/=\s]+" payload))
-      (str svg/data-url-prefix (str/replace payload #"\s+" ""))
+      (str "data:" (str/lower-case mime) ";base64," (str/replace payload #"\s+" ""))
       source)))
 
 (defn- cell-entries [model]
@@ -110,8 +113,14 @@
   (when-let [source (image-source (:style cell))]
     (try
       (when (or (nil? rendered-source) (= source rendered-source)
-                (= (svg/data-url-source source) (svg/data-url-source rendered-source)))
-        (let [{:keys [document] :as image} (svg/read-image-url source)]
+                (and (svg/data-url? source) (svg/data-url? rendered-source)
+                     (= (svg/data-url-source source) (svg/data-url-source rendered-source))))
+        (let [{:keys [document] :as image}
+              (if (svg/data-url? source)
+                (svg/read-image-url source)
+                (when-let [object (raster/from-data-url source)]
+                  {:document (assoc-in m/blank [:objects 1] object) :raster? true
+                   :centre (:center object) :size (embedded/dimensions object)}))]
           (when (seq (m/all-items document)) image)))
       (catch :default _ nil))))
 
@@ -294,7 +303,7 @@
                 (m/rescale-mol-units factor))
       (seq (:aromatic document)) (update :aromatic #(mapv (fn [entry] (update entry :systems (fn [systems] (mapv circle systems)))) %)))))
 
-(defn- orient-image [{:keys [centre size document editable?]} frame style]
+(defn- orient-image [{:keys [centre size document editable? raster?]} frame style]
   (let [fields (style-fields style)
         raw-angle (js/Number (get fields "rotation" "0"))
         flipped? #(or (= "1" (fields (str "flip" %))) (= "1" (fields (str "imageFlip" %))))
@@ -322,7 +331,7 @@
                            (fn [item]
                              (cond-> item (= :text (:kind item))
                                (update :rotation #(v/signed-angle (+ (or % 0) angle))))))))]
-    {:document placed :source-centre centre :centre (:centre frame) :editable? editable? :angle angle
+    {:document placed :source-centre centre :centre (:centre frame) :editable? editable? :raster? raster? :angle angle
      :render-size (mapv #(* %1 (abs %2)) size [sx sy])
      :proportional? (and editable? stretched?)
      :unmirrored? (and editable? (not turn?) (some true? flips))
@@ -388,7 +397,7 @@
       {:document (cond
                    (empty? items) nil
                    missing-positions? (arrange-in-row (map :document items))
-                   artwork? (place-diagram-cells items)
+                   (or artwork? (some :raster? images)) (place-diagram-cells items)
                    :else (place-on-page images))
        :skipped skipped :omitted? (some diagram-item? hidden) :artwork? artwork?
        :proportional? (some :proportional? images)
@@ -414,9 +423,11 @@
 
 (defn- finish-import [results]
   (let [documents (keep :document results)
+        images (mapcat :images results)
         skipped (reduce + (keep :skipped results))
         notice (str/join " · " (cond-> []
-                                 (some (comp seq :images) results) (conj "Recovered SVG cells")
+                                 (some (complement :raster?) images) (conj "Recovered SVG cells")
+                                 (some :raster? images) (conj "Recovered raster cells")
                                  (some :artwork? results) (conj "Preserved draw.io artwork")
                                  (pos? skipped) (conj (str "Skipped " skipped " diagram item" (when (> skipped 1) "s")))
                                  (some :omitted? results) (conj "Omitted hidden or collapsed diagram items")

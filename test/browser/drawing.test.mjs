@@ -3361,6 +3361,100 @@ test("open and paste the original draw.io diagram with artwork in cell order", a
   assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
 });
 
+test("open and paste draw.io raster cells around editable chemistry", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
+  const file = tools.getByLabel("File", { exact: true });
+  const open = async input => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(17);
+  };
+  const name = "drawio-raster-reaction.drawio";
+  const buffer = await readFile(new URL(`../fixtures/native/${name}`, import.meta.url));
+  const jpeg = canvas.locator("image[data-raster-artwork]").first();
+  const png = canvas.locator("image[data-raster-artwork]").nth(1);
+  const save = format => saveChainFixture(page, tools, "drawio-raster-chemistry", format);
+  const artwork = () => canvas.evaluate(svg => {
+    const layer = svg.querySelector("[data-canvas-layer]");
+    const toPage = layer.getScreenCTM().inverse();
+    const assets = [...layer.querySelectorAll("image[data-raster-artwork]")];
+    const bonds = [...layer.querySelectorAll("[data-bond]")];
+    const follows = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    return {
+      order: [follows(assets[0], bonds[0]), follows(bonds.at(-1), assets[1])],
+      frames: assets.map(image => {
+        const matrix = toPage.multiply(image.getScreenCTM());
+        const { width, height } = image.getBBox();
+        const p = new DOMPoint(width / 2, height / 2).matrixTransform(matrix);
+        return [p.x, p.y, Math.hypot(matrix.a, matrix.b) * width, Math.hypot(matrix.c, matrix.d) * height,
+          Math.atan2(matrix.b, matrix.a) * 180 / Math.PI];
+      }),
+    };
+  });
+  const checkArtwork = async expected => {
+    await png.waitFor();
+    const { frames, order } = await artwork();
+    assert.deepEqual(order, [true, true]);
+    for (const [i, values] of frames.entries()) values.forEach((value, j) => near(value, expected[i][j], 0.001));
+  };
+  const frames = [[24, 15.375, 41.25, 24.75, 0], [149.625, 47.25, 67.5, 67.5 * 41 / 64, 18]];
+  await open({ name, mimeType: "application/vnd.jgraph.mxfile", buffer });
+  await status.getByText("Recovered raster cells", { exact: false }).waitFor();
+  await checkArtwork(frames);
+  for (const [image, type, filename] of [[jpeg, "jpeg", "placed-artwork.jpg"], [png, "png", "transparent-artwork.png"]]) {
+    const data = await readFile(new URL(`../fixtures/transfer/${filename}`, import.meta.url));
+    assert.equal(await image.getAttribute("xlink:href"), `data:image/${type};base64,${data.toString("base64")}`);
+  }
+  const geometry = await lineGeometry(canvas);
+  const opaquePoint = await png.evaluate(image => {
+    const p = new DOMPoint(32, 18).matrixTransform(image.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await page.mouse.click(...opaquePoint);
+  await selectionAction(page, "Size artwork").click();
+  const dialog = page.getByRole("dialog", { name: "Size artwork", exact: true });
+  await dialog.getByRole("spinbutton", { name: "Width (pt)", exact: true }).fill("81");
+  await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  const resized = [frames[0], [149.625, 47.25, 81, 81 * 41 / 64, 18]];
+  await checkArtwork(resized);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  await checkArtwork(frames);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  await checkArtwork(resized);
+  await screenshot(page, "drawio-raster-above-and-below.png");
+
+  const identity = "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1";
+  for (const type of ["svg", "drawio"]) {
+    await open(await save(type));
+    await checkArtwork(resized);
+    assert.deepEqual(await lineGeometry(canvas), geometry);
+    assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+  }
+
+  await file.click();
+  await tools.getByRole("button", { name: "New drawing", exact: true }).click();
+  await countBonds(0);
+  const model = new DOMParser().parseFromString(buffer.toString(), "application/xml").getElementsByTagName("mxGraphModel")[0];
+  await canvas.evaluate((element, model) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", encodeURIComponent(model));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  }, new XMLSerializer().serializeToString(model));
+  await countBonds(17);
+  await png.waitFor();
+  const reopened = await artwork();
+  assert.deepEqual(reopened.order, [true, true]);
+  near(reopened.frames[1][0] - reopened.frames[0][0], 125.625, 0.001);
+  near(reopened.frames[1][1] - reopened.frames[0][1], 31.875, 0.001);
+  assert.equal((await save("smiles")).buffer.toString().trim(), identity);
+});
+
 test("preserve and edit overlapping draw.io cells in SVG paint order", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const panel = canvas.locator("[data-svg-artwork] rect[width='176'][height='294']");
