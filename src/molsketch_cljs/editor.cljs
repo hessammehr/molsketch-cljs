@@ -6617,27 +6617,31 @@
     (when (= 1 (count ids)) (first ids))))
 
 (defn selected-bond-ids [state]
-  (m/bonds-in-selection (document state) (:selection state)))
+  (let [document (document state)]
+    (m/bonds-in-selection document (m/expand-selection document (:selection state)))))
 
 (defn selected-bonds-at? [state [kind id]]
-  (when (and (= kind :bonds) (next (:selection state)))
+  (when (and (= kind :bonds) (seq (:selection state)))
     (let [ids (selected-bond-ids state)]
       (and (contains? ids id) (< 1 (count ids))))))
+
+(defn- bond-key-targets [state [kind id]]
+  (let [selected (selected-bond-ids state)]
+    (cond
+      (nil? kind) selected
+      (not= :bonds kind) nil
+      (selected id) selected
+      :else [id])))
 
 (defn- positionable-bonds [document ids]
   (filterv #(m/positionable-double? (get-in document [:bonds %])) ids))
 
 (defn double-bonds-for-shortcut [state]
-  (let [[kind id] (if-let [point (pointer-position state)]
-                   (hover-target state point)
-                   (:hover state))
-        selected (selected-bond-ids state)]
+  (let [pointed (if-let [point (pointer-position state)]
+                  (hover-target state point)
+                  (:hover state))]
     (positionable-bonds (document state)
-                        (cond
-                          (nil? kind) selected
-                          (not= :bonds kind) nil
-                          (selected id) selected
-                          :else [id]))))
+                        (bond-key-targets state pointed))))
 
 (def ^:private bold-stroke-orders #{1 1.5 2})
 
@@ -6934,8 +6938,11 @@
 
 (defn bond-shortcut [state properties & [allow-overlap?]]
   (let [selection (active-selection state)
-        [kind id] (when (= 1 (count selection)) (first selection))]
+        [kind id] (when (= 1 (count selection)) (first selection))
+        ids (when (and (#{:select :lasso} (:tool state)) (= :solid (:display properties)))
+              (seq (bond-key-targets state (:hover state))))]
     (cond
+      ids (set-bond state properties ids)
       (and (= :bonds kind) (:hover state)) (set-bond-at state id (pointer-position state) properties)
       (some #(= :bonds (first %)) selection) (set-bond state properties)
       (= :nodes kind) (sprout-bond state id properties allow-overlap?)

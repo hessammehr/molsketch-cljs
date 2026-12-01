@@ -215,6 +215,17 @@
     (is (= 1.4 (get-in after [:bonds 12 :style :line-width])))
     (is (= base (e/document (e/undo committed))))))
 
+(deftest bond-shortcuts-expand-a-selected-group
+  (let [[base _ group] (m/group-items ethanol (m/all-items ethanol))
+        point [:bonds 4]
+        state (assoc (e/create base) :selection #{[:groups group]} :hover point)
+        edited (e/bond-shortcut state {:order 2 :display :solid})]
+    (is (e/selected-bonds-at? state point))
+    (is (= #{4 5} (e/selected-bond-ids state)))
+    (is (= [2 2] (mapv #(get-in (e/document edited) [:bonds % :order]) [4 5])))
+    (is (= #{4 5} (set (e/double-bonds-for-shortcut (assoc edited :selection (:selection state) :hover point)))))
+    (is (= base (e/document (e/undo edited))))))
+
 (deftest changing-arrow-type-retains-the-draft-shaft-finish
   (let [initial (assoc m/blank :objects {1 {:kind :arrow :arrow-type :normal :from [0 0] :to [60 20]}})
         opened (e/begin-arrow-edit (e/create initial) 1)

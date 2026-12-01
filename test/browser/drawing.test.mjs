@@ -12945,7 +12945,7 @@ test("format the bonds of a selected fused molecule without leaving the canvas",
   await page.mouse.up();
   await frame.waitFor();
   await page.mouse.move(...first);
-  await status.getByText("Enter formats selected bonds", { exact: true }).waitFor();
+  await status.getByText("1–3 change selected bond orders · Enter formats", { exact: true }).waitFor();
   await canvas.press("Enter");
   await bold.click();
   await page.keyboard.press("Enter");
@@ -49973,6 +49973,89 @@ test("reopen a long shallow bend from CDX and CDXML", async t => {
     await shaft.waitFor({ state: "visible" });
     (await size()).forEach((value, index) => near(value, original[index], 0.02));
   }
+});
+
+test("bond order keys follow the selection when pointing at a selected bond", async t => {
+  const { page, canvas, tools, tool, point, drag, countBonds } = await drawing(t);
+  const y = 275;
+  const starts = [230, 470, 710];
+  for (const x of starts) {
+    await tool("Bond");
+    await drag([x, y], [x + 36, y]);
+    await page.mouse.move(...await point([x + 36, y]));
+    await canvas.press("o");
+  }
+  await countBonds(3);
+  const hydroxyls = canvas.getByText("OH", { exact: true });
+  await hydroxyls.nth(2).waitFor();
+  await tool("Select");
+  const bonds = canvas.locator("[data-bond]");
+  const target = index => bonds.nth(index).locator("line").first().evaluate(line => {
+    const p = new DOMPoint((line.x1.baseVal.value + line.x2.baseVal.value) / 2,
+      (line.y1.baseVal.value + line.y2.baseVal.value) / 2).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const orders = () => bonds.evaluateAll(items => items.map(bond => bond.querySelectorAll("line").length));
+  const status = page.getByRole("status");
+  const selection = page.getByRole("toolbar", { name: "Selection actions" });
+  const format = selection.getByRole("button", { name: "Bond formatting", exact: true });
+  await page.mouse.click(...await target(0));
+  await page.keyboard.down("Shift");
+  await page.mouse.click(...await target(1));
+  await page.keyboard.up("Shift");
+  await format.getByText("2 bonds", { exact: true }).waitFor();
+
+  await page.mouse.move(...await target(2));
+  await canvas.press("2");
+  await bonds.nth(2).locator("line").nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await orders(), [1, 1, 2]);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await orders(), [1, 1, 1]);
+
+  await chooseArrangement(page, "Group");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  await canvas.press("Escape");
+  await selection.waitFor({ state: "detached" });
+  const middle = await target(1);
+  await page.mouse.click(...middle);
+  await format.getByText("2 bonds", { exact: true }).waitFor();
+  await page.mouse.move(middle[0] + 1, middle[1]);
+  await canvas.press("Enter");
+  const inspector = page.getByRole("dialog", { name: "Edit selected bonds", exact: true });
+  await inspector.getByRole("button", { name: "Cancel", exact: true }).click();
+  await inspector.waitFor({ state: "detached" });
+  await page.mouse.move(...middle);
+  await canvas.press("2");
+  await bonds.nth(1).locator("line").nth(1).waitFor({ state: "attached" });
+  assert.deepEqual(await orders(), [2, 2, 1]);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await orders(), [1, 1, 1]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await orders(), [2, 2, 1]);
+  await page.mouse.move(...await point([900, 425]));
+  await canvas.press("1");
+  await bonds.nth(1).locator("line").nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await orders(), [1, 1, 1]);
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+
+  const save = format => saveChainFixture(page, tools, "grouped-carbonyl-shortcuts", format);
+  const chemicalIdentity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await chemicalIdentity(), "C=O.C=O.CO");
+  for (const type of ["svg", "cdx", "cdxml"]) {
+    const file = await save(type);
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(file);
+    await status.getByText(`Opened ${file.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    assert.deepEqual(await orders(), [2, 2, 1]);
+    await page.mouse.click(...await target(1));
+    await format.getByText("2 bonds", { exact: true }).waitFor();
+  }
+  assert.equal(await chemicalIdentity(), "C=O.C=O.CO");
 });
 
 test("preview changing two selected bonds to carbonyls in a mapped route", async t => {

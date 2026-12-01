@@ -6018,7 +6018,7 @@
           (str "Drag to move the " (annotations/mark-name symbol) " · Delete to remove")))
       (when (and (#{:select :lasso} (:tool state)) (not (:gesture state))
                  (editor/selected-bonds-at? state (:hover state)))
-        "Enter formats selected bonds")
+        "1–3 change selected bond orders · Enter formats")
       (case (:tool state)
     :select (or (bracket-hint state)
                 (when (and (seq (:selection state))
