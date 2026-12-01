@@ -29005,7 +29005,7 @@ test("keep the leading element glyph centred when replacing acetone oxygen or ad
 });
 
 test("a terminal double bond continues the zigzag through its only junction", async t => {
-  const { page, canvas, tool, drag, countBonds } = await drawing(t);
+  const { page, canvas, tool, click, drag, countBonds } = await drawing(t);
   await tool("Chain");
   await drag([300, 265], [410, 265]);
   await countBonds(4);
@@ -29031,6 +29031,7 @@ test("a terminal double bond continues the zigzag through its only junction", as
   await canvas.press("Control+z");
   await secondary.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), singles);
+  await click(240, 200);
   await page.mouse.move(...target);
   await canvas.locator("[data-bond-highlight]").waitFor();
   await canvas.press("2");
@@ -29038,6 +29039,77 @@ test("a terminal double bond continues the zigzag through its only junction", as
   assert.deepEqual(await lineGeometry(canvas), doubled);
   await canvas.press("Escape");
   await screenshot(page, "standalone-terminal-alkene.png");
+});
+
+test("keep both strokes of a tilted isotope-labelled double through editing and save", async t => {
+  const { page, canvas, tools, tool, drag, countBonds } = await drawing(t);
+  await tool("Bond");
+  await drag([300, 265], [273, 238]);
+  await tool("Double bond");
+  await page.keyboard.down("Alt");
+  await drag([300, 265], [334.77, 255.68]);
+  await page.keyboard.up("Alt");
+  await countBonds(2);
+  const bond = canvas.locator("[data-bond]").nth(1);
+  const id = await bond.getAttribute("data-bond");
+  await tool("Select");
+  await page.mouse.move(...await lineEnd(canvas, 1, 2));
+  await canvas.press("t");
+  const editor = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const input = editor.getByRole("textbox", { name: "Atom or label" });
+  await input.fill("18O");
+  await input.press("Enter");
+  const label = canvas.getByText("18O", { exact: true });
+  await label.waitFor();
+  await tool("Select");
+  const strokes = () => lineGeometry(canvas, [id]);
+  const massBaseline = () => label.locator("tspan").first().getAttribute("y").then(Number);
+  const automatic = await strokes();
+  assert.equal(automatic.length, 2);
+  await screenshot(page, "tilted-isotope-double-automatic.png");
+  assert.ok(Math.min(...automatic.map(bondLength)) > 0.65 * Math.max(...automatic.map(bondLength)), JSON.stringify(automatic));
+  const baseline = await massBaseline();
+  const target = () => bond.locator("line").first().evaluate(line => {
+    const x = (line.x1.baseVal.value + line.x2.baseVal.value) / 2;
+    const y = (line.y1.baseVal.value + line.y2.baseVal.value) / 2;
+    const p = new DOMPoint(x, y).matrixTransform(line.getScreenCTM());
+    return [p.x, p.y];
+  });
+  async function checkPlacementShortcuts() {
+    await page.mouse.click(...await target());
+    await selectionAction(page, "Bond formatting").waitFor();
+    await page.mouse.move(500, 450);
+    const baselines = [];
+    for (const key of ["r", "c", "l"]) {
+      await canvas.press(key);
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      await bond.locator("line").nth(1).waitFor({ state: "attached" });
+      assert.equal(await bond.locator("line").count(), 2, key);
+      baselines.push(await massBaseline());
+    }
+    assert.ok(baselines[0] > baselines[1] && baselines[1] > baselines[2], JSON.stringify(baselines));
+    near(baselines[1], (baselines[0] + baselines[2]) / 2, 0.02);
+    near(await massBaseline(), baseline, 0.016);
+  }
+  await checkPlacementShortcuts();
+  await screenshot(page, "tilted-isotope-double.png");
+  const files = [];
+  for (const format of ["cdxml", "cdx", "svg"]) {
+    files.push(await saveChainFixture(page, tools, "tilted-isotope-double", format));
+  }
+  const file = tools.getByLabel("File", { exact: true });
+  for (const saved of files) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(saved);
+    await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+    await label.waitFor();
+    await bond.locator("line").nth(1).waitFor({ state: "attached" });
+    near(await massBaseline(), baseline, 0.016);
+    const lengths = (await lineGeometry(canvas)).slice(-2).map(bondLength);
+    const expected = automatic.map(bondLength);
+    lengths.forEach((length, index) => near(length, expected[index], 0.035));
+    if (saved.name.endsWith(".cdx")) await checkPlacementShortcuts();
+  }
 });
 
 test("drag a terminal ethyl with Chain using the same junction as Bond", async t => {

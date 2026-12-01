@@ -350,10 +350,13 @@
         changed (reduce #(change-bond-shape %1 %2 properties) document ids)
         valences (reduce (fn [updates id]
                            (let [before (get-in document [:bonds id])
-                                 after (get-in changed [:bonds id])]
+                                 after (get-in changed [:bonds id])
+                                 shape [:order :double-side :display :display2]
+                                 shape-changed? (not= (select-keys before shape) (select-keys after shape))]
                              (reduce (fn [updates atom]
                                        (let [delta (- (m/bond-valence after atom) (m/bond-valence before atom))]
                                          (cond-> (update-in updates [atom :delta] (fnil + 0) delta)
+                                           shape-changed? (assoc-in [atom :shape-changed?] true)
                                            (and (pos? delta) (not (m/dative-bond? after)))
                                            (assoc-in [atom :covalent?] true))))
                                      updates (m/ends before))))
@@ -366,7 +369,8 @@
                                 :else doc))
                             changed valences)
         adjusted (drawing/reflow-imported-labels document adjusted
-                                               (keep (fn [[id {:keys [delta]}]] (when-not (zero? delta) id)) valences))
+                                               (keep (fn [[id {:keys [delta shape-changed?]}]]
+                                                       (when (or shape-changed? (not (zero? delta))) id)) valences))
         planar (into #{} (mapcat (fn [id]
                                    (when (and (= 1 (get-in document [:bonds id :order] 1))
                                               (> (get-in changed [:bonds id :order] 1) 1))

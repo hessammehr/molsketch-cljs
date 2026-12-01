@@ -21,6 +21,7 @@
             [molsketch-cljs.polygon-clip :as polygon]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.shapes :as shapes]
+            [molsketch-cljs.typography :as typography]
             [molsketch-cljs.util :as v]
             ["fs" :as fs]))
 
@@ -1096,6 +1097,28 @@
     (doseq [[line reverse-line] (map vector [axial inset] (rendered-lines reversed id))]
       (is (< (endpoint-error line reverse-line) 1e-8))
       (is (< (endpoint-error line (:ends (closest-stroke native line))) 0.01)))))
+
+(deftest tilted-terminal-double-strokes-clear-their-isotope-label
+  (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/tilted-terminal-doubles.cdxml" "utf8"))
+        sheet "test/fixtures/native/tilted-terminal-doubles.svg"
+        native (native-bond-strokes sheet)
+        svg (xml/parse (fs/readFileSync sheet "utf8"))
+        texts (array-seq (.getElementsByTagName svg "text"))
+        path (.item (.getElementsByTagName svg "path") 0)
+        [tx ty] (take-last 2 (path-numbers (.getAttribute path "transform")))]
+    (doseq [[bond-id label-id glyph-index] [[14 12 0] [24 22 2] [34 32 4] [64 62 10]]]
+      (let [strokes (rendered-lines document bond-id)
+            label (drawing/label-layout document label-id)
+            [px py] (take-last 2 (path-numbers (.getAttribute (nth texts glyph-index) "transform")))
+            expected-label [(+ px (- tx)) (+ py (- ty))]
+            [x y] (:pos label)
+            script-y (- y (/ (typography/cap-height (:style label) {:text "H"}) 2))
+            ;; ChemDraw enforces a minimum gap on the short control.
+            tolerance (if (= 24 bond-id) 0.06 0.016)
+            errors (mapv #(endpoint-error % (:ends (closest-stroke native %))) strokes)]
+        (is (= 2 (count strokes)) (str bond-id))
+        (is (< (v/distance expected-label [x script-y]) tolerance) (str bond-id))
+        (is (every? #(< % 0.36) errors) (str bond-id " " errors))))))
 
 (deftest native-straight-alkenes-show-the-same-axial-strokes
   (let [document (cdxml/read (fs/readFileSync "test/fixtures/transfer/straight-backbone-doubles.cdxml" "utf8"))

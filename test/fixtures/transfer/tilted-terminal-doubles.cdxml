@@ -1,0 +1,86 @@
+<?xml version="1.0"?>
+<!DOCTYPE CDXML SYSTEM "http://www.cambridgesoft.com/xml/cdxml.dtd">
+<CDXML BondLength="14.4" BondSpacing="18" LineWidth="0.907" MarginWidth="1.6" LabelFont="3" LabelSize="10">
+  <fonttable id="0">
+    <font id="3" charset="iso-8859-1" name="Helvetica" />
+  </fonttable>
+  <page id="1" BoundingBox="0 0 580 790">
+    <fragment id="10">
+      <n id="11" p="73.00000 66.00000" />
+      <n id="12" p="86.90933 62.27301" Element="8" Isotope="18" />
+      <n id="13" p="63.13269 56.22062" />
+      <b id="14" B="11" E="12" Order="2" />
+      <b id="15" B="11" E="13" />
+    </fragment>
+    <fragment id="20">
+      <n id="21" p="160.00000 66.00000" />
+      <n id="22" p="171.59111 62.89417" Element="8" Isotope="18" />
+      <n id="23" p="150.13269 56.22062" />
+      <b id="24" B="21" E="22" Order="2" />
+      <b id="25" B="21" E="23" />
+    </fragment>
+    <fragment id="30">
+      <n id="31" p="247.00000 66.00000" />
+      <n id="32" p="260.90933 62.27301" Element="7" Isotope="15" />
+      <n id="33" p="237.13269 56.22062" />
+      <b id="34" B="31" E="32" Order="2" />
+      <b id="35" B="31" E="33" />
+    </fragment>
+    <fragment id="40">
+      <n id="41" p="73.00000 137.00000" />
+      <n id="42" p="86.90933 133.27301" Element="8" Isotope="18" />
+      <n id="43" p="63.13269 127.22062" />
+      <b id="44" B="41" E="42" Order="2" DoublePosition="Left" />
+      <b id="45" B="41" E="43" />
+    </fragment>
+    <fragment id="50">
+      <n id="51" p="160.00000 137.00000" />
+      <n id="52" p="173.90933 133.27301" Element="8" Isotope="18" />
+      <n id="53" p="150.13269 127.22062" />
+      <b id="54" B="51" E="52" Order="2" DoublePosition="Center" />
+      <b id="55" B="51" E="53" />
+    </fragment>
+    <fragment id="60">
+      <n id="61" p="247.00000 137.00000" />
+      <n id="62" p="260.90933 133.27301" Element="8" Isotope="18" />
+      <n id="63" p="237.13269 127.22062" />
+      <b id="64" B="61" E="62" Order="2" DoublePosition="Right" />
+      <b id="65" B="61" E="63" />
+    </fragment>
+    <fragment id="70">
+      <n id="71" p="73.00000 208.00000" />
+      <n id="72" p="86.90933 204.27301" Element="7" Isotope="15" />
+      <n id="73" p="63.13269 198.22062" />
+      <b id="74" B="71" E="72" Order="2" DoublePosition="Center" />
+      <b id="75" B="71" E="73" />
+    </fragment>
+    <fragment id="80">
+      <n id="81" p="160.00000 208.00000" />
+      <n id="82" p="174.40000 208.00000" Element="8" Isotope="18" />
+      <n id="83" p="153.00000 196.00000" />
+      <b id="84" B="81" E="82" Order="2" />
+      <b id="85" B="81" E="83" />
+    </fragment>
+    <fragment id="90">
+      <n id="91" p="247.00000 208.00000" />
+      <n id="92" p="247.00000 193.60000" Element="8" Isotope="18" />
+      <n id="93" p="235.00000 215.00000" />
+      <b id="94" B="91" E="92" Order="2" />
+      <b id="95" B="91" E="93" />
+    </fragment>
+    <fragment id="100">
+      <n id="101" p="73.00000 279.00000" />
+      <n id="102" p="86.90933 275.27301" Element="8" />
+      <n id="103" p="63.13269 269.22062" />
+      <b id="104" B="101" E="102" Order="2" />
+      <b id="105" B="101" E="103" />
+    </fragment>
+    <fragment id="110">
+      <n id="111" p="160.00000 279.00000" />
+      <n id="112" p="173.90933 275.27301" Element="7" />
+      <n id="113" p="150.13269 269.22062" />
+      <b id="114" B="111" E="112" Order="2" />
+      <b id="115" B="111" E="113" />
+    </fragment>
+  </page>
+</CDXML>

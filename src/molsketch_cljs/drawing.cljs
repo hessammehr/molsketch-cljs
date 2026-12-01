@@ -211,6 +211,8 @@
               (atoms/simple-label? node)
               (= previous (or (:hydrogen-count (atoms/parse-label label)) 0))))))
 
+(declare label-layout)
+
 (defn reflow-imported-labels [before after ids]
   (reduce (fn [document id]
             (let [node (get-in document [:nodes id])]
@@ -218,8 +220,11 @@
                 (stale-implicit-formula? before after id node)
                 (m/edit-atom document id (atoms/update-node node {:label nil}))
 
-                (and (#{:start :end} (get-in before [:nodes id :label-anchor]))
-                     (not= (automatic-label-alignment before id) (automatic-label-alignment after id)))
+                (or (and (#{:start :end} (get-in before [:nodes id :label-anchor]))
+                         (not= (automatic-label-alignment before id) (automatic-label-alignment after id)))
+                    (and (:label-pos node)
+                         (:terminal-double-aligned? (label-layout before id))
+                         (not (:terminal-double-aligned? (label-layout after id)))))
                 (update-in document [:nodes id] dissoc :label-pos :label-box :label-anchor :label-reverse? :label-alignment)
 
                 :else document))) after ids))
@@ -263,13 +268,41 @@
                          (< (abs (- (second cached) baseline)) 0.016))))
         [(+ x (* (if right? -1 1) side-bearing)) baseline]))))
 
-(declare double-side)
+(declare double-side bond-separation)
 
 (defn- symmetric-multiple-strokes? [document id]
   (some (fn [bond]
           (or (= 3 (:order bond))
               (and (m/positionable-double? bond) (zero? (double-side document bond)))))
         (m/incident-bonds document id)))
+
+(defn- terminal-double [document id]
+  (let [[bond & others] (m/incident-bonds document id)]
+    (when (and (nil? others) (m/positionable-double? bond) (not (:hidden? bond))
+               (#{:solid :bold :dash} (:display bond :solid)))
+      bond)))
+
+(defn- terminal-double-label-shift [document bond]
+  (when bond
+    (let [offset (* 0.5 (double-side document bond) (bond-separation document bond))]
+      (when-not (zero? offset)
+        (let [[a b] (m/ends bond)
+              axis (v/displacement (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos]))]
+          ;; Place the label on the midpoint of the two strokes.
+          (v/scale (arrows/normal (v/normalize axis 1)) offset))))))
+
+(defn- saved-terminal-label? [node style layout anchor position scripted?]
+  (let [{cached :label-pos box :label-box} node
+        authored (if scripted?
+                   (inline-script-position (dissoc node :label-pos) style layout anchor position)
+                   position)
+        top (get-in layout [:box 0 1])]
+    ;; Match the saved ink as well as the origin to preserve deliberate
+    ;; placement. Native scripted formulas can store a height-based origin.
+    (or (and box (< (v/distance cached authored) 0.016)
+             (every? #(< % 0.016) (map v/distance box (typography/placed-bounds layout anchor authored))))
+        (and scripted? top
+             (< (v/distance cached [(first position) (- (second (:pos node)) (/ top 2))]) 0.016)))))
 
 (defn- layout-label [document id canonical-runs]
   (let [node (get-in document [:nodes id])
@@ -357,20 +390,36 @@
                             (> (- (get-in layout [:box 0 1] 0)) (:ascent attachment))
                             (not (:abbreviation node))
                             (or (:isotope node) (not (zero? (:charge node 0))) (= 2 (:radical node))))
+        terminal (when (and (seq canonical-runs) (atoms/simple-label? node)
+                            (not-any? node [:abbreviation :mol-alias :element-list]))
+                   (terminal-double document id))
+        shift (when (and terminal (not exact-attachment?)
+                         (#{:left :right} alignment) (= anchor (if right? "end" "start"))
+                         (or (not-any? node [:label-alignment :label-reverse? :label-anchor])
+                             (= alignment (automatic-label-alignment document id))))
+                (terminal-double-label-shift document terminal))
+        shifted-pos (when shift (v/translate default-pos shift))
+        shifted-node (when shift (update node :pos v/translate shift))
+        attachment-shift (when (and shift (or (nil? cached)
+                                              (saved-terminal-label? shifted-node s layout anchor shifted-pos inline-script?)))
+                           shift)
+        label-node (if attachment-shift shifted-node node)
+        default-pos (if attachment-shift shifted-pos default-pos)
         native-stack? (and stacked cached (automatic-stack-cache? node stacked alignment default-pos))
         native-pos (cond native-stack? [(first cached) (second default-pos)]
-                         inline-script? (inline-script-position node s layout anchor default-pos)
+                         inline-script? (inline-script-position label-node s layout anchor default-pos)
                          :else (or cached default-pos))
         ink-pos (when (and (not exact-attachment?) (#{:left :right} alignment) (= anchor (if right? "end" "start"))
                            (= 1 (count (:line-widths layout)))
-                           (not-any? node [:abbreviation :mol-alias :element-list :label-alignment]))
-                  (automatic-label-ink-position node s attachment right? default-pos native-pos))
+                           (or attachment-shift (not-any? node [:abbreviation :mol-alias :element-list :label-alignment])))
+                  (automatic-label-ink-position label-node s attachment right? default-pos native-pos))
         pos (or ink-pos native-pos)
         ink (typography/placed-bounds layout anchor pos)
         native-box (or (:label-box node)
                        (if ink-pos (typography/placed-bounds layout anchor native-pos) ink)
                        [[x y] [x y]])]
-    {:runs runs :pos pos :anchor anchor :alignment alignment :style s
+    {:runs runs :pos pos :anchor anchor :alignment alignment :style s :attachment-shift attachment-shift
+     :terminal-double-aligned? (and terminal (or attachment-shift exact-attachment?))
      ;; Native formula boxes can include extra leading above their scripts.
      :box (if (or ink-pos stacked measured-scripts?) (or ink native-box) native-box)
      :native-pos native-pos :native-box native-box}))
@@ -545,30 +594,35 @@
       (max trim (typography/stroke-label-clearance style entity runs pos origin angle 0 (or width 0)))
       trim)))
 
-(defn- clipped-label [document id origin toward width margin]
-  (let [[dx dy :as axis] (v/displacement origin toward)
+(defn- clipped-label [document id toward width margin between-strokes?]
+  (let [origin (get-in document [:nodes id :pos])
+        [dx dy :as axis] (v/displacement origin toward)
         length (v/len axis)]
-    (if (zero? length) origin
-      (let [clearance (label-trim (label-layout document id) origin (js/Math.atan2 dy dx)
-                                  width margin typography/label-clearance)]
+    (if (or (zero? length) (empty? (atom-runs document id))) origin
+      (let [{:keys [attachment-shift] :as layout} (label-layout document id)
+            reference (if (and between-strokes? attachment-shift) (v/translate origin attachment-shift) origin)
+            clearance (label-trim layout reference (js/Math.atan2 dy dx) width margin typography/label-clearance)]
         (v/translate origin (v/scale axis (/ clearance length)))))))
 
 (defn clip-label
   ([document id toward] (clip-label document id toward (:line-width (style document {}))))
   ([document id toward width] (clip-label document id toward width nil))
   ([document id toward width margin]
-   (let [origin (get-in document [:nodes id :pos])]
-     (if (seq (atom-runs document id))
-       (clipped-label document id origin toward width margin)
-       origin))))
+   (clipped-label document id toward width margin false)))
 
 (defn- clear-shifted-label [document id origin toward endpoint width margin]
   ;; Keep the common trim plane unless the shifted stroke needs extra room.
   (if (seq (atom-runs document id))
-    (let [[dx dy :as direction] (v/displacement origin toward)
+    (let [{:keys [attachment-shift style anchor runs pos] :as layout} (label-layout document id)
+          [dx dy :as direction] (v/displacement origin toward)
           axis (v/normalize direction 1)
-          required (label-trim (label-layout document id) origin (js/Math.atan2 dy dx)
-                               width margin typography/stroke-label-clearance)]
+          angle (js/Math.atan2 dy dx)
+          required (if attachment-shift
+                     ;; The trim plane already supplies the margin measured
+                     ;; between the strokes. Check each stroke against the
+                     ;; displayed ink, without adding a second margin there.
+                     (typography/stroke-label-clearance style {:text-anchor anchor} runs pos origin angle 0 width)
+                     (label-trim layout origin angle width margin typography/stroke-label-clearance))]
       (if (> required (+ (v/inner-product axis (v/displacement origin endpoint)) 1e-8))
         (v/translate origin (v/scale axis required))
         endpoint))
@@ -579,8 +633,8 @@
 (defn- clipped-axis [document a b width margin]
   (let [from (get-in document [:nodes a :pos])
         to (get-in document [:nodes b :pos])
-        p (clip-label document a to width margin)
-        q (clip-label document b from width margin)]
+        p (clipped-label document a to width margin true)
+        q (clipped-label document b from width margin true)]
     (when (pos? (v/inner-product (v/displacement from to) (v/displacement p q)))
       [p q])))
 
@@ -1521,6 +1575,7 @@
          :else
          (let [spacing (bond-separation document b)
                side (if (#{1.5 2} order) (double-side document b) 0)
+               offset-double? (and (= 2 order) (not (zero? side)))
                centred? (and (= order 2) (zero? side) (= display :solid))
                connectors #{:solid :bold :wedge :wedge-end}
                start-joins (when centred? (axial-joins document a z connectors))
@@ -1543,15 +1598,18 @@
                                               :else [0 0])
                     from (shift (v/translate p (v/scale direction start-inset)) offset)
                     to (shift (v/translate q (v/scale direction (- end-inset))) offset)
-                    [from to] (if (zero? offset) [from to]
-                                (let [start (shift pa offset) end (shift pz offset)]
-                                  [(clear-shifted-label document a start end from stroke-width margin)
-                                   (clear-shifted-label document z end start to stroke-width margin)]))]
+                    start (shift pa offset) end (shift pz offset)
+                    from (if (or (not (zero? offset)) (and offset-double? (:attachment-shift (label-layout document a))))
+                           (clear-shifted-label document a start end from stroke-width margin)
+                           from)
+                    to (if (or (not (zero? offset)) (and offset-double? (:attachment-shift (label-layout document z))))
+                         (clear-shifted-label document z end start to stroke-width margin)
+                         to)]
                 (when (pos? (v/inner-product direction (v/displacement from to)))
                   (let [ink (cond-> (assoc attrs :stroke-width stroke-width)
                               (or (= stroke :dash) (and (= order 1.5) (pos? i)))
                               (assoc :stroke-dasharray (str width " " (* width 2))))
-                        shape (if (and (or (#{1.5 3} order) (and (= order 2) (not (zero? side))))
+                        shape (if (and (or (#{1.5 3} order) offset-double?)
                                        (= i (if (= order 3) 1 0)) (#{:solid :bold} stroke))
                                 (axial-stroke document a z from to normal ink)
                                 (line from to ink))]
