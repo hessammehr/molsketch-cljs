@@ -42,6 +42,8 @@ An SVG exported from draw.io with **Include a copy of my diagram** also reopens 
 
 In Word for Mac, use **Insert → Pictures → Picture from File** with the saved SVG. Word stores it as an embedded, scalable graphic.
 
+For PowerPoint and DeckCraft, use **File → Copy → Picture**, or **File → Copy selection → Picture** to copy just the selected artwork. Wait for **Picture copied**, then paste onto a slide with **⌘V**. Both apps use the high-resolution transparent PNG from the clipboard. To keep vectors in the deck, insert the saved SVG using **Insert → Picture from File**.
+
 For WordCraft, choose **File → Save → EMF**, then **Insert → Pictures** in WordCraft. EMF stores vector strokes, fills and text alongside embedded images. Keep the molsketch drawing or CDXML for chemical editing.
 
 ## EMF graphics

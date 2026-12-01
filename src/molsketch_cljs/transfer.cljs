@@ -17,6 +17,7 @@
             [molsketch-cljs.reaction-smiles :as reaction-smiles]
             [molsketch-cljs.raster-artwork :as raster-artwork]
             [molsketch-cljs.raster-ink :as raster-ink]
+            [molsketch-cljs.raster-pixels :as raster-pixels]
             [molsketch-cljs.chemistry :as chemistry]))
 
 (defn export-title [opened fallback selection?]
@@ -515,3 +516,37 @@
                    (assoc result :warnings
                           (concat (analysis/warnings document) (drawing/artwork-warnings document) warnings))))))
     (js/Promise.reject (js/Error. "Clipboard access is unavailable. Use Save SVG."))))
+
+(defn copy-picture [document]
+  (let [clipboard (.-clipboard js/navigator)]
+    (cond
+      (empty? (m/all-items document))
+      (js/Promise.reject (js/Error. "Draw or select artwork first."))
+
+      (not (and (exists? js/ClipboardItem) clipboard (.-write clipboard)))
+      (js/Promise.reject (js/Error. "Picture clipboard access is unavailable. Use Save SVG."))
+
+      :else
+      (let [prepared (analysis/await-pending document)
+            export (.then prepared
+                         (fn [document]
+                           (let [frame (drawing/export-frame document)]
+                             (.then (js/Promise.resolve (svg/prepare-drawing document frame))
+                                    #(assoc % :frame frame)))))
+            png (.then export (fn [{:keys [source frame]}] (raster-pixels/svg-png-blob source frame)))
+            write (fn [svg?]
+                    ;; PowerPoint prefers plain text to an image if the item contains both.
+                    (let [data #js {"image/png" png}]
+                      (when svg?
+                        (aset data "image/svg+xml"
+                              (.then export #(js/Blob. #js [(:source %)] #js {:type "image/svg+xml"}))))
+                      (.write clipboard #js [(js/ClipboardItem. data)])))
+            write-result (if (and (.-supports js/ClipboardItem) (.supports js/ClipboardItem "image/svg+xml"))
+                           (try
+                             (.catch (write true) (fn [_] (write false)))
+                             (catch :default _ (write false)))
+                           (write false))]
+        (-> (js/Promise.all #js [write-result png export prepared])
+            (.then (fn [[_ _ {:keys [warnings]} document]]
+                     {:message "Picture copied"
+                      :warnings (concat (analysis/warnings document) (drawing/artwork-warnings document) warnings)})))))))

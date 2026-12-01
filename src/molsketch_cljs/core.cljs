@@ -336,11 +336,12 @@
            #(finish-file-open! session request % nil)
            #(finish-file-open! session request nil %))))
 
-(defn- begin-transfer! [{:keys [app-state]}]
+(defn- begin-transfer! [{:keys [app-state]} & [message]]
   (let [request (js-obj)]
-    (swap! app-state #(-> %
-                         (assoc :transfer-request request)
-                         (dissoc :transfer-details :chemistry-issue :chemistry-check)))
+    (swap! app-state #(cond-> (-> %
+                                  (assoc :transfer-request request)
+                                  (dissoc :transfer-details :chemistry-issue :chemistry-check))
+                        message (assoc :message message)))
     request))
 
 (defn- finish-transfer! [{:keys [app-state]} request label heading result separator]
@@ -379,14 +380,15 @@
 (defn copy! [{:keys [app-state] :as session} format selection?]
   (let [[copy action] (case format
                         :svg [transfer/copy-svg "copy"]
+                        :picture [transfer/copy-picture "copy picture"]
                         :cdxml [transfer/copy-chemdraw "copy for ChemDraw"]
                         :drawio [transfer/copy-drawio "copy for draw.io"]
                         :smiles [transfer/copy-smiles "copy SMILES"])
         base (current session)
-        label (transfer-format-names format)
+        label (if (= :picture format) "picture" (transfer-format-names format))
         scoped? (and selection? (seq (:selection @app-state)))
         heading (str (if scoped? "Copied selection as " "Copied ") label)
-        request (begin-transfer! session)
+        request (begin-transfer! session (when (= :picture format) "Copying picture…"))
         failed! #(transfer-failed! session base (str "Could not " action ": ") % request)]
     (try
       (let [document (cond
@@ -4480,7 +4482,7 @@
 
 (defn- copy-submenu [session selection? artwork-note]
   [file-submenu (if selection? "Copy selection" "Copy")
-   (for [[format label] [[:svg "Vector artwork"] [:cdxml "ChemDraw"] [:drawio "draw.io"] [:smiles "SMILES"]]]
+   (for [[format label] [[:svg "Vector artwork"] [:picture "Picture"] [:cdxml "ChemDraw"] [:drawio "draw.io"] [:smiles "SMILES"]]]
      ^{:key format}
      [menu-action session label #(copy! session format selection?)
       {:note (when (= format :cdxml) artwork-note)}])])

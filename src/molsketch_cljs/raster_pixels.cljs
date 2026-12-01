@@ -14,19 +14,18 @@
       (.drawImage context image 0 0 width height)
       canvas)))
 
-(defn- decode-browser [bytes mime width height]
-  (let [blob (js/Blob. #js [bytes] #js {:type mime})]
-    (if (and (not= mime "image/svg+xml") (exists? js/createImageBitmap))
-      (-> (js/createImageBitmap blob #js {:resizeWidth width :resizeHeight height :resizeQuality "high"})
-          (.then (fn [^js image]
-                   (try (image-on-canvas image width height)
-                        (finally (.close image))))))
-      (let [url (.createObjectURL js/URL blob)
-            image (js/Image.)]
-        (set! (.-src image) url)
-        (-> (.decode image)
-            (.then #(image-on-canvas image width height))
-            (.finally #(.revokeObjectURL js/URL url)))))))
+(defn- decode-browser [^js blob width height]
+  (if (and (not= (.-type blob) "image/svg+xml") (exists? js/createImageBitmap))
+    (-> (js/createImageBitmap blob #js {:resizeWidth width :resizeHeight height :resizeQuality "high"})
+        (.then (fn [^js image]
+                 (try (image-on-canvas image width height)
+                      (finally (.close image))))))
+    (let [url (.createObjectURL js/URL blob)
+          image (js/Image.)]
+      (set! (.-src image) url)
+      (-> (.decode image)
+          (.then #(image-on-canvas image width height))
+          (.finally #(.revokeObjectURL js/URL url))))))
 
 (defn- read-pixels [source size-fn from-canvas encoding]
   (-> (js/Promise.resolve nil)
@@ -35,7 +34,8 @@
                                                      (throw (ex-info "Missing embedded raster data" {})))
                      [w h :as size] (size-fn pixels)
                      content (if (or BROWSER_ONLY (exists? js/document))
-                               (-> (decode-browser bytes mime w h) (.then from-canvas))
+                               (-> (decode-browser (js/Blob. #js [bytes] #js {:type mime}) w h)
+                                   (.then from-canvas))
                                ((js/require "../scripts/image-pixels.cjs") bytes mime w h encoding))]
                  (.then content #(hash-map :content % :size size :reduced? (not= size pixels))))))))
 
@@ -49,9 +49,19 @@
                  (when (= (.-length pixels) (* 4 w h))
                    {:width w :height h :rgba pixels :reduced? reduced?}))))))
 
-(defn- canvas-png [^js canvas]
-  (-> (js/Promise. (fn [resolve reject]
-                     (.toBlob canvas #(if % (resolve %) (reject (js/Error. "Could not encode PNG"))) "image/png")))
+(defn- encode-png [^js canvas]
+  (js/Promise. (fn [resolve reject]
+                 (.toBlob canvas #(if % (resolve %) (reject (js/Error. "Could not encode PNG"))) "image/png"))))
+
+(defn svg-png-blob [source {:keys [width height]}]
+  (let [scale (min 4 (/ 4096 (max width height)))
+        pixels #(max 1 (js/Math.ceil (* scale %)))]
+    (-> (decode-browser (js/Blob. #js [source] #js {:type "image/svg+xml"})
+                        (pixels width) (pixels height))
+        (.then encode-png))))
+
+(defn- canvas-png [canvas]
+  (-> (encode-png canvas)
       (.then (fn [^js blob] (.arrayBuffer blob)))
       (.then #(js/Uint8Array. %))))
 

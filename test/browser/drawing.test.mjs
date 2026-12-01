@@ -23573,7 +23573,7 @@ test("File groups clipboard and export commands in keyboard-accessible submenus"
   const [parentBounds, copyBounds] = await Promise.all([panel.boundingBox(), vector.boundingBox()]);
   assert.ok(copyBounds.x >= parentBounds.x + parentBounds.width, "The submenu opens beside File in a wide pane");
   assert.deepEqual(await tools.locator(".file-submenu[open] .file-submenu-actions button").allTextContents(),
-    ["Vector artwork", "ChemDraw", "draw.io", "SMILES"]);
+    ["Vector artwork", "Picture", "ChemDraw", "draw.io", "SMILES"]);
   await screenshot(page, "file-copy-submenu.png");
   await vector.press("Escape");
   await vector.waitFor({ state: "hidden" });
@@ -37101,6 +37101,60 @@ test("place each clipboard item once and keep native chemistry ahead of its own 
   assert.equal(await canvas.locator("[data-svg-artwork]").count(), 2);
   await canvas.press("ControlOrMeta+z");
   await countBonds(17);
+});
+
+test("copy a drawing or selection as a picture without a text clipboard representation", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const engine = browser.browserType().name();
+  await page.context().grantPermissions(engine === "webkit" ? ["clipboard-read"] : ["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => {
+    const write = navigator.clipboard.write.bind(navigator.clipboard);
+    navigator.clipboard.write = items => {
+      const [item] = items;
+      window.copiedPicture = item.getType("image/png").then(async blob => {
+        const url = URL.createObjectURL(blob);
+        try {
+          const image = new Image();
+          image.src = url;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(image, 0, 0);
+          const alpha = ctx.getImageData(0, 0, image.width, image.height).data;
+          return { width: image.width, height: image.height, types: item.types,
+            clear: alpha[3] === 0, painted: alpha.some((value, index) => index % 4 === 3 && value === 255) };
+        } finally {
+          URL.revokeObjectURL(url);
+        }
+      });
+      return write(items);
+    };
+  });
+  await tool("Benzene");
+  await click(240, 210);
+  await click(610, 210);
+  await countBonds(12);
+  const file = tools.getByLabel("File", { exact: true });
+  const copyPicture = async scope => {
+    await file.click();
+    await tools.getByLabel(scope, { exact: true }).hover();
+    await tools.getByRole("button", { name: "Picture", exact: true }).click();
+    await page.getByRole("status").getByText("Picture copied", { exact: true }).waitFor();
+    const picture = await page.evaluate(() => window.copiedPicture);
+    assert.ok(picture.types.includes("image/png"));
+    assert.ok(picture.types.every(type => type.startsWith("image/")));
+    assert.ok(picture.clear && picture.painted);
+    return picture;
+  };
+  const whole = await copyPicture("Copy");
+  await tool("Select");
+  await click(240, 210);
+  const selection = await copyPicture("Copy selection");
+  assert.ok(whole.width > 2 * selection.width);
+  assert.equal(whole.height, selection.height);
+  await countBonds(12);
 });
 
 test("copy and place selected SVG when the clipboard only exposes text", async t => {
