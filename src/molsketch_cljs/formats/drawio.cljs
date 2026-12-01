@@ -141,6 +141,9 @@
 (defn- opacity [fields key]
   (/ (min 100 (max 0 (style-number fields key 100))) 100))
 
+(defn- visible-label? [fields label]
+  (and (not (str/blank? label)) (not= "1" (fields "noLabel")) (pos? (opacity fields "textOpacity"))))
+
 (defn- stroke [fields]
   (let [width (max 0 (style-number fields "strokeWidth" 1))
         dash (str/split (str/trim (fields "dashPattern" "3 3")) #"\s+")]
@@ -183,7 +186,7 @@
 (defn- native-vertex [cells {:keys [style label] :as cell} fields]
   (let [named (remove #(or (str/blank? %) (str/includes? % "=")) (str/split (or style "") #";"))
         shape (fields "shape" (or (last named) "rectangle"))
-        show-label? (and label (not= "1" (fields "noLabel")))]
+        show-label? (visible-label? fields label)]
     (when (and (#{"rectangle" "ellipse" "text"} shape)
                (every? #{"rectangle" "ellipse" "text"} named)
                (not-any? #(= "1" (fields %)) ["shadow" "sketch" "glass" "multiple"])
@@ -277,6 +280,12 @@
 (defn- read-native-cell [cells {:keys [edge? style] :as cell}]
   (let [fields (style-fields style)]
     (if edge? (native-connector cells cell fields) (native-vertex cells cell fields))))
+
+(defn- transparent-image-label [cells cell fields]
+  ;; draw.io paints an image's label separately from its image opacity.
+  (native-vertex cells (dissoc cell :style)
+                 (assoc (dissoc fields "image") "shape" "text" "opacity" "100"
+                        "fillColor" "none" "strokeColor" "none")))
 
 (def ^:private style-dimensions
   (into [:bond-length :line-width :bold-width :bond-spacing-abs :margin :hash-spacing :font-size :line-spacing]
@@ -380,16 +389,27 @@
                            [(filter (comp visible :id) entries)]
                            (let [by-visibility (group-by (partial visible-cell? cells) entries)]
                              [(by-visibility true) (by-visibility false)]))
-          {:keys [items skipped]}
+          {:keys [items skipped transparent?]}
           (reduce (fn [page {:keys [id vertex? style label] :as cell}]
-                    (if-let [image (when vertex? (read-image cell (get visible id)))]
-                      (cond-> (update page :items conj (assoc (orient-image image (cell-frame cells cell) style) :id id))
-                        label (update :skipped inc))
-                      (if (diagram-item? cell)
+                    (let [fields (when (and vertex? (not visible) (str/includes? (or style "") "opacity="))
+                                   (style-fields style))
+                          transparent? (and fields (zero? (opacity fields "opacity")) (image-source style))
+                          image (when (and vertex? (not transparent?)) (read-image cell (get visible id)))]
+                      (cond
+                        transparent?
+                        (let [label? (visible-label? fields label)
+                              art (when label? (transparent-image-label cells cell fields))]
+                          (cond-> (assoc page :transparent? true)
+                            art (update :items conj art)
+                            (and label? (nil? art)) (update :skipped inc)))
+                        image
+                        (cond-> (update page :items conj (assoc (orient-image image (cell-frame cells cell) style) :id id))
+                          label (update :skipped inc))
+                        (diagram-item? cell)
                         (if-let [art (when-not visible (read-native-cell cells cell))]
                           (cond-> (update page :items conj art) (:partial? art) (update :skipped inc))
                           (update page :skipped inc))
-                        page)))
+                        :else page)))
                   {:items [] :skipped 0} shown)
           images (remove :native? items)
           artwork? (boolean (some :native? items))
@@ -399,7 +419,7 @@
                    missing-positions? (arrange-in-row (map :document items))
                    (or artwork? (some :raster? images)) (place-diagram-cells items)
                    :else (place-on-page images))
-       :skipped skipped :omitted? (some diagram-item? hidden) :artwork? artwork?
+       :skipped skipped :omitted? (some diagram-item? hidden) :artwork? artwork? :transparent? transparent?
        :proportional? (some :proportional? images)
        :unmirrored? (some :unmirrored? images) :missing-size? (some :missing-size? images)
        :missing-positions? missing-positions?
@@ -431,6 +451,7 @@
                                  (some :artwork? results) (conj "Preserved draw.io artwork")
                                  (pos? skipped) (conj (str "Skipped " skipped " diagram item" (when (> skipped 1) "s")))
                                  (some :omitted? results) (conj "Omitted hidden or collapsed diagram items")
+                                 (some :transparent? results) (conj "Omitted fully transparent images")
                                  (some :proportional? results) (conj "Kept editable chemistry proportional in stretched cells")
                                  (some :unmirrored? results) (conj "Kept the original handedness of mirrored chemistry")
                                  (some :missing-size? results) (conj "Kept the original size of cells with unusable dimensions")
@@ -446,13 +467,17 @@
 (defn- svg-href [node]
   (or (attribute node "href") (attribute node "xlink:href")))
 
+(defn- transparent-svg-node? [node]
+  (when-let [value (attribute node "opacity")]
+    (<= (js/Number (str/replace (str/trim value) #"%$" "")) 0)))
+
 (defn- rendered-parts [element]
   (let [symbols (into {} (for [symbol (array-seq (.getElementsByTagName element "symbol"))
                                :let [[image & others] (filter #(= 1 (.-nodeType %)) (array-seq (.-childNodes symbol)))]
                                :when (and (= "image" (some-> image .-localName)) (empty? others))]
                            [(str "#" (attribute symbol "id")) {:symbol symbol :image image}]))]
     (letfn [(painted [node parent-id matrix]
-              (when (= 1 (.-nodeType node))
+              (when (and (= 1 (.-nodeType node)) (not (transparent-svg-node? node)))
                 (let [id (or (attribute node "data-cell-id") parent-id)
                       tag (.-localName node)
                       matrix (geometry/multiply matrix (geometry/transform (attribute node "transform")))]
@@ -461,9 +486,10 @@
                     (#{"svg" "g" "a"} tag) (mapcat #(painted % id matrix) (array-seq (.-childNodes node)))
                     ;; Desktop places its non-SVG text compatibility banner outside the cell tree.
                     (and (= "switch" tag) (nil? id) (identical? element (.-parentNode node))) nil
-                    :else (let [{:keys [image] :as reference} (when (= "use" tag) (symbols (svg-href node)))]
-                            [(merge reference {:id id :node node :matrix matrix
-                                               :source (svg-href (if (= "image" tag) node image))})])))))]
+                    :else (let [{:keys [image symbol] :as reference} (when (= "use" tag) (symbols (svg-href node)))]
+                            (when-not (or (transparent-svg-node? symbol) (transparent-svg-node? image))
+                              [(merge reference {:id id :node node :matrix matrix
+                                                 :source (svg-href (if (= "image" tag) node image))})]))))))]
       (vec (painted element nil geometry/identity-matrix)))))
 
 (defn- image-rect [node]

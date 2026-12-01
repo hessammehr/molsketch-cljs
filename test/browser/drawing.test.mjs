@@ -3307,6 +3307,46 @@ test("round-trip a reaction through draw.io vector image cells", async t => {
     assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
   }
 
+  const withArchivedRoute = parse(copied);
+  const imageCell = withArchivedRoute.getElementsByTagName("mxCell")[2];
+  const archivedCell = imageCell.cloneNode(true);
+  archivedCell.setAttribute("id", "3");
+  archivedCell.setAttribute("style", imageCell.getAttribute("style") + "opacity=0;");
+  archivedCell.setAttribute("value", "Archived route");
+  archivedCell.getElementsByTagName("mxGeometry")[0].setAttribute("y", "220");
+  imageCell.parentNode.appendChild(archivedCell);
+  const model = new XMLSerializer().serializeToString(withArchivedRoute);
+  const [, image] = /data:image\/svg\+xml,([^;]+)/.exec(imageCell.getAttribute("style"));
+  const geometry = imageCell.getElementsByTagName("mxGeometry")[0];
+  const width = Number(geometry.getAttribute("width")), height = Number(geometry.getAttribute("height"));
+  const dimensions = `width="${width}" height="${height}"`;
+  const rendered = parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height + 190}" width="${width}" height="${height + 190}">
+    <defs><symbol id="route" viewBox="0 0 ${width} ${height}"><image href="data:image/svg+xml;base64,${image}" ${dimensions}/></symbol></defs>
+    <g data-cell-id="2"><use href="#route" x="0" y="0" ${dimensions}/></g>
+    <g data-cell-id="3"><use href="#route" opacity="0" x="0" y="190" ${dimensions}/>
+      <text x="${width / 2}" y="${height / 2 + 190}" text-anchor="middle">Archived route</text></g>
+  </svg>`);
+  rendered.documentElement.setAttribute("content", model);
+  for (const [name, content] of [
+    ["transparent-route.drawio", model],
+    ["transparent-route.svg", new XMLSerializer().serializeToString(rendered)],
+  ]) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer: Buffer.from(content) });
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    assert.equal(await canvas.locator("[data-bond]").count(), 12, "the invisible duplicate stays outside the drawing");
+    if (name.endsWith(".drawio")) await status.getByText("Omitted fully transparent images", { exact: false }).waitFor();
+    await canvas.locator("[data-svg-artwork]").getByText("Archived route", { exact: true }).waitFor();
+    assert.equal((await save("smiles")).buffer.toString().trim(), "c1ccccc1>>C1CCCCC1");
+  }
+  await file.click();
+  await tool("New drawing");
+  await countBonds(0);
+  await page.evaluate(source => navigator.clipboard.writeText(encodeURIComponent(source)), model);
+  await canvas.press("ControlOrMeta+v");
+  await countBonds(12);
+  await canvas.locator("[data-svg-artwork]").getByText("Archived route", { exact: true }).waitFor();
+
   // A drawing positioned beside a separate SVG in a draw.io group.
   const cells = selected.getElementsByTagName("root")[0];
   const art = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="24" viewBox="0 0 40 24"><path fill="#366d77" d="M0 0H40V24H0Z"/></svg>');
