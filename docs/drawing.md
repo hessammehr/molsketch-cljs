@@ -8,6 +8,8 @@ Use the floating toolbar to format the current selection. **… Options** expand
 
 Right-click or press **Shift+F10** over the drawing to pick a specific object at an overlap, a face in a fused ring, or one side of an attachment bond. On touch screens, touch and hold. The current target is teal. Focusing another choice previews it in amber. Click it or press **Enter** to make it active. **→** opens a submenu. **←**, **Esc**, or **Back** returns to the same item’s menu.
 
+On a crowded drawing, the menu can shorten and scroll to keep the pointed item visible and the controls nearby.
+
 ## Ring fills and atom numbers
 
 Click **Ring fill**, then click or drag through exposed ring interiors. **Alt-click** a filled ring to pick up its colour. Use **Send to back** to reach a ring covered by artwork. The chevron opens fill swatches, a custom colour picker and hex field, and **Clear fill**. A drag previews each change, then applies the stroke as one undoable edit. Fused rings can be filled individually. With **Select**, point inside a ring nested in a painted macrocycle. Press **Enter** to edit its fill or drag to move the inner molecule. A bond or bridge across a painted ring divides the fill between the new faces. Erasing a dividing bond keeps the fill when the faces share a colour. If their fills differ, the merged face is clear. **Esc** cancels an active stroke or returns to selection. Fills move with their rings and are retained in molsketch, editable SVG, EMF, and vector PDF. CDX and CDXML place separate closed curves behind the artwork. Molsketch restores the editable fill when the curve still matches its ring.

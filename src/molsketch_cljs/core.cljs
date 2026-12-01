@@ -2424,7 +2424,8 @@
     (cond-> rooms (< end floor) (conj [end floor]))))
 
 (defn- clear-inline-controls [[canvas-width canvas-height] controls [width height] field artwork
-                              {:keys [compact-widths minimum-height allow-field-overlap? gap top-positioned? search-gaps? nearby-gaps]
+                              {:keys [compact-widths minimum-height maximum-separation proximity-point placement-cost
+                                      allow-field-overlap? gap top-positioned? search-gaps? nearby-gaps]
                                :or {minimum-height 76 gap 6}}]
   (let [widths (distinct (map #(min % (- canvas-width (* 2 gap))) (cons width compact-widths)))
         height (min (:max-height controls) (if (< canvas-width 224) (max height 66) height))
@@ -2443,9 +2444,11 @@
                                       (cons (v/points-box (mapcat v/box-corners padded))
                                             (take nearby-gaps (sort-by #(picking/box-distance % centre) padded)))))
         field-gap (fn [column row width height]
-                    (let [horizontal-gap (max 0 (- left column width) (- column right))
-                          vertical-gap (max 0 (- top row height) (- row bottom))]
-                      (js/Math.hypot horizontal-gap vertical-gap)))
+                    (if proximity-point
+                      (picking/box-distance [column row (+ column width) (+ row height)] proximity-point)
+                      (let [horizontal-gap (max 0 (- left column width) (- column right))
+                            vertical-gap (max 0 (- top row height) (- row bottom))]
+                        (js/Math.hypot horizontal-gap vertical-gap))))
         ;; A full-height panel takes priority. A short clear interval can keep
         ;; the action row and scroll the remaining controls.
         slots (for [width widths
@@ -2461,10 +2464,13 @@
                           row (max ceiling (min y (- floor available)))
                           separation (field-gap column row width available)]
                     :when (and (>= available (min height minimum-height))
+                               (or (nil? maximum-separation) (<= separation maximum-separation))
                                (or search-gaps? (< separation (+ available 48))))]
-                {:pos [column row] :clear room :height available :width width :separation separation})
-        closest (first (sort-by #(vector (- (:width %)) (- (:height %)) (:separation %)
-                                         (v/distance-squared [x y] (:pos %))) slots))]
+                {:pos [column row] :clear room :height available :width width :separation separation
+                 :cost (when placement-cost (placement-cost [column row (+ column width) (+ row available)]))})
+        closest (first (sort-by (fn [{:keys [pos width height separation cost]}]
+                                  [(or cost 0) (- width) (- height) separation (v/distance-squared [x y] pos)])
+                                slots))]
     (if closest
       (let [[column row] (:pos closest)
             [ceiling floor] (:clear closest)
@@ -3183,6 +3189,21 @@
                    preferred)]
     (assoc layout :width (:max-width layout width))))
 
+(defn- item-menu-target-boxes [document targets]
+  (into []
+        (mapcat (fn [[kind id]]
+                  (case kind
+                    :nodes [(drawing/bounds document [id] [])]
+                    :bonds (when-let [box (drawing/bond-ink-box (drawing/bond document id))] [box])
+                    :objects (drawing/object-ink-boxes document id))))
+        targets))
+
+(defn- ink-coverage [[left top right bottom] boxes]
+  (reduce (fn [area [l t r b]]
+            (+ area (* (max 0 (- (min right r) (max left l)))
+                       (max 0 (- (min bottom b) (max top t))))))
+          0 boxes))
+
 (defn- item-menu-style [{:keys [view size]} document {:keys [anchor target targets branch-preview-box reaction-caption atom-mark]}
                         [width content-height]]
   (let [[canvas-width canvas-height] size
@@ -3210,16 +3231,37 @@
                    (if above? :bottom :top) (- (+ edge gap) inset)
                    :max-height height}
         viewport [0 0 canvas-width canvas-height]
-        fit (fn [boxes nearby-gaps]
-              (let [visible (into [] (comp (map screen) (filter #(v/boxes-intersect? viewport %))) boxes)
-                    layout (clear-inline-controls size preferred [width height] ink visible
+        screen-boxes (fn [boxes]
+                       (into [] (comp (map screen) (filter #(v/boxes-intersect? viewport %))) boxes))
+        artwork (screen-boxes (inline-control-boxes document nil))
+        details (delay (screen-boxes (formatting-ink document)))
+        near-distance 40
+        fit (fn [boxes nearby-gaps maximum-separation & [limit cost]]
+              (let [height (min height (or limit height))
+                    layout (clear-inline-controls size (assoc preferred :max-height height) [width height] ink boxes
                                                   {:gap gap :nearby-gaps nearby-gaps
+                                                   :maximum-separation maximum-separation
+                                                   :proximity-point (when maximum-separation point)
+                                                   :placement-cost cost
                                                    :minimum-height (if (next targets) 105 (or bond-row 45))})]
-                (when (:max-width layout) layout)))
-        layout (or (fit (inline-control-boxes document nil) 6)
-                   (fit (formatting-ink document) nil)
-                   (assoc preferred :max-height (min height (+ room inset) 140)))]
-    (update layout :max-height min height)))
+                (when (:max-width layout) (update layout :max-height min height))))
+        clear-layout (or (fit artwork 6 nil)
+                         (fit @details nil nil)
+                         (assoc preferred :max-height (min height (+ room inset) 140)))
+        {menu-left :left menu-top :top menu-bottom :bottom menu-height :max-height} clear-layout
+        menu-top (if (number? menu-top) menu-top (- canvas-height menu-bottom menu-height))
+        gap-from-point (picking/box-distance [menu-left menu-top (+ menu-left width) (+ menu-top menu-height)] point)]
+    (if (<= gap-from-point near-distance)
+      clear-layout
+      (or (fit artwork 6 near-distance)
+          (fit @details 8 near-distance)
+          (when target
+            ;; Keep the pointed candidates visible while allowing a short
+            ;; menu to cover some unrelated ink on very dense drawings.
+            (fit (screen-boxes (item-menu-target-boxes document (or (seq targets) [target])))
+                 6 near-distance (if (next targets) 132 118)
+                 #(ink-coverage % @details)))
+          clear-layout))))
 
 (defn- position-item-menu! [state document menu ^js element]
   (let [style (.-style element)

@@ -24007,6 +24007,9 @@ test("use atom and bond shortcuts on the item chosen in a context menu", async t
   await search.click();
   await search.fill("shift+c");
   await guide.getByText("Bromine, fluorine, iodine, chlorine", { exact: true }).waitFor();
+  await atom.getByRole("menuitem", { name: "Select molecule", exact: true }).hover();
+  await canvas.locator("[data-selection-preview]").first().waitFor({ state: "attached" });
+  assert.ok(await search.evaluate(field => field === document.activeElement));
   await page.keyboard.press("Escape");
   await guide.waitFor({ state: "hidden" });
   assert.ok(await editAtom.evaluate(button => button === document.activeElement));
@@ -68495,6 +68498,50 @@ test("constrain a caption drag inside a group without moving its reaction", asyn
   await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
   await countBonds(26);
   (await position()).forEach((coordinate, axis) => near(Number(coordinate), Number(moved[axis]), 0.0001));
+});
+
+test("keep a context menu next to its bond in a dense drawing", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
+    viewport: { width: 1000, height: 650 },
+  });
+  await tool("Benzene");
+  await click(510, 280);
+  for (const y of [136, 208, 280, 352, 424]) {
+    for (const x of [340, 425, 510, 595, 680]) {
+      if (x !== 510 || y !== 280) await click(x, y);
+    }
+  }
+  await countBonds(150);
+  await tool("Select");
+  const bond = canvas.locator("[data-bond]").first();
+  const id = await bond.getAttribute("data-bond");
+  const at = await shaftMidpoint(bond.locator("line").first());
+  const menu = page.getByRole("menu", { name: "Bond options", exact: true });
+  const select = menu.getByRole("menuitem", { name: "Select this bond", exact: true });
+  const position = async () => {
+    await select.waitFor();
+    const [box, action] = await Promise.all([menu.boundingBox(), select.boundingBox()]);
+    const gap = Math.hypot(Math.max(box.x - at[0], at[0] - box.x - box.width, 0),
+      Math.max(box.y - at[1], at[1] - box.y - box.height, 0));
+    assert.ok(gap <= 42, `Menu opened ${Math.round(gap)} px from the bond`);
+    assert.ok(action.y >= box.y && action.y + action.height <= box.y + box.height);
+    assert.deepEqual(await drawingInkUnder(canvas, box, `[data-bond="${id}"] line`), []);
+    return box;
+  };
+  await page.mouse.click(...at, { button: "right" });
+  const first = await position();
+  await screenshot(page, "context-menu-close-to-dense-artwork.png");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "detached" });
+  await page.mouse.move(...at);
+  await canvas.press("Shift+F10");
+  assert.deepEqual(await position(), first);
+  await select.press("Enter");
+  await selectionAction(page, "Bond formatting").waitFor();
+  const source = (await saveChainFixture(page, tools, "dense-drawing-picked-bond", "cdxml", true)).buffer;
+  const xml = new DOMParser().parseFromString(source.toString(), "application/xml");
+  assert.deepEqual([...xml.getElementsByTagName("b")].map(b => b.getAttribute("id")), [id]);
+  await countBonds(150);
 });
 
 test("select one molecule inside a grouped reaction figure", async t => {

@@ -235,11 +235,17 @@
           (let [to (case key "Home" 0 "End" (dec (count buttons)) (mod (+ index delta) (count buttons)))]
             (.focus (buttons to))))))))
 
+(defn- menu-focus? [menu node]
+  (and (instance? js/Element node)
+       (or (.contains menu node)
+           (and (.closest node ".shortcuts-list")
+                (.contains (.closest menu ".molsketch-editor") node)))))
+
 (defn- menu-attrs [{:keys [app-state position-menu!] :as session} label context & [{:keys [section returned-from target]}]]
   {:role "menu" :aria-label label :tab-index -1 :data-shortcut-context (some-> context name)
    :ref (fn [menu]
           (when menu (position-menu! menu))
-          (when (and menu (not (.contains menu (.-activeElement (.-ownerDocument menu)))))
+          (when (and menu (not (menu-focus? menu (.-activeElement (.-ownerDocument menu)))))
             (let [return-button (when returned-from
                                   (.querySelector menu (str "[data-item-section='" (name returned-from) "']")))
                   first-action (when section (.querySelector menu ".item-section-actions button"))
@@ -260,13 +266,8 @@
                         (.preventDefault event)
                         (.focus button #js {:preventScroll true}))))
    :on-blur (fn [event]
-              (let [root (.-currentTarget event)
-                    to (.-relatedTarget event)]
-                (when-not (and (instance? js/Element to)
-                               (or (.contains root to)
-                                   (and (.closest to ".shortcuts-list")
-                                        (.contains (.closest root ".molsketch-editor") to))))
-                  (swap! app-state dissoc :item-menu))))})
+              (when-not (menu-focus? (.-currentTarget event) (.-relatedTarget event))
+                (swap! app-state dissoc :item-menu)))})
 
 (def ^:private section-labels
   {:branch "Branch" :atom-position "Atom position"})
