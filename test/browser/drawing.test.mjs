@@ -25122,6 +25122,65 @@ test("keep labelled bonds visible when setting an exact bond length", async t =>
   assert.equal((await save("smiles", "resized-labelled-ring")).buffer.toString().trim(), "C1CCOCC1");
 });
 
+test("show when labels would hide a new bond and recover by aiming at a clear atom", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 960, height: 650 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const source = Buffer.from(`<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" MarginWidth="1.6015625" LabelSize="10" LabelFont="3">
+    <fonttable><font id="3" charset="utf-8" name="Helvetica"/></fonttable>
+    <page id="10"><fragment id="11"><n id="1" p="160 120" Element="8"/></fragment>
+    <fragment id="12"><n id="2" p="169 120" Element="7"/></fragment>
+    <fragment id="13"><n id="3" p="160 91" Element="7"/></fragment></page></CDXML>`);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name: "labelled-join.cdxml", mimeType: "application/xml", buffer: source });
+  await status.getByText(/Opened labelled-join.cdxml/).waitFor();
+  const [oxygen, nearNitrogen, farNitrogen] = await canvas.locator("[data-canvas-layer]").evaluate(layer =>
+    [[160, 120], [169, 120], [160, 91]].map(([x, y]) => {
+      const p = new DOMPoint(x, y).matrixTransform(layer.getScreenCTM());
+      return [p.x, p.y];
+    }));
+  const blocked = status.getByText("Move the atoms apart to make the bond visible", { exact: true });
+  const outlines = canvas.locator("[data-bond-preview='blocked'] [data-bond-label]");
+  const attempt = async () => {
+    await page.mouse.move(...oxygen);
+    await page.mouse.down();
+    await page.mouse.move(...nearNitrogen, { steps: 4 });
+    await blocked.waitFor();
+    await outlines.nth(1).waitFor({ state: "attached" });
+    await countBonds(0);
+  };
+
+  await tool("Bond");
+  await attempt();
+  await page.keyboard.down("Alt");
+  await blocked.waitFor();
+  await page.mouse.up();
+  await outlines.first().waitFor({ state: "detached" });
+  await blocked.waitFor();
+  await page.keyboard.up("Alt");
+  await countBonds(0);
+
+  await attempt();
+  await screenshot(page, "blocked-label-join.png");
+  await page.mouse.move(...farNitrogen, { steps: 7 });
+  await status.getByText("Release to connect to this atom", { exact: true }).waitFor();
+  await countBonds(1);
+  const stroke = canvas.locator("[data-canvas-layer] [data-bond] line");
+  await stroke.waitFor({ state: "attached" });
+  await page.mouse.up();
+  const geometry = await lineGeometry(canvas);
+  const saved = await saveChainFixture(page, tools, "visible-labelled-bond", "cdxml");
+  const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  const [bond] = [...xml.getElementsByTagName("b")];
+  assert.deepEqual([bond.getAttribute("B"), bond.getAttribute("E")], ["1", "3"]);
+  assert.equal(xml.getElementsByTagName("b").length, 1);
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await status.getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(1);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+});
+
 test("stretching double and triple bonds keeps the stroke spacing fixed", async t => {
   const { page, canvas, tool, drag, point, countBonds } = await drawing(t);
   for (const [key, y, count] of [["2", 220, 2], ["3", 390, 3]]) {

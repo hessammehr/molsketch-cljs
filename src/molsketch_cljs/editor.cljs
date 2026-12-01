@@ -1170,7 +1170,9 @@
         {:keys [bond-collision chain-collision ring-collision side feature coincident? obstacles]} (ex-data error)]
     (cond-> {:error message}
       (= :mechanism-clearance feature) (assoc :curve-obstacles obstacles)
-      bond-collision (assoc :bond-collision bond-collision :error (str message " · Hold Alt to allow overlap"))
+      bond-collision (assoc :bond-collision bond-collision
+                            :error (if (:covered-by-labels? bond-collision) message
+                                     (str message " · Hold Alt to allow overlap")))
       chain-collision (assoc :chain-collision chain-collision
                              :error (str message " · Shift flips · Alt allows overlap"))
       ring-collision (assoc :ring-collision ring-collision
@@ -3836,7 +3838,12 @@
 (defn add-bond-to [document a b properties]
   (if (<= (v/distance (get-in document [:nodes a :pos]) (get-in document [:nodes b :pos])) 1e-8)
     (throw (ex-info "Move overlapping atoms apart before connecting them" {}))
-    (drawing/reflow-imported-labels document (construction/draw-bond document a b properties) [a b])))
+    (let [candidate (drawing/reflow-imported-labels document (construction/draw-bond document a b properties) [a b])
+          id (construction/edge-id candidate a b)]
+      (when-not (seq (drawing/bond-primitives (drawing/bond candidate id)))
+        (throw (ex-info "Move the atoms apart to make the bond visible"
+                        {:bond-collision {:covered-by-labels? true :obstacles {:nodes #{a b}} :document document}})))
+      candidate)))
 
 (def opposite-bond-brush
   (assoc m/opposite-wedge-end :dative :dative-end :dative-end :dative))
@@ -5238,10 +5245,11 @@
       (assoc :hover item :bond-preview-paused item))))
 
 (defn- finish-bond [state preview point]
-  (let [{:keys [base bond-properties bond-target error dragged?]} (:gesture state)
+  (let [{:keys [base bond-properties bond-target bond-collision error dragged?]} (:gesture state)
         display (:display bond-properties)]
     (cond
-      (and error (not dragged?)) (assoc (repoint (cancel state)) :message error)
+      (and error (or (not dragged?) (:covered-by-labels? bond-collision)))
+      (assoc (repoint (cancel state)) :message error)
       (or error bond-target) (cancel state)
       :else
       (let [state (assoc (commit state preview) :bond-preview-paused ::free-bond)]
