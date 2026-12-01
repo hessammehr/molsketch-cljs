@@ -1273,7 +1273,7 @@
       "match-bond-length" (let [bond (reference context :bonds (:bond command))
                                 target (reference context :bonds (:to command))]
                             (update context :document arrange/align-bond bond :length target (layout-options command)))
-      "match-bond-style" (update context :document m/match-bond-style (reference context :bonds (:bond command))
+      "match-bond-style" (update context :document editor/match-bond-style (reference context :bonds (:bond command))
                                  (reference context :bonds (:to command)))
       "match-arrow-stroke" (let [ids (sort (keep (fn [item] (when (editor/arrow-item? document item) (second item)))
                                                (targets context command)))]

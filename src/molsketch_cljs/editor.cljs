@@ -1904,6 +1904,15 @@
          (nil? (drawing/bond-ink-box (drawing/bond after id)))
          (some? (drawing/bond-ink-box (drawing/bond before id))))))
 
+(defn- check-styled-bonds [before after ids & [message]]
+  (when-not (identical? before after)
+    (let [blocked (filterv #(newly-unpainted-bond? before after %) ids)]
+      (when (seq blocked)
+        (throw (ex-info (or message (str "These settings would hide "
+                                         (if (next blocked) (str (count blocked) " bonds.") "a bond.")))
+                        {:unpainted-bonds blocked})))))
+  after)
+
 (defn- newly-hidden-label-bond [before after atoms]
   (when (and (seq atoms) (not (identical? before after)))
     (some (fn [[id bond]]
@@ -1942,13 +1951,21 @@
                       :nodes (let [[a b] (:box (drawing/label-layout document id))] (into a b))
                       :objects (drawing/bounds document [] [id]))}))
 
+(defn match-bond-style [document bond reference]
+  (check-styled-bonds document (m/match-bond-style document bond reference) [bond] "Would hide the target bond."))
+
 (defn- preview-stroke-match [document bond reference]
-  (let [styled (m/match-bond-style document bond reference)
-        edited (reflow-annotations document styled)]
-    {:document (reaction-geometry/follow-edited-participants document edited)
-     :selection (m/expand-selection document #{[:bonds bond]})
-     :reference-box (drawing/bond-ink-box (get (drawing/bond-artwork document) reference))
-     :stroke-style? true}))
+  (let [preview {:selection (m/expand-selection document #{[:bonds bond]})
+                 :reference-box (drawing/bond-ink-box (get (drawing/bond-artwork document) reference))
+                 :stroke-style? true}]
+    (try
+      (let [styled (match-bond-style document bond reference)
+            edited (reflow-annotations document styled)]
+        (assoc preview :document (reaction-geometry/follow-edited-participants document edited)))
+      (catch cljs.core.ExceptionInfo error
+        (if (:unpainted-bonds (ex-data error))
+          (assoc preview :document document :hidden-bond-error error)
+          (throw error))))))
 
 (defn- preview-arrow-stroke-match [document selection arrow-ids reference options]
   (let [result {:selection selection :reference-box (drawing/bounds document [] [reference])
@@ -1968,7 +1985,8 @@
     (cond
       align-selection? :selection
       (and bond (arrange/bond-axis-modes mode)) :axis
-      (and bond point) (when-let [id (visible-bond-at base point radius)] [:bonds id])
+      (and bond point) (when-let [id (visible-bond-at base point radius)]
+                         (when-not (and (= mode :stroke-style) (= bond id)) [:bonds id]))
       (and atom point) (when-let [id (visible-atom-at base point radius :pick)] [:nodes id])
       (and arrow-ids point) (let [[_ id :as item] (target state point true)]
                               (when (and (arrow-item? base item) (not= arrow-ids [id])) item))
@@ -6850,15 +6868,6 @@
         base (document state)
         fields (dimension-fields drawing-dimensions (:style base))]
     (assoc state :style-edit {:base base :initial fields :fields fields} :hover nil)))
-
-(defn- check-styled-bonds [before after ids]
-  (when-not (identical? before after)
-    (let [blocked (filterv #(newly-unpainted-bond? before after %) ids)]
-      (when (seq blocked)
-        (throw (ex-info (str "These settings would hide "
-                             (if (next blocked) (str (count blocked) " bonds.") "a bond."))
-                        {:unpainted-bonds blocked})))))
-  after)
 
 (defn preview-style-dimension [state field value]
   (let [{:keys [base initial fields] :as edit} (:style-edit state)

@@ -32700,6 +32700,131 @@ test("place the second strokes of several selected bonds in one edit", async t =
   }
 });
 
+const strokeClearanceFixture = `{:style {:bond-length 14.3984375 :line-width 0.907073974609375
+                                          :margin 1.6015625 :font "Helvetica" :font-size 10}
+  :nodes {1 {:pos [146 128]} 2 {:pos [160 120] :elem :O} 3 {:pos [173 120] :elem :N} 4 {:pos [187 128]}
+          11 {:pos [204 84]} 12 {:pos [235 84]} 21 {:pos [204 111]} 22 {:pos [235 111]}}
+  :bonds {5 {:nodes #{1 2} :ends [1 2] :order 1} 6 {:nodes #{2 3} :ends [2 3] :order 1}
+          7 {:nodes #{3 4} :ends [3 4] :order 1}
+          13 {:nodes #{11 12} :ends [11 12] :order 1 :style {:margin 4 :line-width 1.0625}}
+          23 {:nodes #{21 22} :ends [21 22] :order 1 :style {:margin 2 :line-width 1.25}}}
+  :objects {}}`;
+
+for (const input of ["mouse", "touch"]) {
+  test(`reject a stroke sample that would hide its target with ${input}`, async t => {
+    const touch = input === "touch";
+    const { page, canvas, tools, countBonds } = await drawing(t, touch ?
+      { viewport: { width: 360, height: 235 }, hasTouch: true, isMobile: true } :
+      { viewport: { width: 900, height: 600 } });
+    const action = touch ? "tap" : "click";
+    const file = tools.getByLabel("File", { exact: true });
+    const status = page.getByRole("status");
+    const open = async source => {
+      await file[action]();
+      await tools.locator("input[type=file]").setInputFiles(source);
+      await status.getByText(`Opened ${source.name}`, { exact: false }).waitFor();
+      await countBonds(5);
+    };
+    await open({ name: "stroke-clearance.molsketch", mimeType: "application/edn", buffer: Buffer.from(strokeClearanceFixture) });
+    const untouched = canvas.locator('[data-bond]:not([data-bond="6"])');
+    const readStrokes = (items = canvas.locator("[data-bond]")) =>
+      items.evaluateAll(groups => groups.map(group => group.innerHTML));
+    const original = await readStrokes();
+    const surrounding = await readStrokes(untouched);
+    assert.ok(original.every(Boolean));
+    const line = id => canvas.locator(`[data-bond="${id}"] line`);
+    const middle = id => line(id).evaluate(stroke => {
+      const p = stroke.getPointAtLength(stroke.getTotalLength() / 2).matrixTransform(stroke.getScreenCTM());
+      return [p.x, p.y];
+    });
+    const pick = async id => {
+      const position = await middle(id);
+      if (touch) await page.touchscreen.tap(...position);
+      else await page.mouse.click(...position);
+    };
+    const preview = async id => {
+      if (touch) await pick(id);
+      else await page.mouse.move(...await middle(id));
+    };
+    const toolsBar = page.getByRole("toolbar", { name: "Match bond stroke", exact: true });
+    const apply = toolsBar.getByRole("button", { name: "Apply", exact: true });
+    const alert = page.getByRole("alert").filter({ hasText: "Would hide the target bond." });
+    const reference = canvas.locator("[data-bond-style-reference]");
+    const blocked = canvas.locator('[data-style-obstructed-bond="6"]');
+    const target = canvas.locator('[data-bond-style-target="6"]');
+    await pick(6);
+    await openBondSampler(page, "stroke", { input: action });
+    await toolsBar.waitFor();
+    await target.waitFor({ state: "attached" });
+    await preview(13);
+    await alert.waitFor();
+    assert.ok(await alert.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const text = range.getBoundingClientRect();
+      const panel = element.closest(".alignment-tools").getBoundingClientRect();
+      return text.bottom <= panel.bottom && text.right <= panel.right;
+    }), "the warning fits beside the target");
+    await reference.waitFor({ state: "attached" });
+    await blocked.waitFor({ state: "attached" });
+    assert.equal(await canvas.locator("[data-style-obstructing-label]").count(), 2);
+    assert.equal(await apply.isDisabled(), true);
+    assert.deepEqual(await readStrokes(), original);
+    await screenshot(page, `blocked-stroke-sample-${input}.png`);
+    if (!touch) {
+      await pick(13);
+      await canvas.press("Enter");
+      await alert.waitFor();
+      assert.deepEqual(await readStrokes(), original);
+    }
+    await preview(23);
+    await blocked.waitFor({ state: "detached" });
+    await alert.waitFor({ state: "detached" });
+    await canvas.locator('[data-bond="6"] line[stroke-width="1.25"]').waitFor({ state: "attached" });
+    assert.equal(await apply.isEnabled(), true);
+    const revised = await readStrokes();
+    assert.deepEqual(await readStrokes(untouched), surrounding);
+    if (touch) await apply.tap();
+    else await pick(23);
+    await status.getByText("Bond stroke settings matched", { exact: true }).waitFor();
+    assert.deepEqual(await readStrokes(), revised);
+    await canvas.press("ControlOrMeta+z");
+    await status.getByText("Undone", { exact: true }).waitFor();
+    assert.deepEqual(await readStrokes(), original);
+
+    if (!touch) {
+      await tools.getByLabel("Tools", { exact: true }).click();
+      await tools.getByRole("button", { name: "Commands…", exact: true }).click();
+      const commands = page.getByRole("dialog", { name: "Drawing commands", exact: true });
+      const snapshot = commands.getByRole("textbox", { name: "Drawing snapshot" });
+      const initial = JSON.parse(await snapshot.inputValue());
+      const plan = async to => {
+        await commands.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+          version: 1, base: initial.revision, commands: [{ op: "match-bond-style", bond: 6, to }],
+        }));
+        await commands.getByRole("button", { name: "Preview commands" }).click();
+      };
+      await plan(13);
+      await commands.getByRole("alert").getByText(/would hide the target bond/i).waitFor();
+      assert.equal(await commands.getByRole("img", { name: "After commands" }).count(), 0);
+      assert.deepEqual(JSON.parse(await snapshot.inputValue()), initial);
+      await plan(23);
+      await commands.getByRole("img", { name: "After commands" }).waitFor();
+      await commands.getByRole("button", { name: "Apply commands" }).click();
+      await status.getByText("Applied 1 commands · one undo step", { exact: true }).waitFor();
+      const after = JSON.parse(await snapshot.inputValue());
+      assert.deepEqual(after.nodes, initial.nodes);
+      assert.deepEqual(after.selection, initial.selection);
+      await commands.getByRole("button", { name: "Close drawing commands", exact: true }).click();
+      assert.deepEqual(await readStrokes(), revised);
+      for (const format of ["cdx", "cdxml", "svg"]) {
+        await open(await saveChainFixture(page, tools, "recovered-stroke-sample", format));
+        assert.deepEqual(await readStrokes(), revised);
+      }
+    }
+  });
+}
+
 test("sample another bond's stroke settings and keep the drawn alkene editable", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t);
   const bonds = canvas.locator("[data-bond]");

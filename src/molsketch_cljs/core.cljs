@@ -1732,6 +1732,14 @@
 (defn- bond-obstruction-overlay [document bonds attr]
   (for [id bonds] ^{:key id} [:g {attr id} (bond-highlight document id "#A86B00" true)]))
 
+(defn- unpainted-bond-overlay [document bonds zoom]
+  (when (seq bonds)
+    (let [labelled (into #{} (comp (mapcat #(m/ends (get-in document [:bonds %])))
+                                  (filter #(seq (drawing/atom-runs document %)))) bonds)]
+      [:g {:aria-hidden true :pointer-events "none"}
+       (bond-obstruction-overlay document bonds :data-style-obstructed-bond)
+       (atom-label-obstruction-overlay document labelled :data-style-obstructing-label zoom)])))
+
 (defn- obstruction-overlay [document {:keys [nodes objects mechanism-arrows outline-arrows?]} label-attr artwork-attr zoom]
   [:g {:pointer-events "none"}
    (atom-label-obstruction-overlay document nodes label-attr zoom)
@@ -5228,14 +5236,16 @@
         targets (cond bond [[:bonds bond]] atom [[:nodes atom]] size-match? text-items
                       arrow-ids (map #(vector :objects %) arrow-ids) :else selection)
         document (if (#{:horizontal :vertical} mode) (or (:document preview) base) base)
-        width (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes)) (if orient? 72 0)))
         state @app-state
         blocked (arrange/layout-error preview)
+        stroke-blocked? (and (= mode :stroke-style) blocked)
+        width (if stroke-blocked? 190
+                  (case mode :length 207 :text-size 150 (+ 70 (* 32 (count modes)) (if orient? 72 0))))
         placement-warning (arrange/layout-overlap-message preview)
         issue (or (when exact? error) (some-> blocked .-message) placement-warning)
-        overlap? (or blocked allow-overlap?)
+        overlap? (and (not stroke-blocked?) (or blocked allow-overlap?))
         height (+ (if (< (first (:size state)) (+ width 12)) 70 38)
-                  (if issue 40 0) (if overlap? 24 0))
+                  (cond stroke-blocked? 28 issue 40 :else 0) (if overlap? 24 0))
         style (when-not docked?
                 (artwork-formatting-style state document targets width height 38
                                            {:ink (delay (formatting-ink document)) :top-positioned? true}))
@@ -7286,6 +7296,7 @@
                          :let [[x y] (get-in artwork [:nodes id :pos])]]
                     ^{:key id} [:circle {:cx x :cy y :r (/ 3.5 zoom)}])]))
              (when aligned [alignment-overlay aligned zoom])
+             (unpainted-bond-overlay document (:unpainted-bonds (ex-data (:hidden-bond-error aligned))) zoom)
              [layout-overlap-overlay (:base alignment) (or aligned-drawing document) aligned zoom]
              (when-let [obstacles (:obstacles (ex-data (:mechanism-error aligned)))]
                [:g {:pointer-events "none" :fill "none" :stroke-width (/ 1.5 zoom)}
@@ -7378,13 +7389,8 @@
                       (atom-label-obstruction-overlay document covered-labels :data-bond-length-label zoom)
                       (when (and id (= :settings panel) (or (:fixed fields) (m/positionable-double? fields)))
                         [bond-end-labels document id (:fixed fields) zoom])])
-                   (when-let [bonds (or (get-in state [:style-edit :unpainted-bonds])
-                                        (get-in state [:bond-edit :unpainted-bonds]))]
-                     (let [labelled (into #{} (comp (mapcat #(m/ends (get-in document [:bonds %])))
-                                                    (filter #(seq (drawing/atom-runs document %)))) bonds)]
-                       [:g {:aria-hidden true :pointer-events "none"}
-                        (bond-obstruction-overlay document bonds :data-style-obstructed-bond)
-                        (atom-label-obstruction-overlay document labelled :data-style-obstructing-label zoom)]))
+                   (unpainted-bond-overlay document (or (get-in state [:style-edit :unpainted-bonds])
+                                                        (get-in state [:bond-edit :unpainted-bonds])) zoom)
                    (when-let [obstacles (or (get-in state [:plus-preview :obstacles])
                                             (get-in state [:gesture :plus-obstacles]))]
                      (obstruction-overlay document {:objects obstacles} nil :data-separator-artwork zoom))
@@ -7507,6 +7513,8 @@
              (:error alignment)
              (when alignment
                (cond
+                 (and (= :stroke-style (:mode alignment)) (:hidden-bond-error aligned))
+                 "Choose another reference bond · Esc cancels"
                  (arrange/layout-error aligned) "Choose another alignment or allow the overlap · Esc cancels"
                  (:align-selection? alignment) "Enter applies · Esc cancels"
                  (and aligned (:touch-reference? alignment) (not= :axis (:target alignment)))
