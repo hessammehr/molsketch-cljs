@@ -2409,7 +2409,7 @@
     (cond-> rooms (< end floor) (conj [end floor]))))
 
 (defn- clear-inline-controls [[canvas-width canvas-height] controls [width height] field artwork
-                              {:keys [compact-widths minimum-height allow-field-overlap? gap top-positioned? search-gaps?]
+                              {:keys [compact-widths minimum-height allow-field-overlap? gap top-positioned? search-gaps? nearby-gaps]
                                :or {minimum-height 76 gap 6}}]
   (let [widths (distinct (map #(min % (- canvas-width (* 2 gap))) (cons width compact-widths)))
         height (min (:max-height controls) (if (< canvas-width 224) (max height 66) height))
@@ -2422,6 +2422,9 @@
         padded (->> (cond-> artwork (not allow-field-overlap?) (conj field))
                     (map #(mapv + % [(- gap) (- gap) gap gap]))
                     (sort-by second))
+        gap-boxes (cond search-gaps? padded
+                        nearby-gaps (let [centre (v/box-center field)]
+                                      (take nearby-gaps (sort-by #(picking/box-distance % centre) padded))))
         field-gap (fn [column row width height]
                     (let [horizontal-gap (max 0 (- left column width) (- column right))
                           vertical-gap (max 0 (- top row height) (- row bottom))]
@@ -2431,7 +2434,7 @@
         slots (for [width widths
                     :let [left-limit (- canvas-width width gap)
                           anchors [x (- left width gap) (+ right gap) gap left-limit]
-                          edges (when search-gaps? (mapcat (fn [[l _ r]] [(- l width) r]) padded))
+                          edges (mapcat (fn [[l _ r]] [(- l width) r]) gap-boxes)
                           columns (distinct (map #(max gap (min left-limit %)) (into anchors edges)))]
                     column columns
                     :let [occupied (keep (fn [[l t r b]]
@@ -3155,11 +3158,12 @@
                    preferred)]
     (assoc layout :width (:max-width layout width))))
 
-(defn- item-menu-style [{:keys [view size]} document {:keys [anchor target targets branch-preview-box reaction-caption atom-mark]}]
+(defn- item-menu-style [{:keys [view size]} document {:keys [anchor target targets branch-preview-box reaction-caption atom-mark]}
+                        [width content-height]]
   (let [[canvas-width canvas-height] size
         gap 4
-        width (max 0 (min 238 (- canvas-width (* 2 gap))))
-        height (max 0 (min (cond reaction-caption 45 atom-mark 76 :else 240) (- canvas-height (* 2 gap))))
+        height (max 0 (min content-height (cond reaction-caption 45 atom-mark 76 :else 240)
+                           (- canvas-height (* 2 gap))))
         screen (partial screen-ink-box view)
         [x y] (mapv (fn [value dimension] (max gap (min (- dimension gap) value)))
                     (screen (into anchor anchor)) size)
@@ -3180,14 +3184,26 @@
         preferred {:left (max gap (min (+ x gap) (- canvas-width width gap)))
                    (if above? :bottom :top) (- (+ edge gap) inset)
                    :max-height height}
-        fit (fn [boxes]
+        fit (fn [boxes nearby-gaps]
               (let [layout (clear-inline-controls size preferred [width height] ink (mapv screen boxes)
-                                                  {:gap gap :minimum-height (if (next targets) 105 (or bond-row 45))})]
+                                                  {:gap gap :nearby-gaps nearby-gaps
+                                                   :minimum-height (if (next targets) 105 (or bond-row 45))})]
                 (when (:max-width layout) layout)))
-        layout (or (fit (inline-control-boxes document nil))
-                   (fit (formatting-ink document))
+        layout (or (fit (inline-control-boxes document nil) 6)
+                   (fit (formatting-ink document) nil)
                    (assoc preferred :max-height (min height (+ room inset) 140)))]
-    (assoc layout :width width)))
+    (update layout :max-height min height)))
+
+(defn- position-item-menu! [state document menu ^js element]
+  (let [style (.-style element)
+        width (.-offsetWidth element)
+        ;; Include the hidden rows when a short pane has clipped the menu.
+        height (+ (.-scrollHeight element) (- (.-offsetHeight element) (.-clientHeight element)))
+        {:keys [left top bottom max-height]} (item-menu-style state document menu [width height])]
+    (set! (.-left style) (str left "px"))
+    (set! (.-top style) (if (number? top) (str top "px") "auto"))
+    (set! (.-bottom style) (if bottom (str bottom "px") ""))
+    (set! (.-maxHeight style) (str max-height "px"))))
 
 (defn- focus-inline-button! [app-state edit-key event]
   ;; WebKit can leave focus outside the form after a button click.
@@ -7420,8 +7436,8 @@
         (when (and (identical? (:base panel) document) (not (editor/editing? state)))
           [molecular-properties-panel session panel]))
       (when-let [menu (:item-menu state)]
-        (let [menu (assoc menu :style (item-menu-style state document menu))
-              menu-session (assoc session :open-shortcuts! #(open-shortcuts! session)
+        (let [menu-session (assoc session :position-menu! #(position-item-menu! state document menu %)
+                                          :open-shortcuts! #(open-shortcuts! session)
                                           :invert-pointed-stereo! #(invert-pointed-stereocentre! session %)
                                           :edit-pointed! #(edit-item! session))]
           (cond

@@ -22903,7 +22903,7 @@ test("take a diagonal pointer path to copy and save a selected reaction route", 
     "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
 });
 
-test("open the atom, bond and linked arrow editors directly from their short-pane menus", async t => {
+test("pick an atom, bond and linked arrow from their short-pane menus and edit the selection", async t => {
   const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 320, height: 280 } });
   const status = page.getByRole("status");
   await tool("Benzene");
@@ -22921,10 +22921,10 @@ test("open the atom, bond and linked arrow editors directly from their short-pan
     const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
     return [p.x, p.y];
   });
-  const targets = [["Atom", await lineEnd(canvas, 3, 1), "Edit atom"],
-    ["Bond", await midpoint(bonds.nth(9).locator("line").first()), "Edit bond"],
-    ["Arrow", await midpoint(shaft), "Edit arrow"]];
-  const entry = (menu, edit) => menu.getByRole("menuitem", { name: `${edit}…`, exact: true });
+  const targets = [["Atom", await lineEnd(canvas, 3, 1), "Atom label", "Edit atom"],
+    ["Bond", await midpoint(bonds.nth(9).locator("line").first()), "Bond formatting", "Edit bond"],
+    ["Arrow", await midpoint(shaft), "Arrow formatting", "Edit arrow"]];
+  const entry = (menu, kind) => menu.getByRole("menuitem", { name: `Select this ${kind.toLowerCase()}`, exact: true });
   const directlyReachable = button => button.evaluate(el => {
     const box = el.getBoundingClientRect();
     const menu = el.closest("[role=menu]");
@@ -22945,33 +22945,34 @@ test("open the atom, bond and linked arrow editors directly from their short-pan
       });
   };
   const reachable = [];
-  for (const [kind, at, edit] of targets) {
+  for (const [kind, at] of targets) {
     await page.mouse.click(...at, { button: "right" });
     const menu = page.getByRole("menu", { name: `${kind} options`, exact: true });
-    reachable.push(await directlyReachable(entry(menu, edit)));
+    reachable.push(await directlyReachable(entry(menu, kind)));
     if (kind === "Arrow") {
       assert.ok(await menu.evaluate(menuLeavesDrawingClear), "The context menu should leave both molecules and the shaft visible");
       const activeMenu = await menu.elementHandle();
       await page.setViewportSize({ width: 280, height: 320 });
       await page.waitForFunction(menuLeavesDrawingClear, activeMenu);
-      assert.ok(await directlyReachable(entry(menu, edit)), "The active action must remain in view after resizing");
+      assert.ok(await directlyReachable(entry(menu, kind)), "The active action must remain in view after resizing");
       await page.setViewportSize({ width: 320, height: 280 });
       await page.waitForFunction(menuLeavesDrawingClear, activeMenu);
       await page.keyboard.press("ArrowDown");
-      const step = menu.getByRole("menuitem", { name: "Select reaction step", exact: true });
+      const step = menu.getByRole("menuitem", { name: "Edit reaction step…", exact: true });
       assert.ok(await step.evaluate(el => el === document.activeElement));
     }
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "detached" });
   }
-  assert.deepEqual(reachable, [true, true, true], "All three editors should open without menu scrolling");
+  assert.deepEqual(reachable, [true, true, true], "All three items should be selectable without menu scrolling");
 
-  for (const [kind, at, edit] of targets) {
+  for (const [kind, at, action, edit] of targets) {
     await page.mouse.click(...at, { button: "right" });
     const menu = page.getByRole("menu", { name: `${kind} options`, exact: true });
-    await entry(menu, edit).waitFor();
+    await entry(menu, kind).waitFor();
     if (kind === "Arrow") await screenshot(page, "short-pane-arrow-context-menu.png");
-    await entry(menu, edit).click();
+    await entry(menu, kind).click();
+    await selectionAction(page, action).click();
     const dialog = page.getByRole("dialog", { name: edit, exact: true });
     if (kind === "Atom") await dialog.getByRole("textbox", { name: "Atom or label" }).fill("N");
     if (kind === "Bond") await dialog.getByRole("button", { name: "Bold", exact: true }).click();
@@ -67120,6 +67121,10 @@ test("select one molecule inside a grouped reaction figure", async t => {
   };
 
   await page.mouse.click(...at, { button: "right" });
+  const box = await menu.boundingBox();
+  const gap = Math.hypot(Math.max(box.x - at[0], at[0] - box.x - box.width, 0),
+    Math.max(box.y - at[1], at[1] - box.y - box.height, 0));
+  assert.ok(gap <= 32, `Bond menu opened ${Math.round(gap)} px from the bond`);
   await molecule.hover();
   const preview = canvas.locator("[data-selection-preview] [data-bond-highlight]");
   await preview.nth(5).waitFor({ state: "attached" });

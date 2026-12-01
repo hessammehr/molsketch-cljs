@@ -233,9 +233,10 @@
         (.preventDefault event)
         (some-> (get buttons to) .focus)))))
 
-(defn- menu-attrs [{:keys [app-state] :as session} style label context & [{:keys [section returned-from]}]]
-  {:role "menu" :aria-label label :style style :tab-index -1 :data-shortcut-context (some-> context name)
+(defn- menu-attrs [{:keys [app-state position-menu!] :as session} label context & [{:keys [section returned-from]}]]
+  {:role "menu" :aria-label label :tab-index -1 :data-shortcut-context (some-> context name)
    :ref (fn [menu]
+          (when menu (position-menu! menu))
           (when (and menu (not (.contains menu (.-activeElement (.-ownerDocument menu)))))
             (let [return-button (when returned-from
                                   (.querySelector menu (str "[data-item-section='" (name returned-from) "']")))
@@ -280,10 +281,10 @@
     (str "Back to " (str/lower-case menu-label))]
    (into [:div.item-section-actions {:role "none"}] actions)])
 
-(defn atom-mark-panel [{:keys [app-state] :as session} {:keys [style atom-mark]}]
+(defn atom-mark-panel [{:keys [app-state] :as session} {:keys [atom-mark]}]
   (let [{:keys [atom symbol]} atom-mark
         mark-name (annotations/mark-name symbol)]
-    [:div.item-menu (menu-attrs session style (str (str/capitalize mark-name) " options") nil)
+    [:div.item-menu (menu-attrs session (str (str/capitalize mark-name) " options") nil)
      (when (not= atom-mark (editor/selected-symbol @app-state))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose-mark! session atom-mark identity false)}
@@ -584,13 +585,13 @@
         (bond-direction document item)
         [:span label]])]))
 
-(defn reaction-caption-panel [{:keys [app-state] :as session} {:keys [reaction-caption point style]}]
-  [:div.item-menu (menu-attrs session style "Reaction condition options" :text)
+(defn reaction-caption-panel [{:keys [app-state] :as session} {:keys [reaction-caption point]}]
+  [:div.item-menu (menu-attrs session "Reaction condition options" :text)
    [:button {:type "button" :role "menuitem" :auto-focus true :title "T" :aria-keyshortcuts "T"
              :on-click #(choose! session nil (fn [] (swap! app-state editor/edit-reaction-caption reaction-caption point)) true)}
     "Edit condition…"]])
 
-(defn panel [{:keys [app-state] :as session} {:keys [target targets style ring ring-scopes crossings section] :as menu}
+(defn panel [{:keys [app-state] :as session} {:keys [target targets ring ring-scopes crossings section] :as menu}
              branch-preview!]
   (let [{:keys [selection] :as state} @app-state
         document (editor/document state)
@@ -604,7 +605,7 @@
                     :ring "Ring options" :text "Caption options" :shape "Shape options" :math-formula "Math formula options"
                     :bracket "Bracket options" "Drawing object options")
         context (case kind (:atom :bond :arrow :text) kind :ring :bond :bracket :text nil)]
-    [:div.item-menu (menu-attrs session style (get section-labels section label) context menu)
+    [:div.item-menu (menu-attrs session (get section-labels section label) context menu)
      (when (and (not section) multiple?) [target-choices app-state document menu])
      (when (and (not section) target (or (and (= :bracket kind) (not repeat?)) (select-item? state target targets)))
        [:button {:type "button" :role "menuitem"
