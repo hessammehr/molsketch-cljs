@@ -92,6 +92,35 @@
           (.catch #(is false (str %)))
           (.finally done)))))
 
+(deftest drawio-all-pages-svg-recovers-chemistry-and-artwork-in-page-order
+  (async done
+    (let [source (fs/readFileSync "test/fixtures/native/drawio-all-pages.svg" "utf8")]
+      (-> (js/Promise.all #js [(transfer/read-text source "pages.svg")
+                              (transfer/read-text (svg/data-url source))])
+          (.then (fn [[file clipboard]]
+                   (let [objects (map val (sort-by key (:objects file)))
+                         [mechanism thick] (filter #(= :arrow (:kind %)) objects)
+                         artwork (filter #(= :svg-artwork (:kind %)) objects)
+                         [panel note] (sort-by (comp first :center) artwork)
+                         markup (svg/write file)]
+                     (is (= file clipboard))
+                     (is (str/includes? source "hidden-double"))
+                     (is (= 4 (count (:nodes file))))
+                     (is (= [1 1 2] (sort (map :order (vals (:bonds file))))))
+                     (is (= [:arrow :arrow :svg-artwork :svg-artwork] (mapv :kind objects)))
+                     (is (= :O (get-in file (conj (get-in mechanism [:anchors :to :item]) :elem))))
+                     (is (= 2 (get-in file (conj (get-in mechanism [:anchors :from :item]) :order))))
+                     (is (= -180 (get-in thick [:arc :angle])))
+                     (is (< (abs (- 3 (get-in thick [:style :line-width]))) 1e-8))
+                     (is (< (abs (- 12 (v/distance (:from thick) (:to thick)))) 1e-8))
+                     (is (< (apply max (map (comp first :pos) (vals (:nodes file))))
+                            (first (:from thick)) (first (:center note))))
+                     (is (= -1 (:layer panel)))
+                     (is (str/includes? markup ">Vector notes</text>"))
+                     (is (= "Recovered SVG cells · Preserved draw.io artwork" (m/import-notice file))))))
+          (.catch #(is false (str %)))
+          (.finally done)))))
+
 (deftest drawio-hides-a-cell-and-the-contents-of-hidden-or-collapsed-groups
   (async done
     (let [document (assoc m/blank :nodes {1 {:pos [0 0]} 2 {:pos [14 0]}}

@@ -3196,6 +3196,48 @@ test("recover a rotated and resized reaction saved by draw.io Desktop", async t 
   assert.equal((await save("smiles")).buffer.toString().trim(), `${reaction}\n${reaction}`);
 });
 
+test("edit chemistry recovered from an all-pages draw.io SVG", async t => {
+  const { page, canvas, tools, tool, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const note = canvas.getByText("Vector notes", { exact: true });
+  const graphics = canvas.locator("[data-svg-artwork]");
+  const thick = canvas.locator('[data-canvas-layer] path[stroke-width="3"][fill="none"]');
+  const fixture = resolve(import.meta.dirname, "../fixtures/native/drawio-all-pages.svg");
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    const name = typeof source === "string" ? "drawio-all-pages.svg" : source.name;
+    await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+    await countBonds(3);
+    await note.waitFor();
+    await thick.waitFor();
+    assert.equal(await graphics.count(), 2);
+  };
+  const save = format => saveChainFixture(page, tools, "all-pages-recovered", format);
+  await open(fixture);
+  await status.getByText("Recovered SVG cells · Preserved draw.io artwork", { exact: false }).waitFor();
+  const geometry = await lineGeometry(canvas);
+  const untouched = await thick.getAttribute("d");
+  const chemistry = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await chemistry(), "CC(C)=O");
+  await tool("Bond");
+  await page.mouse.click(...await lineEnd(canvas, 2, 2));
+  await countBonds(4);
+  assert.equal(await chemistry(), "CCC(C)=O");
+  assert.equal(await thick.getAttribute("d"), untouched);
+  await canvas.press("ControlOrMeta+z");
+  await countBonds(3);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await screenshot(page, "drawio-all-pages-recovered.png");
+  for (const format of ["svg", "drawio"]) {
+    await open(await save(format));
+    assert.deepEqual(await lineGeometry(canvas), geometry);
+    assert.equal(await thick.getAttribute("d"), untouched);
+    assert.equal(await chemistry(), "CC(C)=O");
+  }
+});
+
 test("recover editable chemistry between rear and front artwork in a draw.io SVG", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const status = page.getByRole("status");

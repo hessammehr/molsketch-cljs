@@ -400,13 +400,14 @@
 (defn- read-pages [source read-model]
   ;; Desktop copies URI-encoded XML. The web editor can copy the raw model.
   (let [element (root (if (encoded-model? source) (js/decodeURIComponent (str/trim source)) source))
+        file? (= "mxfile" (.-nodeName element))
         pages (case (.-nodeName element)
                 "mxGraphModel" [element]
                 "mxfile" (children element "diagram")
                 (throw (ex-info "Expected a draw.io file or clipboard selection." {})))
         read-page! #(-> (js/Promise.resolve %)
-                        (.then (if (= "mxfile" (.-nodeName element)) page-model identity))
-                        (.then read-model))]
+                        (.then (if file? page-model identity))
+                        (.then (fn [model] (read-model model (when file? %)))))]
     (reduce (fn [previous page]
               (.then previous (fn [results] (.then (read-page! page) #(conj results %)))))
             (js/Promise.resolve []) pages)))
@@ -422,13 +423,14 @@
                                  (some :proportional? results) (conj "Kept editable chemistry proportional in stretched cells")
                                  (some :unmirrored? results) (conj "Kept the original handedness of mirrored chemistry")
                                  (some :missing-size? results) (conj "Kept the original size of cells with unusable dimensions")
-                                 (some :missing-positions? results) (conj "Placed cells with unresolved positions in a row")))]
+                                 (some :missing-positions? results) (conj "Placed cells with unresolved positions in a row")
+                                 (some :unrecovered-page? results) (conj "Open the .drawio file to recover unsupported SVG pages")))]
     (if (seq documents)
       (m/with-import-notice (arrange-in-row documents) notice)
       (throw (ex-info "This draw.io diagram has no readable visible artwork." {})))))
 
 (defn read-drawing [source]
-  (.then (read-pages source read-page) finish-import))
+  (.then (read-pages source (fn [model _] (read-page model))) finish-import))
 
 (defn- svg-href [node]
   (or (attribute node "href") (attribute node "xlink:href")))
@@ -574,29 +576,80 @@
           original (place-on-page (map #(assoc % :document (cells (:id %))) images))
           document (reduce (fn [canvas [run band]] (import-artwork canvas element run symbols project band))
                            original artwork)
-          result (assoc result :document document)
-          imported (finish-import [result])]
-      (m/with-import-notice imported
-        (str (m/import-notice imported)
-             (when (> (count (:objects document)) (count (:objects original))) " · Preserved draw.io artwork"))))))
+          artwork? (> (count (:objects document)) (count (:objects original)))]
+      (assoc result :document document :artwork? artwork?))))
 
-(defn- recover-exported-page [diagram element]
+(defn- page-ink [element]
   (let [parts (rendered-parts element)
         images (filter (fn [{:keys [id source]}] (and id source (svg/data-url? source))) parts)
         image-parts (into {} (map (juxt :id identity)) images)
         visible (update-vals image-parts :source)]
     (when (and (seq visible) (= (count visible) (count images)))
-      (let [ids (set (keys visible))]
-        (-> (read-pages diagram (fn [model] (read-page model visible)))
-            (.then (fn [results]
-                     ;; Embedded diagrams can contain hidden layers or other pages.
-                     (let [matches (filter #(= ids (:image-ids %)) results)
-                           {:keys [editable? positioned? skipped proportional? unmirrored?] :as result} (first matches)]
-                       (when (and editable? positioned? (nil? (next matches)))
-                         (if (= (count parts) (count ids))
-                           (when (zero? skipped) (finish-import matches))
-                           (when-not (or proportional? unmirrored?)
-                             (recover-with-artwork result element parts image-parts))))))))))))
+      {:parts parts :image-parts image-parts :visible visible :ids (set (keys visible))})))
+
+(defn- recover-painted-page [element {:keys [parts image-parts ids]} result]
+  (let [{:keys [editable? positioned? skipped proportional? unmirrored? image-ids]} result]
+    (when (and editable? positioned? (= ids image-ids))
+      (if (= (count parts) (count ids))
+        (when (zero? skipped) result)
+        (when-not (or proportional? unmirrored?)
+          (recover-with-artwork result element parts image-parts))))))
+
+(defn- recover-exported-page [diagram element]
+  (when-let [{:keys [visible ids] :as ink} (page-ink element)]
+    (-> (read-pages diagram (fn [model _] (read-page model visible)))
+        (.then (fn [results]
+                 ;; Embedded diagrams can contain hidden layers or other pages.
+                 (let [[result & others] (filter #(= ids (:image-ids %)) results)]
+                   (when (empty? others)
+                     (when-let [page (recover-painted-page element ink result)]
+                       (finish-import [page])))))))))
+
+(defn- exported-page-frames [element]
+  ;; draw.io's all-pages SVG places the view named by the diagram ID
+  ;; immediately before each nested SVG. Cell IDs only belong to that page.
+  (let [elements (filter #(= 1 (.-nodeType %)) (array-seq (.-childNodes element)))
+        frames (for [[view page] (partition 2 1 elements)
+                     :when (and (= "view" (.-localName view)) (= "svg" (.-localName page)))
+                     :let [id (attribute view "id")]
+                     :when id]
+                 [id page])
+        by-id (into {} frames)]
+    (when (and (< 1 (count by-id))
+               (= (count (filter #(= "svg" (.-localName %)) elements)) (count frames) (count by-id)))
+      by-id)))
+
+(defn- standalone-page [element frame]
+  (let [page (.cloneNode frame true)]
+    (doseq [namespace ["xmlns" "xmlns:xlink"] :let [value (attribute element namespace)] :when value]
+      (.setAttribute page namespace value))
+    (.removeAttribute page "x")
+    (.removeAttribute page "y")
+    page))
+
+(defn- page-as-artwork [page]
+  (try
+    (let [parts (rendered-parts page)]
+      (when (seq parts)
+        {:document (svg/read (xml/write-tree (artwork-tree page parts #{}))) :artwork? true}))
+    (catch :default _ {:unrecovered-page? true})))
+
+(defn- recover-exported-pages [diagram element frames]
+  (-> (read-pages diagram
+                  (fn [model page]
+                    (let [id (attribute page "id")]
+                      (when-let [frame (frames id)]
+                        (let [element (standalone-page element frame)
+                              result (or (when-let [{:keys [visible] :as ink} (page-ink element)]
+                                           (recover-painted-page element ink (read-page model visible)))
+                                         (page-as-artwork element))]
+                          (assoc result :page-id id))))))
+      (.then (fn [results]
+               (let [pages (keep identity results)]
+                 (when (and (= (count frames) (count pages))
+                            (= (set (keys frames)) (into #{} (map :page-id) pages))
+                            (some :document pages))
+                   (finish-import pages)))))))
 
 (defn read-exported-svg
   "Recover identifiable drawing cells and surrounding artwork from an exported SVG page."
@@ -606,7 +659,9 @@
           diagram (attribute element "content")]
       (when (and (= "svg" (.-localName element)) diagram (source? diagram))
         (-> (js/Promise.resolve nil)
-            (.then #(recover-exported-page diagram element))
+            (.then #(if-let [frames (exported-page-frames element)]
+                      (recover-exported-pages diagram element frames)
+                      (recover-exported-page diagram element)))
             (.catch (constantly nil))
             (.then #(or % (m/with-import-notice (svg/read source)
                             "Open the .drawio file to recover editable cells from this SVG"))))))))
