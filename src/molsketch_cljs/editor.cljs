@@ -5049,9 +5049,14 @@
         :box (preview-region-selection state gesture (selection/rectangle base start point) modifiers)
         :arrow-handle (if (:balance-drag gesture)
                         (preview-arrow-balance state gesture (v/displacement start point) modifiers)
-                        (preview-arrow-handle state gesture arrow-aim
-                                              (if (identical? arrow-aim point) delta (movement start arrow-aim modifiers))
-                                              modifiers))
+                        (let [end (second (:handle gesture))
+                              threshold (cond (#{:from :to} end) 3 (:align modifiers) 0.25 :else 0.5)]
+                          (if (> (* (get-in state [:view :zoom]) (v/distance start point)) threshold)
+                            (preview-arrow-handle state gesture arrow-aim
+                                                  (if (identical? arrow-aim point) delta (movement start arrow-aim modifiers))
+                                                  modifiers)
+                            (update state :gesture dissoc :preview :curve-contacts :curve-error :curve-obstacles
+                                    :reaction-link :participant-bounds :drag-hint))))
         :bond (preview-bond-drag state gesture points modifiers)
         :chain (preview-chain-drag state gesture point modifiers)
         :ring (preview-ring-drag state gesture aim modifiers)
@@ -5508,16 +5513,13 @@
                           {:keys [from to] :as arrow} (get-in doc [:objects id])
                           link (get-in state [:gesture :reaction-link])
                           error (or (:error link) (get-in state [:gesture :curve-error]))
-                          endpoint? (#{:from :to} end)
-                          fine-bend? (and (:align modifiers) (not endpoint?)
-                                          (> (* (v/distance start point) (get-in state [:view :zoom])) 0.25))]
+                          endpoint? (#{:from :to} end)]
                       (cond
                         error (assoc (cancel state) :message error)
-                        (:balance-drag gesture) (if (= base doc) (cancel state) (commit state doc))
                         (and moved? (:endpoints link)) (commit-reaction-arrow state doc id link)
                         (and moved? link (not (:unchanged? link)))
                         (assoc (commit state doc) :message (replacement-message nil link))
-                        (and (or moved? fine-bend?)
+                        (and (not= base doc)
                              (or (not endpoint?) (> (v/distance from to) (:line-width (drawing/style doc arrow)))))
                         (commit state doc)
                         :else (cancel state)))

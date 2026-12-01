@@ -48663,10 +48663,10 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   const path = canvas.locator('path[fill="none"][stroke-width]');
   const waitForBendChange = d =>
     canvas.locator(`path[fill="none"][stroke-width]:not([d="${d}"])`).waitFor({ state: "attached" });
-  const original = await path.getAttribute("d");
   const tail = await position("from");
   const head = await position("to");
   const bend = await position("bend");
+  const original = await path.getAttribute("d");
   const axis = tail[1];
   const centre = (tail[0] + head[0]) / 2;
   const flat = page.getByText("Straight · ⌘/Ctrl frees the bend", { exact: true });
@@ -48674,6 +48674,33 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   assert.ok(bend[1] > axis + 20);
   assert.equal(await handle("bend").locator("title").textContent(),
     "Drag to change the bend · Hold ⌘/Ctrl to bypass snap");
+
+  const reshaping = canvas.and(page.locator(".reshaping-arrow"));
+  await page.mouse.move(...bend);
+  await page.mouse.down();
+  await reshaping.waitFor();
+  await page.mouse.move(bend[0], bend[1] - 2);
+  await page.waitForFunction(y => {
+    const grip = document.querySelector('svg.canvas [data-arrow-handle=":bend"]');
+    const position = new DOMPoint(grip.cx.baseVal.value, grip.cy.baseVal.value).matrixTransform(grip.getScreenCTM());
+    return Math.abs(position.y - y) < 0.15;
+  }, bend[1] - 2);
+  const fineBend = await path.getAttribute("d");
+  await page.mouse.up();
+  await reshaping.waitFor({ state: "detached" });
+  assert.equal(await path.getAttribute("d"), fineBend, "a two-pixel bend survives release");
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d, original);
+
+  await page.mouse.move(...head);
+  await page.mouse.down();
+  await reshaping.waitFor();
+  await page.mouse.move(head[0] + 2, head[1]);
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await path.getAttribute("d"), original, "endpoint click tolerance also applies to the preview");
+  await page.mouse.up();
+  await reshaping.waitFor({ state: "detached" });
 
   await page.mouse.move(...bend);
   await page.mouse.down();
@@ -48741,6 +48768,17 @@ test("choose a pictured arrow style and bend through straight with a live snap o
   assert.deepEqual(await position("to"), head);
   assert.equal(await path.count(), 1);
   assert.notEqual(await path.getAttribute("d"), straight);
+  const unsnapped = await path.getAttribute("d");
+  const unsnappedGrip = await position("bend");
+  await page.mouse.move(...unsnappedGrip);
+  await page.mouse.down();
+  await page.mouse.move(unsnappedGrip[0], unsnappedGrip[1] + 8);
+  await waitForBendChange(unsnapped);
+  await page.mouse.move(...unsnappedGrip);
+  await page.waitForFunction(d => document.querySelector('svg.canvas path[fill="none"][stroke-width]').getAttribute("d") === d, unsnapped);
+  await page.mouse.up();
+  await reshaping.waitFor({ state: "detached" });
+  assert.equal(await path.getAttribute("d"), unsnapped, "returning the handle to its start preserves the free bend");
   await click(720, 420);
   await handle("bend").waitFor({ state: "detached" });
   await screenshot(page, "arrow-drawer-shallow-bend.png");
@@ -58675,6 +58713,26 @@ test("shape a Bézier equilibrium pair from blank and reopen both native exports
   };
   await moveHandle(0, -128);
   const oneBent = await lengths();
+  const a = await handlePosition(controls.first());
+  const reshaping = canvas.and(page.locator(".reshaping-arrow"));
+  await page.mouse.move(...a);
+  await page.mouse.down();
+  await reshaping.waitFor();
+  await page.mouse.move(a[0], a[1] + 2);
+  const firstControl = controls.first();
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const fineControl = await handlePosition(firstControl);
+  near(fineControl[1], a[1] + 2, 0.15);
+  await page.mouse.up();
+  await reshaping.waitFor({ state: "detached" });
+  assert.deepEqual(await handlePosition(firstControl), fineControl, "a two-pixel Bézier edit survives release");
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.waitForFunction(d => {
+    const node = document.querySelector('svg.canvas [data-arrow-handle^="[:beziers"]');
+    const point = new DOMPoint(node.cx.baseVal.value, node.cy.baseVal.value).matrixTransform(node.getScreenCTM());
+    return Math.abs(point.y - d) < 0.001;
+  }, a[1]);
   await moveHandle(1, 107);
   const applied = await lengths();
   assert.equal(applied.length, 2);
