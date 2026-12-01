@@ -234,8 +234,8 @@
 :where(.molsketch-editor) .canvas { display: block; height: 100%; width: 100%; touch-action: none; user-select: none; outline: none; }
 :where(.molsketch-editor) :is(.canvas.lasso, .canvas.erase, .canvas.ring-fill, .canvas.plus-placement, .canvas.shape-placement, .canvas.arrow-placement) { cursor: crosshair; }
 :where(.molsketch-editor) .arrow-placement-preview { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .46; pointer-events: none; }
-:where(.molsketch-editor) :is(.canvas.arrow-shaft, .canvas.alternative-frame, .canvas.symbol-grip, .canvas.ring-interior) { cursor: grab; }
-:where(.molsketch-editor) :is(.canvas.panning, .canvas.moving-arrow, .canvas.moving-alternative, .canvas.moving-symbol, .canvas.moving-ring-interior) { cursor: grabbing; }
+:where(.molsketch-editor) :is(.canvas.arrow-shaft, .canvas.alternative-frame, .canvas.symbol-grip, .canvas.ring-interior, .canvas.chemistry-grab) { cursor: grab; }
+:where(.molsketch-editor) :is(.canvas.panning, .canvas.moving-arrow, .canvas.moving-alternative, .canvas.moving-symbol, .canvas.moving-ring-interior, .canvas.moving-chemistry) { cursor: grabbing; }
 :where(.molsketch-editor) .canvas.reshaping-arrow { cursor: grabbing; }
 :where(.molsketch-editor) .inline-text-editor { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
 :where(.molsketch-editor) .inline-entry { position: absolute; display: block; box-sizing: border-box; pointer-events: auto; margin: 0; padding: 3px 5px; border: 1px solid #367d80; border-radius: 3px; background: #fff; color: inherit; }

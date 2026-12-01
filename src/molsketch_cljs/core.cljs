@@ -7080,6 +7080,16 @@
                      :curve-start curve-start :arrow-placement arrow-placement
                      :plus-preview (editor/plus-preview state) :bond-hover-preview (editor/bond-hover-preview state)
                      :caption-condition (editor/caption-condition-hover state))
+        chemistry-grab (editor/chemistry-drag-scope state)
+        chemistry-grab-hint (case chemistry-grab
+                              :atom "Drag to move atom"
+                              :pivot "Drag to pivot atom · Alt changes bond length"
+                              :molecule "Drag to move molecule · Alt reshapes atom"
+                              :bond "Drag to move both bond ends · Double-click selects molecule"
+                              :selection (str "Drag to move selection"
+                                              (when (editor/selected-bonds-at? state (:hover state))
+                                                " · 1–3 change bond orders · Enter formats"))
+                              nil)
         motion (or (:gesture state) (:nudge state))
         target-arrow (or (get-in (or (:gesture state) (:template-preview state)) [:condition-drop :arrow])
                          (get-in state [:caption-condition :arrow])
@@ -7205,6 +7215,8 @@
                                       (editor/arrow-item? document (get-in state [:gesture :target]))) "moving-arrow"
                                  (and (= :move (get-in state [:gesture :mode]))
                                       (m/alternative-definition document (get-in state [:gesture :target]))) "moving-alternative"
+                                 (and (= :move (get-in state [:gesture :mode]))
+                                      (#{:nodes :bonds} (first (get-in state [:gesture :target])))) "moving-chemistry"
                                  (#{:box :lasso :reaction-box} (get-in state [:gesture :mode])) "lasso"
                                  (:caption-hover reaction) "reaction-condition-pick"
                                  (= :blocked (get-in reaction [:role-preview :action])) "reaction-blocked-pick"
@@ -7212,6 +7224,7 @@
                                  (= :erase (:tool state)) "erase"
                                  (and (#{:select :lasso} (:tool state)) (:ring-interior-hover state) (nil? (:gesture state))) "ring-interior"
                                  (and (editor/hover-symbol state) (nil? (:gesture state))) "symbol-grip"
+                                 chemistry-grab "chemistry-grab"
                                  (= :lasso (:tool state)) "lasso"
                                  (= :ring-fill (:tool state)) "ring-fill"
                                  (= :plus (:tool state)) "plus-placement"
@@ -7619,9 +7632,10 @@
                      "⌘/Ctrl+Enter applies · Enter adds a line · Esc cancels")))
              (when-let [message (editor/open-message state)]
                (or (when (and (not (:pending-open state)) (not (:item-menu state))
-                              (#{:select :lasso} (:tool state)) (nil? (:gesture state))
-                              (seq (get-in document (conj (:hover state) :bracket-peers))))
-                     (bracket-hint state))
+                              (#{:select :lasso} (:tool state)) (nil? (:gesture state)))
+                     (or chemistry-grab-hint
+                         (when (seq (get-in document (conj (:hover state) :bracket-peers)))
+                           (bracket-hint state))))
                    (message-with-analysis document message)))
              (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state))
@@ -7658,6 +7672,7 @@
                  (editor/ring-face-selected? document (:selection state) (get-in state [:ring-interior-hover :face]))
                  "Drag to move selection · Enter edits ring fill"
                  :else "Drag to move molecule · Enter edits ring fill · Right-click for ring options"))
+             chemistry-grab-hint
              (when start? "Paste SMILES or drop a file")
              (tool-hint state))
       details]]))

@@ -7207,6 +7207,7 @@ test("preview the following shaft and condition when joining a branch to a react
 
 test("drag a single bond locally and double-click to move its whole molecule", async t => {
   const { page, canvas, tool, click, drag, countBonds } = await drawing(t);
+  const status = page.getByRole("status");
   const screenOffset = [24, -18];
   const grab = async (index, gesture) => {
     const [a, b] = await Promise.all([lineEnd(canvas, index, 1), lineEnd(canvas, index, 2)]);
@@ -7246,21 +7247,31 @@ test("drag a single bond locally and double-click to move its whole molecule", a
   const secondEnd = [2, 3];
 
   await tool("Select");
+  await grab(0, p => page.mouse.move(...p));
+  await status.getByText(/^Drag to move both bond ends/).waitFor();
+  assert.equal(await canvas.evaluate(svg => getComputedStyle(svg).cursor), "grab");
+  await screenshot(page, "move-single-bond-hint.png");
   await move(0);
   await checkShift({ 0: both, 1: firstEnd });
   await undo(before);
   await click(680, 500);
+  await page.mouse.move(...await lineEnd(canvas, 1, 1));
+  await screenshot(page, "move-internal-atom-hint.png");
+  await status.getByText(/^Drag to move molecule/).waitFor();
   await move(1);
   await checkShift({ 0: secondEnd, 1: both, 2: firstEnd });
   await undo(before);
 
   await tool("Lasso");
   await grab(4, ([x, y]) => page.mouse.click(x, y));
+  await status.getByText(/^Drag to move both bond ends/).waitFor();
   await move(4);
   await checkShift({ 3: secondEnd, 4: both, 5: firstEnd });
   await undo(before);
   await grab(4, ([x, y]) => page.mouse.dblclick(x, y));
   await canvas.locator("[data-transform-frame]").waitFor();
+  await grab(4, ([x, y]) => page.mouse.move(x + 0.5, y));
+  await status.getByText(/^Drag to move selection/).waitFor();
   await move(4);
   await checkShift({ 3: both, 4: both, 5: both, 6: both, 7: both, 8: both });
   await undo(before);
@@ -7303,6 +7314,7 @@ test("grab a bond beside a different molecule's terminal atom", async t => {
 
   const [x, y] = await lineEnd(canvas, 1, 1);
   await page.mouse.move(x, y);
+  await status.getByText(/^Drag to pivot atom/).waitFor();
   await page.mouse.down();
   await page.mouse.move(x + 10, y + 19, { steps: 4 });
   await status.getByText("Bond length locked", { exact: false }).waitFor();
@@ -7315,6 +7327,7 @@ test("grab a bond beside a different molecule's terminal atom", async t => {
   await dragBond();
   await status.getByText("Moving both bond ends", { exact: false }).waitFor();
   await page.mouse.up();
+  await page.locator("svg.canvas.moving-chemistry").waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), preview);
   await canvas.press("ControlOrMeta+z");
   await status.getByText("Undone", { exact: true }).waitFor();
@@ -13745,7 +13758,7 @@ test("format the bonds of a selected fused molecule without leaving the canvas",
   await page.mouse.up();
   await frame.waitFor();
   await page.mouse.move(...first);
-  await status.getByText("1–3 change selected bond orders · Enter formats", { exact: true }).waitFor();
+  await status.getByText("Drag to move selection · 1–3 change bond orders · Enter formats", { exact: true }).waitFor();
   await canvas.press("Enter");
   await bold.click();
   await page.keyboard.press("Enter");
