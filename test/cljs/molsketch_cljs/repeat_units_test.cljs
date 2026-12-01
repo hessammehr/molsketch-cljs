@@ -202,6 +202,32 @@
     (is (thrown-with-msg? js/Error #"existing repeat unit"
                           (agent/execute {:document chain :selection unit} {:op "remove-repeat-unit"})))))
 
+(deftest whole-molecule-selection-only-resolves-an-unambiguous-repeat
+  (let [authored (repeat-units/create chain unit :square "n")
+        whole (m/molecular-items authored (set (keys (:nodes authored))))
+        removed (repeat-units/remove-unit authored whole)
+        [copied _ ids] (m/append-document authored authored [70 0])
+        connected (m/connect copied 4 (ids [:nodes 1]))
+        both (m/molecular-items connected (set (keys (:nodes connected))))]
+    (is (= :edit (repeat-units/selection-mode authored whole)))
+    (is (repeat-units/removable-selection? authored whole))
+    (is (= chain (dissoc removed :warnings)))
+    (is (empty? (:warnings removed)))
+    (is (= (:nodes chain) (:nodes (chemistry/require-chemical-graph removed))))
+    (is (nil? (repeat-units/selection-mode connected both)))
+    (is (thrown-with-msg? js/Error #"single repeat unit" (repeat-units/remove-unit connected both)))))
+
+(deftest removed-native-repeats-stay-removed-after-svg-reopen
+  (let [opened (cdxml/read (fs/readFileSync "test/fixtures/native/annotated-repeat-unit.cdxml" "utf8"))
+        ids (map (comp ffirst val) (group-by (comp :bracket-peers val) (:objects opened)))
+        removed (reduce (fn [document id] (repeat-units/remove-unit document #{[:objects id]})) opened ids)
+        ;; Preserve a warning for a separate source group with no rendered marks.
+        opaque-warning {:kind :unsupported-chemistry :feature :bracketed-group :unrendered-brackets? true}
+        restored (-> removed (update :warnings conj opaque-warning) svg/write svg/read)]
+    (is (= (select-keys opened [:nodes :bonds]) (select-keys restored [:nodes :bonds])))
+    (is (empty? (:objects restored)))
+    (is (= [opaque-warning] (filter #(= :bracketed-group (:feature %)) (:warnings restored))))))
+
 (deftest a-label-only-edit-keeps-mixed-bracket-shapes
   (let [square (repeat-units/create chain unit :square "n")
         round (repeat-units/create chain unit :round "n")

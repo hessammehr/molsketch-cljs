@@ -19,10 +19,17 @@
 
 (defn selected-marks [document selection]
   (let [selection (into #{} (mapcat #(groups/leaves (:groups document) %)) selection)
-        atoms (m/selection-nodes document selection)]
+        atoms (m/selection-nodes document selection)
+        ;; Area selection carries structural brackets through their atoms.
+        whole-molecule? (delay (and (every? (comp #{:nodes :bonds} first) selection)
+                                    (= atoms (m/component document (first atoms)))))]
     (filter (fn [[id mark]]
               (and (= :bracket (:kind mark)) (seq (:bracket-peers mark))
-                   (or (selection [:objects id]) (= atoms (inside-atoms mark)))))
+                   (or (selection [:objects id])
+                       (let [inside (inside-atoms mark)]
+                         (and (seq inside)
+                              (or (= atoms inside)
+                                  (and (every? atoms inside) @whole-molecule?)))))))
             (:objects document))))
 
 (defn- selected-peer-sets [document selection]
@@ -37,18 +44,30 @@
 (defn removable-selection? [document selection]
   (when-let [[_ mark] (first (selected-marks document selection))]
     (let [atoms (inside-atoms mark)
-          peers (:bracket-peers mark)]
-      (and (every? atoms (m/selection-nodes document selection))
-           (every? (fn [[kind id]]
+          peers (:bracket-peers mark)
+          picked-atoms (m/selection-nodes document selection)]
+      (and (every? (fn [[kind id]]
                      (case kind
                        (:nodes :bonds) true
                        :objects (peers id)
                        false))
-                   selection)))))
+                   selection)
+           (or (every? atoms picked-atoms)
+               (every? (m/component document (first atoms)) picked-atoms))))))
 
 (defn remove-unit [document selection]
   (if-let [mark (first (selected-unit document selection))]
-    (m/delete-selection document (into #{} (map #(vector :objects %)) (:bracket-peers mark)))
+    (let [inside (inside-atoms mark)
+          removed (m/delete-selection document (into #{} (map #(vector :objects %)) (:bracket-peers mark)))
+          shared-members? (some #(and (seq (:bracket-peers %)) (= inside (inside-atoms %)))
+                                (vals (:objects removed)))]
+      (cond-> removed
+        (and (seq inside) (contains? removed :warnings) (not shared-members?))
+        (update :warnings (fn [warnings]
+                            (filterv (fn [{:keys [feature items unrendered-brackets?]}]
+                                       (not (and (= :bracketed-group feature) (not unrendered-brackets?)
+                                                 (= inside (m/selection-nodes document items)))))
+                                     warnings)))))
     (throw (ex-info "Select an existing repeat unit" {}))))
 
 (defn settings [marks]

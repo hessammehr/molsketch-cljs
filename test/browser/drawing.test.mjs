@@ -32811,10 +32811,27 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await page.keyboard.down("Shift");
   await page.mouse.click(...await lineEnd(canvas, 0, 1));
   await page.keyboard.up("Shift");
-  await removeBrackets.waitFor({ state: "detached" });
+  await removeBrackets.waitFor();
   await page.keyboard.down("Shift");
-  await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await page.mouse.click(...await lineEnd(canvas, 4, 1));
   await page.keyboard.up("Shift");
+  await removeBrackets.waitFor({ state: "detached" });
+
+  await deselect();
+  const unitBounds = await canvas.locator('[data-repeat-bracket="square"], [data-bond]').evaluateAll(items => {
+    const marks = items.filter(item => item.matches("[data-repeat-bracket]"));
+    const chain = items.filter(item => item.matches("[data-bond]")).slice(0, 4);
+    const boxes = [...marks, ...chain].map(item => item.getBoundingClientRect());
+    return [Math.min(...boxes.map(box => box.left)) - 10, Math.min(...boxes.map(box => box.top)) - 10,
+      Math.max(...boxes.map(box => box.right)) + 10, Math.max(...boxes.map(box => box.bottom)) + 10];
+  });
+  await page.mouse.move(unitBounds[0], unitBounds[1]);
+  await page.mouse.down();
+  await page.mouse.move(unitBounds[2], unitBounds[3], { steps: 6 });
+  await page.mouse.up();
+  await selectionAction(page, "Bond formatting").getByText("4 bonds", { exact: true }).waitFor({ state: "attached" });
+  await removeBrackets.waitFor();
+  await screenshot(page, "remove-box-selected-repeat-unit.png");
   await removeBrackets.click();
   await page.getByRole("status").getByText("Repeat unit removed", { exact: true }).waitFor();
   assert.equal(await brackets.count(), 2);
@@ -33054,6 +33071,15 @@ test("remove one repeat unit by touch without deleting its chemistry", async t =
     assert.equal(await brackets.count(), 2);
     assert.equal(await removedLabel.count(), 0);
   }
+  await page.touchscreen.tap(...await svgGlyphPoint(keptLabel));
+  await remove.tap();
+  await status.getByText("Repeat unit removed", { exact: true }).waitFor();
+  await keptLabel.waitFor({ state: "detached" });
+  const clean = await saveChainFixture(page, tools, "all-repeats-removed", "svg");
+  await open(clean);
+  await status.getByText(`Opened ${clean.name}`, { exact: false }).waitFor();
+  assert.equal(await brackets.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
 test("preview and remove a repeat unit through Commands while keeping the user's selection", async t => {

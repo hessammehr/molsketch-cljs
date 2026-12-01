@@ -2797,11 +2797,14 @@
     document))
 
 (defn restore-legacy-brackets [document]
-  (let [{:keys [tree baseline]} (:cdx-source document)]
-    (if (and tree (not-any? #(= :bracket (:kind %)) (vals (:objects document)))
+  (let [{:keys [tree baseline]} (:cdx-source document)
+        bracket? #(= :bracket (:kind %))]
+    ;; Older snapshots omitted the marks from both the drawing and its baseline.
+    (if (and tree (not-any? bracket? (vals (:objects document)))
+             (not-any? bracket? (vals (:objects baseline)))
              (some #(= :bracketed-group (:feature %)) (:warnings document)))
       (let [marks (fn [source]
-                    (into {} (filter (fn [[_ object]] (= :bracket (:kind object)))) (:objects (read source))))
+                    (into {} (filter (comp bracket? val)) (:objects (read source))))
             original (marks tree)
             current (marks (move-bracket-graphics tree baseline document))]
         (-> document
