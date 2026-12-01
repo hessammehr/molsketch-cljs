@@ -10,6 +10,8 @@ Hover over a **Copy** or **Save** heading, or tap it on a touch screen. A short 
 
 With **File** focused, press **↓** to open it. Use **↑ / ↓** to move between commands and **Home / End** to jump to the first or last. Press **→** or **Enter** to enter **Copy**, **Save**, or their selection submenus. **←** or **Esc** returns to the heading.
 
+When a save or copy has format limitations, the status bar points to **File → Transfer details…**. Read the full notices there, including alternate formats that retain affected content. The details stay available until the next transfer or drawing.
+
 Drag the **SVG** row under **Save** or **Save selection** to an editor that accepts SVG drag data. A drop back into Molsketch keeps the chemistry editable. Click the same row to download the SVG for desktop file import. If embedded artwork needs preparation, the status line tells you when the SVG is ready to drag. [Browser drag data](https://html.spec.whatwg.org/multipage/dnd.html)
 
 Shift-click individual bonds to transfer just those strokes and their endpoints. The transform frame keeps those strokes highlighted. A marquee around atoms includes the bonds between the enclosed atoms.

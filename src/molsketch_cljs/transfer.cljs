@@ -421,6 +421,9 @@
                   #js {"text/plain" (.then text #(js/Blob. #js [%] #js {:type "text/plain"}))})])
     (.then text #(.writeText clipboard %))))
 
+(defn result-message [{:keys [message warnings]} separator]
+  (str/join separator (cond->> warnings message (cons message))))
+
 (defn copy-chemdraw [document]
   (cond
     (empty? (m/all-items document))
@@ -441,8 +444,8 @@
                   (.writeText clipboard (cdxml/write-for-transfer document)))]
       (-> (js/Promise.all #js [prepared write])
           (.then (fn [[document]]
-                   (str/join " · " (concat ["CDXML copied. Use Paste Special in ChemDraw."]
-                                           (analysis/warnings document) (cdxml/export-warnings document)))))))))
+                   {:message "CDXML copied. Use Paste Special in ChemDraw."
+                    :warnings (concat (analysis/warnings document) (cdxml/export-warnings document))}))))))
 
 (defn copy-smiles [document]
   (if-let [clipboard (.-clipboard js/navigator)]
@@ -453,12 +456,11 @@
       (-> (js/Promise.all #js [text write-result])
           (.then (fn [[text clipboard-error]]
                    (when clipboard-error (throw clipboard-error))
-                   (str (cond (and (seq (:schemes document)) (str/includes? text " |")) "Reaction CXSMILES copied"
-                              (seq (:schemes document)) "Reaction SMILES copied"
-                              (str/includes? text " |") "CXSMILES copied"
-                              :else "SMILES copied")
-                        (when-let [warnings (seq (reaction-smiles/warnings document))]
-                          (str " · " (str/join " · " warnings))))))))
+                   {:message (cond (and (seq (:schemes document)) (str/includes? text " |")) "Reaction CXSMILES copied"
+                                   (seq (:schemes document)) "Reaction SMILES copied"
+                                   (str/includes? text " |") "CXSMILES copied"
+                                   :else "SMILES copied")
+                    :warnings (concat (reaction-smiles/warnings document) (drawing/embedded-artwork-omission document))}))))
     (js/Promise.reject (js/Error. "Clipboard access is unavailable. Save a SMILES file instead."))))
 
 (defn copy-drawio [document]
@@ -479,8 +481,8 @@
                   (write-deferred-text clipboard (.then export #(:source %))))]
       (-> (js/Promise.all #js [export write prepared])
           (.then (fn [[{:keys [warnings]} _ document]]
-                   (str/join " · " (cons "Diagram copied. Use Edit → Paste in draw.io."
-                                         (concat (analysis/warnings document) (drawing/artwork-warnings document) warnings)))))))))
+                   {:message "Diagram copied. Use Edit → Paste in draw.io."
+                    :warnings (concat (analysis/warnings document) (drawing/artwork-warnings document) warnings)}))))))
 
 (defn copy-svg [document]
   (if-let [clipboard (.-clipboard js/navigator)]
@@ -506,6 +508,6 @@
                   (copy-link))]
       (-> (js/Promise.all #js [write export prepared])
           (.then (fn [[message {:keys [warnings]} document]]
-                   (str/join " · " (cons message (concat (analysis/warnings document)
-                                                         (drawing/artwork-warnings document) warnings)))))))
+                   {:message message
+                    :warnings (concat (analysis/warnings document) (drawing/artwork-warnings document) warnings)}))))
     (js/Promise.reject (js/Error. "Clipboard access is unavailable. Use Save SVG."))))

@@ -319,18 +319,45 @@
            #(finish-file-open! session request % nil)
            #(finish-file-open! session request nil %))))
 
-(defn- transfer-failed! [{:keys [app-state]} base prefix error]
+(defn- begin-transfer! [{:keys [app-state]}]
+  (let [request (js-obj)]
+    (swap! app-state #(-> %
+                         (assoc :transfer-request request)
+                         (dissoc :transfer-details :chemistry-issue :chemistry-check)))
+    request))
+
+(defn- finish-transfer! [{:keys [app-state]} request label heading result separator]
+  (let [result (update result :warnings (comp vec distinct))
+        text (transfer/result-message result separator)]
+    (swap! app-state
+           (fn [state]
+             (if (identical? request (:transfer-request state))
+               (cond-> (-> state (dissoc :transfer-request) (assoc :message text))
+                 (seq (:warnings result))
+                 (assoc :transfer-details (assoc result :heading heading :status text :hint (str label " notices in File"))))
+               state)))))
+
+(defn- transfer-failed! [{:keys [app-state]} base prefix error & [request]]
   (let [{:keys [kind atoms]} (ex-data error)
         text (str prefix (.-message error))
         sites (when (#{:invalid-valence :invalid-aromaticity} kind)
                 (into #{} (keep #(when (get-in base [:nodes %]) [:nodes %])) atoms))]
     (swap! app-state
            (fn [state]
-             (if (identical? base (editor/document state))
-               (if (and (seq sites) (identical? base (get-in state [:history :present])))
-                 (assoc state :chemistry-issue {:findings [{:message text :items sites}] :index 0} :message nil)
-                 (assoc state :message text))
-               state)))))
+             (if (and request (not (identical? request (:transfer-request state))))
+               state
+               (let [state (cond-> state request (dissoc :transfer-request))]
+                 (if (identical? base (editor/document state))
+                   (if (and (seq sites) (identical? base (get-in state [:history :present])))
+                     (assoc state :chemistry-issue {:findings [{:message text :items sites}] :index 0} :message nil)
+                     (assoc state :message text))
+                   state)))))))
+
+(def ^:private save-formats
+  [[:native "Editable drawing"] [:svg "SVG"] [:emf "EMF"] [:pdf "PDF…"] [:drawio "draw.io"] [:cdx "CDX"]
+   [:cdxml "CDXML"] [:mol "MOL"] [:sdf "SDF"] [:rxn "RXN"] [:smiles "SMILES"]])
+
+(def ^:private transfer-format-names (into {} save-formats))
 
 (defn copy! [{:keys [app-state] :as session} format selection?]
   (let [[copy action] (case format
@@ -339,15 +366,17 @@
                         :drawio [transfer/copy-drawio "copy for draw.io"]
                         :smiles [transfer/copy-smiles "copy SMILES"])
         base (current session)
-        failed! #(transfer-failed! session base (str "Could not " action ": ") %)]
-    (swap! app-state dissoc :chemistry-issue :chemistry-check)
+        label (transfer-format-names format)
+        heading (str (if (and selection? (seq (:selection @app-state))) "Copied selection as " "Copied ") label)
+        request (begin-transfer! session)
+        failed! #(transfer-failed! session base (str "Could not " action ": ") % request)]
     (try
       (let [document (cond
                        (not selection?) (current session)
                        (= :smiles format) (exported-reaction session)
                        :else (exported session))]
         (-> (copy document)
-            (.then #(message! session %))
+            (.then #(finish-transfer! session request label heading % " · "))
             (.catch failed!)))
       (catch :default error (failed! error)))))
 
@@ -371,7 +400,7 @@
             (throw (ex-info "The drawing changed. Open the scheme again." {})))
           (let [document (reaction-edit/copy-drawing reaction-edit scope)
                 copy (if (= :cdxml format) transfer/copy-chemdraw transfer/copy-svg)]
-            (-> (copy document) (.then done!) (.catch failed!)))
+            (-> (copy document) (.then #(done! (transfer/result-message % " · "))) (.catch failed!)))
           (catch :default error (failed! error)))))))
 
 (defn cut! [{:keys [app-state] :as session}]
@@ -388,7 +417,7 @@
           (let [document (editor/document state)
                 selection (m/expand-selection document (:selection state))]
             (-> (transfer/copy-svg (m/copy-document document selection))
-                (.then #(finish! true (str "Selection cut · " %)))
+                (.then #(finish! true (str "Selection cut · " (transfer/result-message % " · "))))
                 (.catch failed!)))
           (catch :default error (failed! error)))))))
 
@@ -733,7 +762,7 @@
                         warnings)))
       :native (download (native/write document) "application/edn" "drawing.molsketch"))))
 
-(defn- export-message [document format format-warnings circles?]
+(defn- export-result [document format format-warnings circles?]
   (let [warnings (seq (concat (when (#{:svg :emf :drawio :cdx :cdxml :native} format)
                                 (analysis/warnings document))
                        (case format
@@ -744,10 +773,10 @@
                         :smiles (concat (reaction-smiles/warnings document) (drawing/embedded-artwork-omission document))
                         nil)))]
     (cond
-      warnings (str/join " " warnings)
+      warnings {:warnings warnings}
       (and (#{:mol :sdf} format) (some #(not= :bracket (:kind %)) (vals (:objects document))))
-      "Chemical structure exported. Captions and arrows remain in the drawing."
-      :else "Drawing exported")))
+      {:warnings ["Chemical structure exported. Captions and arrows remain in the drawing."]}
+      :else {:message "Drawing exported"})))
 
 (defn save! [{:keys [app-state] :as session} format & [selection? chemdraw-stereobonds?]]
   (let [state @app-state
@@ -757,17 +786,19 @@
                    (not selection?) base
                    (#{:smiles :rxn} format) (exported-reaction session)
                    :else (exported session))
-        circles? (:chemdraw-circles? state)]
-    (swap! app-state dissoc :chemistry-issue :chemistry-check)
+        circles? (:chemdraw-circles? state)
+        label (transfer-format-names format)
+        heading (str (if selection? "Saved selection as " "Saved ") label)
+        request (begin-transfer! session)]
     (-> (analysis/await-pending document)
         (.then (fn [document]
                  (if (and chemdraw-stereobonds? (#{:cdx :cdxml} format))
                    (chemistry/prepare-chemdraw-stereo document)
                    document)))
         (.then (fn [document]
-                 (-> (js/Promise.resolve (download-drawing! document format circles? opened selection?))
-                     (.then #(message! session (export-message document format % circles?))))))
-        (.catch #(transfer-failed! session base "Export failed: " %)))))
+                 (.then (js/Promise.resolve (download-drawing! document format circles? opened selection?))
+                        #(finish-transfer! session request label heading (export-result document format % circles?) " "))))
+        (.catch #(transfer-failed! session base "Export failed: " % request)))))
 
 (defn print! [{:keys [app-state] :as session} & [selection?]]
   (let [document (if selection? (exported session) (current session))
@@ -4161,10 +4192,6 @@
     {:on-key-down #(navigate-file-menu! "button:not(:disabled), input:not(:disabled)" %)}
     content]])
 
-(def ^:private save-formats
-  [[:native "Editable drawing"] [:svg "SVG"] [:emf "EMF"] [:pdf "PDF…"] [:drawio "draw.io"] [:cdx "CDX"]
-   [:cdxml "CDXML"] [:mol "MOL"] [:sdf "SDF"] [:rxn "RXN"] [:smiles "SMILES"]])
-
 (defn- copy-submenu [session selection?]
   [file-submenu (if selection? "Copy selection" "Copy")
    (for [[format label] [[:svg "Vector artwork"] [:cdxml "ChemDraw"] [:drawio "draw.io"] [:smiles "SMILES"]]]
@@ -4260,6 +4287,9 @@
       {:on-pointer-move #(hover-file-submenu! hover %)
        :on-pointer-leave #(clear-file-hover! hover)
        :on-key-down #(navigate-file-menu! ":scope > button:not(:disabled), :scope > .file-submenu > summary" %)}
+      (when (:transfer-details state)
+        [menu-action session "Transfer details…"
+         #(swap! (:app-state session) assoc-in [:transfer-details :open?] true) {:dialog? true}])
       [menu-action session "New drawing" #(new-drawing! session)]
       [:button {:type "button" :title "Replace the current drawing" :aria-description "Replace the current drawing"
                 :on-click #(choose-drawing-files! % false)} "Open drawing…"]
@@ -4295,6 +4325,8 @@
       (when (seq (:selection state)) [save-submenu session true])
       [chemdraw-save-options session state document]]
      {:aria-label "File" :title "File"
+      :data-transfer-notice (when (:transfer-details state) true)
+      :aria-description (when (:transfer-details state) "Transfer details available")
       :on-key-down #(open-tool-variants! % (.-parentElement (.-currentTarget %)))}
      {:on-pointer-down-capture #(clear-file-hover! hover)
       :on-key-down-capture #(clear-file-hover! hover)
@@ -6264,6 +6296,8 @@
 (defn- dismiss-on-pointer-down! [{:keys [app-state svg-element]} event]
   (let [target (.-target event)]
     (dismiss-menus! (.-currentTarget event) target)
+    (when (and (get-in @app-state [:transfer-details :open?]) (not (.closest target ".transfer-details")))
+      (swap! app-state update :transfer-details dissoc :open?))
     (when (and (:item-menu @app-state) (not (.closest target ".item-menu, .shortcuts-list")))
       (swap! app-state dissoc :item-menu)
       (when (and (touch-event? event) (some-> @svg-element (.contains target)))
@@ -6870,9 +6904,33 @@
      (tool-icons/icon :cancel)]]
    [:p (chemistry-issue-message issue)]])
 
-(defn- editor-footer [session message]
+(defn- transfer-details-panel [{:keys [app-state svg-element]} {:keys [heading message warnings]}]
+  (let [close! (fn []
+                 (swap! app-state update :transfer-details dissoc :open?)
+                 (events/focus-canvas! @svg-element))]
+    [:section.transfer-details
+     {:role "dialog" :aria-label "Transfer details"
+      :on-key-down (fn [event]
+                     (.stopPropagation event)
+                     (when (= "Escape" (.-key event))
+                       (.preventDefault event)
+                       (close!)))}
+     [:header
+      [:strong heading]
+      [:button {:type "button" :aria-label "Close transfer details" :title "Close transfer details (Esc)"
+                :auto-focus true :on-click close!}
+       (tool-icons/icon :cancel)]]
+     [:div.transfer-details-content {:tab-index 0 :role "region" :aria-label "Transfer notices"}
+      (when message [:p message])
+      [:ul (for [warning warnings] ^{:key warning} [:li warning])]]]))
+
+(defn- editor-footer [session message {:keys [status hint]}]
   [:footer.editor-status
-   [:span {:role "status" :title message} message]
+   [:span {:role "status" :title message}
+    (if (and hint (= status message))
+      [:<> [:span.transfer-status-message message]
+       [:span {:aria-hidden true} hint]]
+      message)]
    [fit-drawing-control session]])
 
 (defn- message-with-analysis [document message]
@@ -7342,6 +7400,8 @@
           [:button {:type "button" :disabled (str/blank? value)
                     :on-click #(submit-structure! session input true)} "Preview placement"]
           [:button {:type "submit" :disabled (str/blank? value)} "Insert"]]]])
+     (when (get-in state [:transfer-details :open?])
+       [transfer-details-panel session (:transfer-details state)])
      [editor-footer session
         (or (when destination-choice (reaction-panel/destination-status destination-choice (:error reaction)))
              (when reaction (reaction-panel/feedback reaction (editor/map-gesture state)))
@@ -7442,4 +7502,5 @@
                  "Drag to move selection · Enter edits ring fill"
                  "Drag to move molecule · Enter edits ring fill · Right-click for ring options"))
              (when start? "Paste SMILES or drop a file")
-             (tool-hint state))]]))
+             (tool-hint state))
+      (:transfer-details state)]]))

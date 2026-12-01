@@ -431,6 +431,17 @@
 }
 :where(.molsketch-editor) .editor-status { display: flex; flex: 0 0 27px; align-items: center; gap: 6px; padding-inline: 8px 4px; border-top: 1px solid #dce2de; color: #52605c; font-size: 13px; }
 :where(.molsketch-editor) .editor-status [role=status] { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.molsketch-editor) .editor-status .transfer-status-message { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+:where(.molsketch-editor) .file-menu > summary[data-transfer-notice] { position: relative; }
+:where(.molsketch-editor) .file-menu > summary[data-transfer-notice]::before { content: ""; position: absolute; top: 3px; right: 2px; width: 6px; height: 6px; border-radius: 50%; background: #a86b00; }
+:where(.molsketch-editor) .transfer-details { position: absolute; z-index: 8; top: 6px; left: 6px; display: flex; flex-direction: column; width: min(390px, calc(100% - 12px)); max-height: calc(100% - 12px); background: #fff; border: 1px solid #cdd6d2; border-radius: 6px; box-shadow: 0 7px 23px #26383b23; }
+:where(.molsketch-editor) .transfer-details header { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 4px 6px 4px 9px; border-bottom: 1px solid #dce2de; }
+:where(.molsketch-editor) .transfer-details button { display: grid; place-items: center; min-width: 26px; min-height: 26px; padding: 2px; }
+:where(.molsketch-editor) .transfer-details-content { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 7px 9px; overflow-wrap: anywhere; font-size: 13px; line-height: 1.35; }
+:where(.molsketch-editor) .transfer-details-content:focus-visible { outline: 2px solid #367d80; outline-offset: -2px; }
+:where(.molsketch-editor) .transfer-details-content ul { margin: 0; padding-inline-start: 16px; }
+:where(.molsketch-editor) .transfer-details-content li + li { margin-top: 5px; }
+:where(.molsketch-editor) .transfer-details-content p { margin: 0 0 5px; }
 :where(.molsketch-editor) .editor-fit-drawing { display: grid; place-items: center; width: 28px; height: 24px; padding: 2px; border-color: transparent; background: transparent; color: inherit; }
 :where(.molsketch-editor[data-short-pane]) .editor-status { flex-basis: 24px; font-size: 12px; }
 :where(.molsketch-editor[data-short-pane]) .editor-fit-drawing { height: 22px; }

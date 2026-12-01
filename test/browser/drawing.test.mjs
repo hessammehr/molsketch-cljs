@@ -444,6 +444,113 @@ test("zoom out and pan after fitting an imported specimen in a short pane", asyn
   await screenshot(page, "specimen-restored-after-low-zoom.png");
 });
 
+test("read a full CDX export notice from File in a short pane", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 220, height: 180 } });
+  const file = tools.getByLabel("File", { exact: true });
+  const footer = page.locator(".editor-status");
+  const open = async source => {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(source);
+    await countBonds(121);
+  };
+  await open(resolve(import.meta.dirname, "../fixtures/native/specimen-resaved.cdxml"));
+  const before = await lineGeometry(canvas);
+  const initialCanvas = await canvas.boundingBox();
+  const saved = await saveChainFixture(page, tools, "specimen-notices", "cdx");
+  const cue = footer.getByText("CDX notices in File", { exact: true });
+  await cue.waitFor({ timeout: 3000 });
+  assert.ok(await cue.evaluate(el => el.getBoundingClientRect().right <= el.closest('[role="status"]').getBoundingClientRect().right));
+  assert.deepEqual(await canvas.boundingBox(), initialCanvas);
+  assert.deepEqual(await footer.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))),
+    ["Fit drawing in canvas"]);
+  await screenshot(page, "cdx-notice-cue.png");
+
+  await file.press("ArrowDown");
+  const details = tools.getByRole("button", { name: "Transfer details…", exact: true });
+  await details.press("Enter");
+  const panel = page.getByRole("dialog", { name: "Transfer details" });
+  await panel.getByText("Saved CDX", { exact: true }).waitFor();
+  await panel.getByText("CDX conversion omits some CDXML-only properties or objects. Save CDXML or the drawing to retain them.",
+    { exact: true }).waitFor();
+  const close = panel.getByRole("button", { name: "Close transfer details", exact: true });
+  assert.ok(await close.evaluate(button => button === document.activeElement));
+  await screenshot(page, "cdx-notice-details.png");
+  await close.press("Escape");
+  await panel.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), before);
+  assert.deepEqual(await canvas.boundingBox(), initialCanvas);
+  await file.click();
+  await details.click();
+  await panel.waitFor();
+  await close.click();
+  await panel.waitFor({ state: "detached" });
+
+  await open(saved);
+  await page.getByRole("status").getByText(/Opened specimen-notices.cdx/).waitFor();
+  await file.click();
+  assert.equal(await details.count(), 0, "opening a drawing clears the previous transfer's details");
+  await file.press("Escape");
+  await saveChainFixture(page, tools, "specimen-notices-reopened", "molsketch");
+  await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
+  await file.click();
+  assert.equal(await details.count(), 0, "a clean export has no notice control");
+});
+
+test("review a ChemDraw copy notice by touch and save the complete vector artwork", async t => {
+  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+    viewport: { width: 280, height: 184 }, hasTouch: true,
+  });
+  await tool("Benzene");
+  await click(63, 45);
+  await countBonds(6);
+  await tool("Select");
+  const dataTransfer = await page.evaluateHandle(() => {
+    const data = new DataTransfer();
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="18"><rect width="24" height="18" fill="#2D7378"/></svg>';
+    data.items.add(new File([svg], "vector-panel.svg", { type: "image/svg+xml" }));
+    return data;
+  });
+  const [clientX, clientY] = await point([199, 45]);
+  await canvas.dispatchEvent("drop", { dataTransfer, clientX, clientY });
+  const graphic = canvas.locator("[data-svg-artwork]");
+  await graphic.waitFor();
+  await canvas.press("ControlOrMeta+a");
+  const chromiumClipboard = process.env.MOLSKETCH_BROWSER_ENGINE !== "webkit";
+  if (chromiumClipboard) await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  const file = tools.getByLabel("File", { exact: true });
+  await file.tap();
+  await openFileSubmenu(tools, "Copy selection", "tap");
+  await tools.getByRole("button", { name: "ChemDraw", exact: true }).tap();
+  await page.locator(".editor-status").getByText("CDXML notices in File", { exact: true }).waitFor();
+  await file.tap();
+  await tools.getByRole("button", { name: "Transfer details…", exact: true }).tap();
+  const panel = page.getByRole("dialog", { name: "Transfer details" });
+  await panel.getByText("Copied selection as CDXML", { exact: true }).waitFor();
+  await panel.getByText("CDXML copied. Use Paste Special in ChemDraw.", { exact: true }).waitFor();
+  await panel.getByText("ChemDraw shows embedded artwork as dashed frames. Save SVG for the complete drawing.", { exact: true }).waitFor();
+  if (chromiumClipboard) {
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    const xml = new DOMParser().parseFromString(copied, "application/xml");
+    assert.equal(xml.getElementsByTagName("b").length, 6);
+    assert.equal([...xml.getElementsByTagName("graphic")].filter(graphic =>
+      graphic.getAttribute("RectangleType")?.includes("Dashed")).length, 1);
+    if (process.env.MOLSKETCH_BROWSER_ARTIFACTS)
+      await writeFile(resolve(process.env.MOLSKETCH_BROWSER_ARTIFACTS, "copied-chemistry-with-frame.cdxml"), copied);
+  }
+  await screenshot(page, "chemdraw-copy-notice-touch.png");
+  await panel.getByRole("button", { name: "Close transfer details", exact: true }).tap();
+  await panel.waitFor({ state: "detached" });
+
+  const saved = await saveChainFixture(page, tools, "copied-chemistry-and-vector-panel", "svg", true);
+  await page.getByRole("status").getByText("Drawing exported", { exact: true }).waitFor();
+  await file.tap();
+  assert.equal(await tools.getByRole("button", { name: "Transfer details…", exact: true }).count(), 0);
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  await graphic.waitFor();
+});
+
 test("fit a narrow molecule beside the toolbar in a shallow pane at the original zoom", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t, { viewport: { width: 280, height: 184 } });
   await tools.getByLabel("File", { exact: true }).click();

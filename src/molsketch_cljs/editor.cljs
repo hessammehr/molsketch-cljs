@@ -188,8 +188,8 @@
 (defn opened-filename [{:keys [drawing-bookmarks history]}]
   (get-in drawing-bookmarks [(drawing-start drawing-bookmarks history) :filename]))
 
-(defn- clear-drawing-imports [state]
-  (dissoc state :pending-imports :pending-open :last-insert :paste-placement?))
+(defn- clear-drawing-transfers [state]
+  (dissoc state :pending-imports :pending-open :last-insert :paste-placement? :transfer-request :transfer-details))
 
 (defn report-open [state text]
   (assoc state :message {:open-result text}))
@@ -253,7 +253,7 @@
   (let [history (:history state)
         next (-> (assoc state :selection #{} :hover nil)
                  (record-document document nil {:replace? true :force? (not= filename (opened-filename state))})
-                 clear-drawing-imports
+                 clear-drawing-transfers
                  (dissoc :cursor :template :template-point :template-preview :template-modifiers :touch)
                  (cond-> (= :template (:tool state)) (assoc :tool :select)))
         updated (:history next)]
@@ -5597,7 +5597,7 @@
           (assoc :message message))
       (let [{:keys [center zoom]} (get drawing-bookmarks to)]
         (-> state
-            clear-drawing-imports
+            clear-drawing-transfers
             (assoc :selection #{})
             (update-in [:drawing-bookmarks from] merge (view-bookmark previous))
             (cond-> center (change-view (centered-view center zoom size) size))
