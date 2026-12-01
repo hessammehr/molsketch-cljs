@@ -274,7 +274,7 @@
 
 (deftest label-typography-preserves-imported-formulas
   (let [source (str "<CDXML LabelFont='3'><fonttable><font id='3' name='Helvetica Bold'/></fonttable>"
-                    "<page id='10'><fragment id='11'><n id='1' p='20 20'/>"
+                    "<page id='10'><fragment id='11'><n id='1' p='6 20'/>"
                     "<n id='2' p='35 20' Element='7' Charge='1' Isotope='15' NumHydrogens='3'>"
                     "<t p='30 23' BoundingBox='30 17 50 25'><s font='3' face='64' size='10'>15</s>"
                     "<s font='3' face='96' size='10'>NH3+</s></t></n><b id='3' B='1' E='2'/>"
@@ -295,6 +295,8 @@
     (is (every? #(= "Helvetica" (:font %)) (drawing/atom-runs (editor/document regular) 2)))
     (is (= "Helvetica" (get-in (atoms/update-node {:elem :O} {:label-face 0} "Helvetica Bold") [:style :font])))
     (is (nil? (get-in (editor/document draft) [:nodes 2 :label-box])))
+    (is (drawing/bond-ink-box (drawing/bond document 3)))
+    (is (= [6 20] (get-in document [:nodes 1 :pos])))
     (is (= [35 20] (get-in document [:nodes 2 :pos])))
     (is (= original (editor/document (editor/cancel draft)) (editor/document (editor/undo applied))))
     (is (= document (editor/document (editor/redo (editor/undo applied)))))

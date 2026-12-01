@@ -956,7 +956,9 @@ async function chooseSelectionCommand(page, drawer, action, input = "click") {
 
 async function sampleTextSize(page, input = "click") {
   const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
-  const trigger = toolbar.getByRole("button", { name: /^(Typography|Selection options)$/ });
+  await toolbar.waitFor();
+  const typography = toolbar.getByRole("button", { name: "Typography", exact: true });
+  const trigger = await typography.count() ? typography : toolbar.getByRole("button", { name: "Selection options", exact: true });
   await trigger[input]();
   await toolbar.getByRole("menuitem", { name: "Sample size from drawing…", exact: true })[input]();
 }
@@ -49823,6 +49825,77 @@ test("edit a styled imported atom label without losing its runs or element", asy
   await typed.waitFor({ state: "detached" });
   await canvas.getByText(/^(18OH|18HO)$/).waitFor();
   assert.equal((await save("smiles")).buffer.toString().trim(), "C[18OH]");
+});
+
+test("keep short bonds visible during atom label formatting", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 640, height: 460 } });
+  const source = `<CDXML BondLength="14.3984375" LineWidth="0.907073974609375" MarginWidth="1.6015625" LabelFont="3" LabelSize="10">
+    <fonttable><font id="3" charset="utf-8" name="Helvetica"/></fonttable>
+    <page id="10"><fragment id="11"><n id="1" p="146 128"/><n id="2" p="160 120" Element="8"/>
+      <n id="3" p="173 120" Element="7"/><n id="4" p="187 128"/>
+      <b id="5" B="1" E="2" Order="1"/><b id="6" B="2" E="3" Order="1"/><b id="7" B="3" E="4" Order="1"/>
+    </fragment></page></CDXML>`;
+  const status = page.getByRole("status");
+  const open = async input => {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(input);
+    await status.getByText(`Opened ${input.name}`, { exact: false }).waitFor();
+    await countBonds(3);
+  };
+  await open({ name: "short-labelled-bond.cdxml", mimeType: "application/xml", buffer: Buffer.from(source) });
+  const original = await lineGeometry(canvas);
+  assert.equal(original.length, 3);
+  const oxygen = canvas.getByText("O", { exact: true });
+  await clickSvgGlyph(page, oxygen);
+  await selectionAction(page, "Atom label").click();
+  const inspector = page.getByRole("dialog", { name: "Edit atom", exact: true });
+  const apply = inspector.getByRole("button", { name: "Apply", exact: true });
+  await inspector.getByRole("button", { name: "Atom properties", exact: true }).click();
+  await inspector.getByText("Label typography", { exact: true }).click();
+  const size = inspector.getByRole("textbox", { name: "Label size (pt)", exact: true });
+  const error = inspector.getByRole("alert").getByText(/The label would hide a bond/);
+  await size.fill("30");
+  await error.waitFor();
+  assert.equal(await apply.isDisabled(), true);
+  assert.ok(await error.evaluate(element => {
+    const warning = element.getBoundingClientRect();
+    const tools = element.closest(".atom-label-tools").getBoundingClientRect();
+    return warning.top >= tools.top && warning.bottom <= tools.bottom;
+  }), "the explanation stays visible with the size field scrolled into view");
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await size.press("Enter");
+  await error.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await screenshot(page, "atom-label-would-hide-bond.png");
+
+  await size.fill("16");
+  await error.waitFor({ state: "detached" });
+  const enlarged = canvas.locator('tspan[font-size="16"]').filter({ hasText: /^O$/ });
+  await enlarged.waitFor();
+  const preview = await lineGeometry(canvas);
+  assert.equal(preview.length, original.length);
+  assert.notDeepEqual(preview, original);
+  await apply.click();
+  await inspector.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  await canvas.press("ControlOrMeta+z");
+  await enlarged.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), original);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await enlarged.waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+
+  const save = format => saveChainFixture(page, tools, "resized-oxygen-label", format);
+  const saved = await save("cdxml");
+  const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  assert.deepEqual([...xml.getElementsByTagName("n")].map(atom => atom.getAttribute("p")).sort(),
+    ["146 128", "160 120", "173 120", "187 128"]);
+  for (const input of [saved, await save("cdx"), await save("svg")]) {
+    await open(input);
+    await enlarged.waitFor();
+    assert.deepEqual(await lineGeometry(canvas), preview);
+  }
+  await screenshot(page, "atom-label-with-visible-bonds.png");
 });
 
 test("give the inline bromide minus a full-width glyph and a clear gap", async t => {

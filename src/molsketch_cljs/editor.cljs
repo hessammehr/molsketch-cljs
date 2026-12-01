@@ -1897,17 +1897,24 @@
                     (seq (:label-runs node)) (assoc :label-runs (:runs scaled)))))
       document)))
 
+(defn- newly-hidden-label-bond [before after atoms]
+  (when (and (seq atoms) (not (identical? before after)))
+    (some (fn [[id bond]]
+            (when (and (some atoms (:nodes bond))
+                       (= (get-in before [:bonds id :nodes]) (:nodes bond))
+                       (not (:hidden? bond))
+                       (nil? (drawing/bond-ink-box (drawing/bond after id)))
+                       (drawing/bond-ink-box (drawing/bond before id)))
+              id))
+          (:bonds after))))
+
 (defn match-text-size [document items size]
   (let [{nodes :nodes objects :objects} (group-by first items)
         labels (mapv second (sort nodes))
         scaled (reduce #(match-label-size %1 %2 size) document labels)
-        changed (into #{} (filter #(not= (get-in document [:nodes %]) (get-in scaled [:nodes %]))) labels)
-        bonds (when (seq changed)
-                (for [[id bond] (:bonds document) :when (some changed (m/ends bond))] id))]
-    (when (some (fn [id]
-                  (and (nil? (drawing/bond-ink-box (drawing/bond scaled id)))
-                       (drawing/bond-ink-box (drawing/bond document id)))) bonds)
-      (throw (ex-info "The sampled size leaves no room for an attachment bond" {})))
+        changed (into #{} (filter #(not= (get-in document [:nodes %]) (get-in scaled [:nodes %]))) labels)]
+    (when-let [bond (newly-hidden-label-bond document scaled changed)]
+      (throw (ex-info "The sampled size leaves no room for an attachment bond" {:bond bond})))
     (match-caption-size
      (reaction-geometry/follow-edited-participants document
        (reflow-annotations document scaled {:require-bond-clearance? true}))
@@ -3760,7 +3767,7 @@
           (throw (ex-info "Shorten the label or make room for its attachment bonds" {:bond bond-id}))))))
   document)
 
-(defn edit-atom-label [document id node properties]
+(defn- apply-label-to-atom [document id node properties]
   (let [before (get-in document [:nodes id])
         degree (count (m/incident-bonds document id))
         linker (when (and (contains? properties :label) (not (:abbreviation before))
@@ -3775,6 +3782,17 @@
     (if linker
       (check-abbreviation-clearance updated id)
       (reflow-atom-label updated id properties))))
+
+(defn- check-atom-label-clearance [before after ids]
+  (when-let [bond-id (newly-hidden-label-bond before after ids)]
+    ;; If an arrow points at the lost stroke, report its attachment first.
+    (reflow-annotations before after {:require-bond-clearance? true})
+    (throw (ex-info "The label would hide a bond. Use a smaller or shorter label, or move the atoms apart."
+                    {:feature :hidden-bond-labels :bond bond-id})))
+  after)
+
+(defn edit-atom-label [document id node properties]
+  (check-atom-label-clearance document (apply-label-to-atom document id node properties) #{id}))
 
 (def ^:private atom-formula-properties #{:charge :radical :hydrogen-count})
 
@@ -3801,15 +3819,16 @@
   (when (and (some #(contains? properties %) atom-formula-properties)
              (not (or elem (every? elemental-label? (map (:nodes document) ids)))))
     (throw (ex-info "Choose ordinary atoms or a replacement element to edit these properties together" {})))
-  (let [label-properties (dissoc properties :elem)]
-    (reduce (fn [result id]
-              (let [before (get-in result [:nodes id])
-                    replacement (if elem (atoms/choose-element before elem) before)
-                    node (atoms/update-atom result id replacement label-properties)
-                    edits (if (= before replacement) label-properties properties)]
-                (if (= node before) result
-                  (edit-atom-label result id node edits))))
-            document (sort ids))))
+  (let [label-properties (dissoc properties :elem)
+        updated (reduce (fn [result id]
+                          (let [before (get-in result [:nodes id])
+                                replacement (if elem (atoms/choose-element before elem) before)
+                                node (atoms/update-atom result id replacement label-properties)
+                                edits (if (= before replacement) label-properties properties)]
+                            (if (= node before) result
+                              (apply-label-to-atom result id node edits))))
+                        document (sort ids))]
+    (check-atom-label-clearance document updated (set ids))))
 
 (defn- replace-formula-linker [document id current properties]
   (let [{:keys [label] :as formula} (some-> (:label properties) str/trim atoms/linker-formula)

@@ -2661,7 +2661,7 @@
                          :control-width (if settings? (if compact? 186 170) 70)})))
 
 (defn- atom-input-layout [state]
-  (let [{:keys [id result-id position base preview fields settings?]} (:atom-edit state)
+  (let [{:keys [id result-id position base preview fields settings? error]} (:atom-edit state)
         document (or preview base)
         atom (if preview result-id id)
         {:keys [runs box style anchor pos]} (when atom (drawing/label-layout document atom))
@@ -2684,8 +2684,8 @@
         content (if in-place? runs value)
         layout (inline-text-layout state anchor entry-style content :left (if in-place? 30 65)
                                    {:compact? in-place?
-                                    :control-height (if settings? 235 40)
-                                    :control-width (cond settings? 336 (contains? fields :mol-alias) 128 :else 98)
+                                    :control-height (cond settings? 235 error 99 :else 40)
+                                    :control-width (cond settings? 336 error 222 (contains? fields :mol-alias) 128 :else 98)
                                     :compact-control-widths (when settings? [240 180 124])
                                     :control-obstacles (inline-control-boxes document nil)
                                     :entry-clears-artwork? (not in-place?)
@@ -2724,19 +2724,21 @@
                                             (finish-atom-edit! session true)))
                            :on-change #(swap! app-state editor/change-atom-field label-field (.-value (.-target %)))}]
      [:div.inline-text-tools.atom-label-tools {:style controls}
-      [:div.caption-controls
-       (when alias?
-         [:button {:type "button" :aria-label "Interpret as chemistry" :title "Interpret as chemistry"
-                   :disabled (str/blank? (:mol-alias fields))
-                   :on-click #(swap! app-state editor/interpret-atom-alias)} "ƒx"])
-       (when-not replacement?
-         [:button {:type "button" :aria-label settings-label :title settings-label :aria-expanded (boolean settings?)
-                   :on-click #(swap! app-state update-in [:atom-edit :settings?] not)} "⋯"])
-       [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
-                 :on-click #(finish-atom-edit! session false)} [:span {:aria-hidden true} "×"]]
-       [:button {:type "submit" :aria-label apply-label :title (str apply-label " · Enter")
-                 :disabled (or (boolean error) (and replacement? (not (contains? edited-fields :label))))}
-        [:span {:aria-hidden true} "✓"]]]
+      [:div.atom-label-toolbar
+       [:div.caption-controls
+        (when alias?
+          [:button {:type "button" :aria-label "Interpret as chemistry" :title "Interpret as chemistry"
+                    :disabled (str/blank? (:mol-alias fields))
+                    :on-click #(swap! app-state editor/interpret-atom-alias)} "ƒx"])
+        (when-not replacement?
+          [:button {:type "button" :aria-label settings-label :title settings-label :aria-expanded (boolean settings?)
+                    :on-click #(swap! app-state update-in [:atom-edit :settings?] not)} "⋯"])
+        [:button {:type "button" :aria-label "Cancel" :title "Cancel · Esc"
+                  :on-click #(finish-atom-edit! session false)} [:span {:aria-hidden true} "×"]]
+        [:button {:type "submit" :aria-label apply-label :title (str apply-label " · Enter")
+                  :disabled (or (boolean error) (and replacement? (not (contains? edited-fields :label))))}
+         [:span {:aria-hidden true} "✓"]]]
+       (when error [:p.atom-error {:role "alert"} error])]
       (when settings?
         [:div.atom-label-settings
          (when-not abbreviation?
@@ -2776,8 +2778,7 @@
                            [atom-field session :label-size "Label size (pt)" {:input-mode "decimal" :placeholder "Keep current"}]
                            [atom-choices session :typeface "Typeface" label-faces]]]
            (if abbreviation? typography
-             [:details.atom-typography [:summary "Label typography"] typography]))])
-      (when error [:p.atom-error {:role "alert"} error])]]))
+             [:details.atom-typography [:summary "Label typography"] typography]))])]]))
 
 (defn number-editor [{:keys [app-state] :as session} {:keys [start order error]}]
   [:form.atom-editor
