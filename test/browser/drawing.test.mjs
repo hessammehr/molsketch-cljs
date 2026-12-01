@@ -22396,6 +22396,60 @@ test("save a valid exact transform from its focused field in a compact pane", as
     "c1ccccc1>>C1CCCCC1\nC1CCCCC1>>C1CCCC1");
 });
 
+test("apply and save drawing style from a focused dimension field", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  await tool("Ring");
+  await click(280, 210);
+  await countBonds(6);
+  await tool("Select");
+  const geometry = await lineGeometry(canvas);
+  const lines = canvas.locator("[data-bond] line");
+  const original = await lines.first().getAttribute("stroke-width");
+  const widths = () => lines.evaluateAll(items => [...new Set(items.map(line => line.getAttribute("stroke-width")))]);
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tool("Drawing style…");
+  const style = page.getByRole("dialog", { name: "Drawing style", exact: true });
+  const width = style.getByLabel("Line width (pt)", { exact: true });
+  let downloads = 0;
+  page.on("download", () => { downloads += 1; });
+
+  await width.fill("0");
+  await style.getByRole("alert").waitFor();
+  await width.press("ControlOrMeta+s");
+  await style.getByRole("alert").waitFor();
+  assert.equal(await width.evaluate(input => input === document.activeElement), true);
+  assert.deepEqual(await widths(), [original]);
+
+  await width.fill("1.5");
+  await canvas.locator('[data-bond] line[stroke-width="1.5"]').first().waitFor();
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 2500 }),
+    width.press("ControlOrMeta+s"),
+  ]);
+  assert.match(download.suggestedFilename(), /\.molsketch$/);
+  assert.equal(downloads, 1);
+  await style.waitFor({ state: "detached" });
+  assert.deepEqual(await widths(), ["1.5"]);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  const status = page.getByRole("status");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await widths(), [original]);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await widths(), ["1.5"]);
+
+  const name = "saved-drawing-style.molsketch";
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/edn",
+    buffer: await readFile(await download.path()) });
+  await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+  await countBonds(6);
+  assert.deepEqual(await widths(), ["1.5"]);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+});
+
 test("wait for a valid formula before saving a drawing with the keyboard", async t => {
   const session = await drawing(t);
   const { page, canvas, tools, tool, click, countBonds } = session;
@@ -42519,15 +42573,7 @@ test("edit SDF data from a retained counterion and author a new record", async t
   const data = page.getByRole("dialog", { name: "SDF data", exact: true });
   const title = data.getByRole("textbox", { name: "Record title", exact: true });
   const field = (index, kind) => data.getByRole("textbox", { name: `Field ${index} ${kind}`, exact: true });
-  const save = async format => {
-    if (format !== "molsketch") return saveChainFixture(page, tools, "edited-sdf-records", format);
-    await file.click();
-    const [download] = await Promise.all([page.waitForEvent("download"), tool("Save editable drawing")]);
-    const name = "edited-sdf-records.molsketch";
-    const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
-    if (folder) await download.saveAs(resolve(folder, name));
-    return { name, mimeType: "application/edn", buffer: await readFile(await download.path()) };
-  };
+  const save = format => saveChainFixture(page, tools, "edited-sdf-records", format);
   async function open(source) {
     await file.click();
     await tools.locator("input[type=file]").setInputFiles(source);
@@ -42565,8 +42611,9 @@ test("edit SDF data from a retained counterion and author a new record", async t
   assert.equal(await title.inputValue(), originalTitle);
   await title.fill("Amine reference · batch 03");
   await field(1, "value").fill("amine-salt\n\nlot 03");
-  await data.getByRole("button", { name: "Apply", exact: true }).click();
+  await field(1, "value").press("ControlOrMeta+s");
   await data.getByRole("alert").getByText("Remove blank lines", { exact: false }).waitFor();
+  assert.equal(await field(1, "value").evaluate(input => input === document.activeElement), true);
   await field(1, "value").fill("amine-salt\nlot 03 · ¹H NMR");
   await data.getByRole("button", { name: "Add field", exact: true }).click();
   await field(2, "name").fill("sample");
@@ -42577,7 +42624,14 @@ test("edit SDF data from a retained counterion and author a new record", async t
   await data.getByRole("alert").waitFor({ state: "detached" });
   assert.equal(await field(2, "name").inputValue(), "LOT_ID");
   await screenshot(page, "sdf-record-data.png");
-  await data.getByRole("button", { name: "Apply", exact: true }).click();
+  const [keyboardSave] = await Promise.all([
+    page.waitForEvent("download", { timeout: 2500 }),
+    field(2, "value").press("ControlOrMeta+s"),
+  ]);
+  assert.match(keyboardSave.suggestedFilename(), /\.molsketch$/);
+  const name = "edited-sdf-records.molsketch";
+  const folder = process.env.MOLSKETCH_BROWSER_ARTIFACTS;
+  if (folder) await keyboardSave.saveAs(resolve(folder, name));
   await data.waitFor({ state: "detached" });
   assert.deepEqual(await lineGeometry(canvas), geometry);
   assert.equal((await save("smiles")).buffer.toString().trim(), before);
@@ -42601,7 +42655,8 @@ test("edit SDF data from a retained counterion and author a new record", async t
   await canvas.press("ControlOrMeta+Shift+z");
   await verifyRecords(editedTitle, editedSample, true);
   for (const format of ["svg", "molsketch"]) {
-    const saved = await save(format);
+    const saved = format === "svg" ? await save(format)
+      : { name, mimeType: "application/edn", buffer: await readFile(await keyboardSave.path()) };
     await file.click();
     await tool("New drawing");
     await countBonds(0);

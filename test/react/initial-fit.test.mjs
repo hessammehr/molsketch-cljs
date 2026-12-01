@@ -317,4 +317,28 @@ test("use the packaged React editor in a host application", async t => {
     await status.getByText("Undone", { exact: true }).waitFor();
     assert.equal(await countChanges(), 2);
   });
+  await t.test("save drawing style to the file and React host together", async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    page.setDefaultTimeout(2500);
+    await page.goto(`http://127.0.0.1:${server.address().port}/cleanup`);
+    const canvas = page.getByRole("application", { name: "Chemical structure editor" });
+    await canvas.waitFor();
+    await canvas.press("Shift+m");
+    const style = page.getByRole("dialog", { name: "Drawing style", exact: true });
+    const width = style.getByLabel("Line width (pt)", { exact: true });
+    await width.fill("1.5");
+    assert.equal(await page.evaluate(() => window.drawingChanges), 0);
+    const [download] = await Promise.all([
+      page.waitForEvent("download", { timeout: 2500 }),
+      width.press("ControlOrMeta+s"),
+    ]);
+    assert.match(download.suggestedFilename(), /\.molsketch$/);
+    await style.waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Save to entry", exact: true }).click();
+    assert.equal(await page.evaluate(() => window.drawingChanges), 1);
+    const source = await readFile(await download.path(), "utf8");
+    assert.match(source, /:line-width 1\.5/);
+    assert.equal(await page.evaluate(() => window.savedDrawing), source);
+  });
 });

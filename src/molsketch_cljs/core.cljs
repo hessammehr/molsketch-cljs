@@ -1224,8 +1224,15 @@
              (= "s" (str/lower-case (.-key event))))
     (let [state @app-state
           comparison? (get-in state [:structure-preview :apply-after-on-dismiss?])
-          item (if comparison? :structure-preview (editor/item-edit-key state))
-          apply-edit (if comparison? editor/dismiss-structure-preview (editor/item-edit-appliers item))
+          item (cond
+                 comparison? :structure-preview
+                 (:style-edit state) :style-edit
+                 (:sdf-edit state) :sdf-edit
+                 :else (editor/item-edit-key state))
+          apply-edit (case item
+                       :style-edit editor/apply-style-edit
+                       :sdf-edit #(editor/finish-sdf-edit % true)
+                       (if comparison? editor/dismiss-structure-preview (editor/item-edit-appliers item)))
           open-edit? (or apply-edit (:reaction-edit state))
           toolbox-menu? (some-> (.-target event)
                                 (.closest "nav.toolbox details.toolbox-menu[open], .selection-toolbar details[open]"))]
