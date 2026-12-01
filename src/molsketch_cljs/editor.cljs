@@ -5513,6 +5513,7 @@
                                           (> (* (v/distance start point) (get-in state [:view :zoom])) 0.25))]
                       (cond
                         error (assoc (cancel state) :message error)
+                        (:balance-drag gesture) (if (= base doc) (cancel state) (commit state doc))
                         (and moved? (:endpoints link)) (commit-reaction-arrow state doc id link)
                         (and moved? link (not (:unchanged? link)))
                         (assoc (commit state doc) :message (replacement-message nil link))

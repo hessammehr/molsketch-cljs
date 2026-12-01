@@ -58042,23 +58042,44 @@ test("draw and edit a curved equilibrium arrow with two editable shafts", async 
   }));
   await selectShaft();
   const balanced = await lengths();
+  const waitForLengths = values => page.waitForFunction(expected => {
+    const paths = [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')];
+    return paths.length === expected.length &&
+      paths.every((path, i) => Math.abs(path.getTotalLength() - expected[i]) < 1e-4);
+  }, values);
+  const released = () => canvas.and(page.locator(".reshaping-arrow")).waitFor({ state: "detached" });
   const start = await svgCirclePoint(balanceHandle(canvas, "forward"));
+  const shorten = await balanceDragTarget(shafts.first(), start, 0.44);
+  const inward = shorten.map((value, i) => value - start[i]);
+  const fine = start.map((value, i) => value + 2 * inward[i] / Math.hypot(...inward));
   await page.mouse.move(...start);
   await page.mouse.down();
-  await page.mouse.move(...await balanceDragTarget(shafts.first(), start, 0.44), { steps: 10 });
+  await page.mouse.move(...fine);
+  await page.waitForFunction(before => {
+    const path = document.querySelector('svg.canvas path[fill="none"][stroke-width]');
+    return path.getTotalLength() < before - 0.05;
+  }, balanced[0]);
+  const finePreview = await lengths();
+  await page.mouse.up();
+  await released();
+  assert.deepEqual(await lengths(), finePreview, "a two-pixel handle drag commits its preview");
+  await saveChainFixture(page, tools, "fine-equilibrium-shaft", "cdx");
+  await canvas.press("ControlOrMeta+z");
+  await waitForLengths(balanced);
+
+  await page.mouse.move(...start);
+  await page.mouse.down();
+  await page.mouse.move(...shorten, { steps: 10 });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   await page.waitForFunction(() => {
     const [a, b] = document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]');
     return a.getTotalLength() < 0.4 * b.getTotalLength();
   });
   const preview = await lengths();
   await page.mouse.up();
+  await released();
   assert.deepEqual(await lengths(), preview);
   await screenshot(page, "curved-equilibrium-balance.png");
-  const waitForLengths = values => page.waitForFunction(expected => {
-    const paths = [...document.querySelectorAll('svg.canvas path[fill="none"][stroke-width]')];
-    return paths.length === expected.length &&
-      paths.every((path, i) => Math.abs(path.getTotalLength() - expected[i]) < 1e-4);
-  }, values);
   const shortened = await svgCirclePoint(balanceHandle(canvas, "forward"));
   const beyond = start.map((value, axis) => value + (value - shortened[axis]) * 0.08);
   await page.mouse.move(...shortened);
