@@ -42,6 +42,15 @@
         members (into #{} (remove (comp outer select-root)) members)]
     (with-members (into outer members) members)))
 
+(defn toggle-member
+  "Toggle one item, removing its whole group if that group is already selected."
+  [groups items item]
+  (let [items (roots groups items)
+        selected (or (items item) (items (root (parent-index groups) item)))]
+    (if selected
+      (disj items selected)
+      (into (member-selection groups (into #{item} (selected-members items))) items))))
+
 (defn leaves [groups [kind id :as item]]
   (if (= kind :groups)
     (mapcat #(leaves groups %) (get groups id)) [item]))

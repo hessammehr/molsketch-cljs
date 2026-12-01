@@ -5251,11 +5251,10 @@
                           item)))]
     (case (if repeat-mark :repeat-mark mode)
       :repeat-mark (let [{:keys [before-selection modifiers]} gesture
-                         items (m/expand-selection base #{repeat-mark})
-                         selected (cond
-                                    (not (:shift modifiers)) items
-                                    (before-selection repeat-mark) (set/difference before-selection items)
-                                    :else (into before-selection items))]
+                         groups (:groups base)
+                         selected (if (:shift modifiers)
+                                    (groups/toggle-member groups before-selection repeat-mark)
+                                    (groups/item-selection groups repeat-mark))]
                      (assoc (cancel state) :selection selected :hover repeat-mark))
       :pan (repoint (if (some state [:reaction-extension :alignment :structure-preview :branch-edit :alternative-edit :number-edit :pending-arrow :similar-selection])
                       (dissoc state :gesture) (cancel state)))

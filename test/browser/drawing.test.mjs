@@ -33788,6 +33788,66 @@ test("remove explicitly selected repeat units together without deleting their ch
   }
 });
 
+test("remove repeat units directly from grouped artwork", async t => {
+  const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 390, height: 520 } });
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]")
+    .setInputFiles(resolve(import.meta.dirname, "../fixtures/native/annotated-repeat-unit.cdxml"));
+  await countBonds(8);
+  const marks = canvas.locator("[data-repeat-bracket]");
+  const first = marks.getByText("n", { exact: true });
+  const second = marks.getByText("m", { exact: true });
+  const status = page.getByRole("status");
+  const toolsCommand = async name => {
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name, exact: true }).click();
+  };
+  const geometry = await lineGeometry(canvas);
+  await toolsCommand("Select all");
+  await chooseArrangement(page, "Group");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+
+  await clickSvgGlyph(page, second);
+  const removeOne = selectionAction(page, "Remove repeat unit");
+  await removeOne.waitFor();
+  assert.equal(await selectionAction(page, "Atom label").count(), 0);
+  const toolbar = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  assert.ok(await toolbar.evaluate(bar => {
+    const box = bar.getBoundingClientRect();
+    return Boolean(document.elementFromPoint(box.left + box.width / 2, box.bottom - 2)?.closest("svg.canvas"));
+  }), "the toolbar padding leaves the canvas reachable");
+  await screenshot(page, "remove-repeat-from-group.png");
+  await removeOne.click();
+  await second.waitFor({ state: "detached" });
+  await first.waitFor();
+  assert.equal(await marks.count(), 2);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+
+  await page.mouse.click(...await lineEnd(canvas, 0, 1));
+  await selectionAction(page, "Selection options").click();
+  const options = page.getByRole("menu", { name: "Selection options", exact: true });
+  await options.getByRole("menuitem", { name: "Ungroup", exact: true }).waitFor();
+  await selectionAction(page, "Selection options").click();
+
+  await toolsCommand("Undo");
+  await second.waitFor();
+  await clickSvgGlyph(page, first);
+  await removeOne.waitFor();
+  await clickSvgGlyph(page, second, { shift: true });
+  const removeBoth = selectionAction(page, "Remove 2 repeat units");
+  await removeBoth.waitFor();
+  await clickSvgGlyph(page, second, { shift: true });
+  await removeOne.waitFor();
+  await clickSvgGlyph(page, second, { shift: true });
+  await removeBoth.click();
+  await status.getByText("2 repeat units removed", { exact: true }).waitFor();
+  assert.equal(await marks.count(), 0);
+  assert.deepEqual(await lineGeometry(canvas), geometry);
+  await toolsCommand("Undo");
+  await second.waitFor();
+  assert.equal(await marks.count(), 4);
+});
+
 test("remove one repeat unit by touch without deleting its chemistry", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, {
     viewport: { width: 280, height: 184 }, hasTouch: true,

@@ -456,6 +456,8 @@
 :where(.molsketch-editor) .compact-placement-tools .tool-controls button { width: 24px; min-height: 27px; padding: 2px; justify-content: center; }
 :where(.molsketch-editor) .compact-placement-tools :is(.tool-label, kbd) { display: none; }
 :where(.molsketch-editor) .compact-placement-tools .tool-compact { display: inline-flex; }
+:where(.molsketch-editor) .selection-toolbar { pointer-events: none; }
+:where(.molsketch-editor) .selection-toolbar :is(button, summary, .toolbox-popover) { pointer-events: auto; }
 :where(.molsketch-editor) .selection-toolbar:has(details[open]) { overflow: visible; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu { position: static; }
 :where(.molsketch-editor) .selection-toolbar .toolbox-menu > summary { min-height: 27px; gap: 4px; padding: 3px 6px; -webkit-tap-highlight-color: transparent; }
