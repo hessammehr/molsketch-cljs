@@ -1112,7 +1112,8 @@
 
 (defn disarm-template [state]
   (-> state cancel (dissoc :template :template-point :template-modifiers)
-      (assoc :tool :select :hover nil :message (cond (get-in state [:template :relocate]) "Branch move cancelled"
+      (assoc :view (view-before-frame state :template) :tool :select :hover nil
+             :message (cond (get-in state [:template :relocate]) "Branch move cancelled"
                                                     (get-in state [:template :branch]) "Branch copying finished"
                                                     :else "Placement cancelled"))))
 
@@ -2238,6 +2239,48 @@
        (if anchor (templates/sharing-site? fragment anchor)
            (some #(templates/sharing-site? fragment %) (keys (:nodes fragment))))))
 
+(defn placement-controls-size [{:keys [size template] :as state}]
+  (let [[canvas-width canvas-height] size
+        {:keys [branch snap?]} template
+        importing? (import-placement? state)
+        compact? (and (not branch) (< canvas-width 400) (< canvas-height 132))
+        width (cond (and compact? importing? snap?) 110
+                    (and compact? importing?) 60
+                    compact? 86
+                    snap? (if importing? 350 330)
+                    :else (if importing? 224 192))]
+    {:width width :height (if (or compact? (> width (- canvas-width 12))) 66 36)
+     :compact? compact?}))
+
+(defn- import-preview-bounds [{:keys [template template-point template-preview] :as state}]
+  (when (and (import-placement? state) template-point)
+    (if-let [preview (:document template-preview)]
+      (arrange/selection-bounds preview (:selection template-preview))
+      (let [{:keys [fragment angle]} template]
+        (drawing/bounds (templates/positioned-import fragment template-point angle))))))
+
+(defn- import-frame-bounds [state preview]
+  (let [document (document state)
+        [l t r b :as visible] (placement-viewport state)
+        [left top right bottom :as drawing] (when (seq (m/all-items document)) (drawing/bounds document))]
+    (if (and drawing (v/boxes-intersect? visible drawing))
+      (v/points-box (into (v/box-corners preview)
+                          (v/box-corners [(max l left) (max t top) (min r right) (min b bottom)])))
+      preview)))
+
+(defn fit-import [state]
+  (if-let [preview (import-preview-bounds state)]
+    (let [{:keys [width height]} (placement-controls-size state)
+          previous (view-before-frame state :template)
+          bounds (import-frame-bounds (assoc state :view previous) preview)
+          initial (reveal-bounds previous (:size state) bounds)
+          view (or (first (fitted-views-beside-control bounds (:size state) initial [width height])) initial)]
+      (-> state
+          (assoc :view view)
+          (dissoc :pointer-offset :pointer-modifiers)
+          (update :template assoc :placement-bounds preview :frame-bounds bounds :framed-view view :previous-view previous)))
+    state))
+
 (defn toggle-template-sharing [state]
   (let [template (update (:template state) :share-atom? not)
         state (assoc state :template template :message (template-join-hint (template-join-mode template)))]
@@ -2274,12 +2317,19 @@
                               (template-target (:template state) (target state position) {:shift true}))
         state (cond-> state snap-after-drop? (assoc-in [:template :snap-after-drop?] true))
         message (import-placement-hint (:template state))
-        details (import-details "Import preview" message fragment)]
+        details (import-details "Import preview" message fragment)
+        state (hover-template state position (or drop-modifiers preview-modifiers {}))
+        bounds (import-preview-bounds state)
+        oversized? (and bounds (< (:zoom (reveal-bounds (:view state) (:size state) bounds)) (get-in state [:view :zoom])))
+        state (if (and oversized? (nil? drop-modifiers) (nil? (get-in state [:template-preview :target])))
+                (let [{clear :position} (arrange/nearby-insertion (document state) fragment position (placement-viewport state))]
+                  (hover-template state clear (or preview-modifiers {})))
+                state)]
     (cond-> (-> state
                 (dissoc :transfer-request :transfer-details)
                 (cond-> (:client drop-modifiers) (track-pointer position drop-modifiers))
-                (hover-template position (or drop-modifiers preview-modifiers {}))
                 (assoc :message (or (:status details) message)))
+      oversized? fit-import
       details (assoc-in [:template :import-details] details))))
 
 (defn enqueue-import [state request]
@@ -5018,7 +5068,8 @@
                       (nil? (:point placement)) (nil? (:gesture state)))
         review (when (and measured? (nil? (:gesture state)))
                  (some #(when (= (:view state) (get-in state [% :framed-view])) %)
-                       [:reaction-edit :structure-preview :transform-edit]))
+                       (cond-> [:reaction-edit :structure-preview :transform-edit]
+                         (import-placement? state) (conj :template))))
         updated (assoc state :view view :size size)
         updated (if-let [bounds (get-in state [review :frame-bounds])]
                   (let [previous (view-before-frame state review)
@@ -5026,7 +5077,9 @@
                         previous (update previous :y + (/ screen-shift (:zoom previous)))]
                     ;; Resize compensation is measured in screen pixels at the framed zoom.
                     ;; Restore that same offset at the original zoom when leaving the preview.
-                    (frame-layout (assoc updated :view previous) review bounds))
+                    (if (= :template review)
+                      (fit-import (assoc updated :view previous))
+                      (frame-layout (assoc updated :view previous) review bounds)))
                   updated)]
     (cond-> updated
       reframe? frame-extension

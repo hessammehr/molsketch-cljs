@@ -4657,6 +4657,93 @@ test("paste ChemDraw artwork with an implicit palette into a custom palette", as
   await screenshot(page, "implicit-palette-paste.png");
 });
 
+test("frame oversized PDF pages beside chemistry without rescaling the import", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
+    viewport: { width: 360, height: 310 }, hasTouch: true,
+  });
+  const file = tools.getByLabel("File", { exact: true });
+  const pdf = resolve(import.meta.dirname, "../fixtures/transfer/vector-pages.pdf");
+  const ghost = canvas.locator("[data-template-free-preview]");
+  const options = page.getByRole("toolbar", { name: "Placement options", exact: true });
+  const place = options.getByRole("button", { name: "Place import", exact: true });
+  const fit = options.getByRole("button", { name: "Fit import preview", exact: true });
+  const art = canvas.locator("[data-svg-artwork]");
+  await tool("Benzene");
+  await click(100, 110);
+  await countBonds(6);
+  const originalInk = await lineGeometry(canvas);
+  const originalView = await canvasMatrix(canvas);
+
+  async function preview() {
+    await file.click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), tool("Import into drawing…")]);
+    await chooser.setFiles(pdf);
+    await ghost.locator("[data-svg-artwork]").nth(2).waitFor({ timeout: 10000 });
+  }
+  async function coverage() {
+    return canvas.evaluate(svg => {
+      const pane = svg.getBoundingClientRect();
+      const toBox = el => el.getBoundingClientRect();
+      const inside = box => box.left >= pane.left && box.top >= pane.top && box.right <= pane.right && box.bottom <= pane.bottom;
+      const outside = (a, b) => a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom;
+      const artwork = [...svg.querySelectorAll("[data-template-free-preview] [data-svg-artwork]")].map(toBox);
+      const bonds = [...svg.querySelectorAll("[data-bond]")].map(toBox);
+      const tools = toBox(svg.parentElement.querySelector(".import-placement-tools"));
+      return { artworkInView: artwork.every(inside), bondsInView: bonds.every(inside),
+        separated: artwork.every(box => bonds.every(bond => outside(box, bond))),
+        controlsClear: [...artwork, ...bonds].every(box => outside(box, tools)) };
+    });
+  }
+  await preview();
+  assert.deepEqual(await coverage(), { artworkInView: true, bondsInView: true, separated: true, controlsClear: true });
+  const framedView = await canvasMatrix(canvas);
+  assert.ok(framedView[0] < originalView[0]);
+  await screenshot(page, "fit-pdf-preview.png");
+  await canvas.press("Escape");
+  await ghost.waitFor({ state: "detached" });
+  assert.deepEqual(await canvasMatrix(canvas), originalView);
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+
+  await preview();
+  await canvas.press("ControlOrMeta+0");
+  const drawingView = await canvasMatrix(canvas);
+  assert.notDeepEqual(drawingView, framedView);
+  await fit.click();
+  await page.waitForFunction(zoom => document.querySelector("[data-canvas-layer]").getScreenCTM().a < zoom, drawingView[0]);
+  assert.deepEqual(await coverage(), { artworkInView: true, bondsInView: true, separated: true, controlsClear: true });
+  await canvas.press("ControlOrMeta+0");
+  await canvas.press("Shift+f");
+  await page.waitForFunction(zoom => document.querySelector("[data-canvas-layer]").getScreenCTM().a < zoom, drawingView[0]);
+  await page.setViewportSize({ width: 280, height: 184 });
+  await page.locator('.molsketch-editor[data-pane-size="[280 184]"]').waitFor();
+  assert.deepEqual(await coverage(), { artworkInView: true, bondsInView: true, separated: true, controlsClear: true });
+  await screenshot(page, "fit-pdf-preview-compact.png");
+  await place.tap();
+  await ghost.waitFor({ state: "detached" });
+  assert.equal(await art.count(), 3);
+  const dimensions = () => art.locator("svg").evaluateAll(pages => pages.map(page => {
+    const matrix = page.closest("[data-canvas-layer]").getScreenCTM().inverse().multiply(page.getScreenCTM());
+    return [matrix.a * page.viewBox.baseVal.width, matrix.d * page.viewBox.baseVal.height];
+  }));
+  const expected = [[160, 100], [72, 112], [64, 40]];
+  const checkDimensions = async () => (await dimensions()).forEach((size, i) => size.forEach((n, j) => near(n, expected[i][j], 0.001)));
+  await checkDimensions();
+  await canvas.press("ControlOrMeta+z");
+  await art.first().waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), originalInk);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await art.nth(2).waitFor();
+  await checkDimensions();
+
+  const saved = await saveChainFixture(page, tools, "fitted-pdf-pages", "svg");
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText(`Opened ${saved.name}`, { exact: false }).waitFor();
+  await art.nth(2).waitFor();
+  await countBonds(6);
+  await checkDimensions();
+});
+
 test("read import notices before placing a mixed batch and after opening artwork", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
     viewport: { width: 360, height: 310 }, hasTouch: true,
@@ -4715,16 +4802,15 @@ test("read import notices before placing a mixed batch and after opening artwork
   await readDetails("Import preview");
   await close.press("Escape");
   await panel.waitFor({ state: "detached" });
-  await page.setViewportSize({ width: 1280, height: 610 });
-  await page.locator('.molsketch-editor[data-pane-size="[1280 610]"]').waitFor();
-  await page.mouse.move(...await point([785, 260]));
   await canvas.press("Enter");
   await ghost.waitFor({ state: "detached" });
   assert.equal(await artwork.count(), 4);
-  const chemistryRight = Math.max(...await canvas.locator("[data-bond]").evaluateAll(
-    bonds => bonds.map(bond => bond.getBoundingClientRect().right)));
-  assert.ok(await artwork.evaluateAll((items, right) =>
-    items.every(item => item.getBoundingClientRect().left > right), chemistryRight));
+  assert.ok(await canvas.evaluate(svg => {
+    const boxes = selector => [...svg.querySelectorAll(selector)].map(el => el.getBoundingClientRect());
+    const bonds = boxes("[data-bond]");
+    return boxes("[data-svg-artwork]").every(page => bonds.every(bond =>
+      page.right <= bond.left || page.left >= bond.right || page.bottom <= bond.top || page.top >= bond.bottom));
+  }));
   await readDetails("Placed imported drawing");
   await close.click();
   await canvas.press("ControlOrMeta+z");

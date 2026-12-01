@@ -1482,7 +1482,10 @@
             (do (template-panel/open! app-state) true)
             (= lower "t") (do (when-not (or (.-repeat event) (:gesture state))
                                 (swap! app-state editor/text-shortcut)) true)
-            (= lower "f") (do (fit! session (.-shiftKey event)) true)
+            (= lower "f") (do (if (and (.-shiftKey event) (editor/import-placement? state))
+                                (swap! app-state editor/fit-import)
+                                (fit! session (.-shiftKey event)))
+                              true)
             (and (= lower "l") (.-shiftKey event) (not alt?)
                  (reaction-edit/selected-scheme (editor/document state) (:selection state)))
             (do (when-not (.-repeat event) (swap! app-state editor/begin-reaction-layout)) true)
@@ -2273,9 +2276,10 @@
                        region-colour))]))
 
 (defn select-tool [state tool]
-  (if (= tool :bridge)
-    (editor/arm-bridge state)
-    (assoc (dissoc state :pending-arrow) :tool tool :message nil)))
+  (let [state (cond-> state (editor/import-placement? state) editor/disarm-template)]
+    (if (= tool :bridge)
+      (editor/arm-bridge state)
+      (assoc (dissoc state :pending-arrow) :tool tool :message nil))))
 
 (defn adaptive-label [label compact]
   (if compact [:<> [:span.tool-label label] [:span.tool-compact {:aria-hidden true} compact]] label))
@@ -5499,10 +5503,8 @@
         importing? (editor/import-placement? state)
         preview (:template-preview state)
         join? (and snap? (not (:condition-drop preview)))
-        [canvas-width canvas-height] (:size state)
-        compact? (and (not branch) (< canvas-width 400) (< canvas-height 132))
-        width (cond (and compact? snap?) 86 compact? 58 snap? 330 :else 192)
-        height (if (or compact? (> width (- canvas-width 12))) 66 36)
+        canvas-width (first (:size state))
+        {:keys [width height compact?]} (editor/placement-controls-size state)
         style (when placement-bounds
                 (assoc (floating-tools-style state placement-bounds width height compact?
                                              (inline-control-boxes (editor/document state) nil))
@@ -5531,6 +5533,9 @@
           [toolbar-button session "Match style" nil matched? editor/toggle-import-style
            {:description "Match drawing style" :icon :stroke-width
             :title (if matched? "Restore source style (Shift-M)" "Match drawing style (Shift-M)")}])
+        (when importing?
+          [toolbar-button session [tool-icons/icon :fit-drawing] nil false editor/fit-import
+           {:description "Fit import preview" :title "Fit import preview (Shift-F)"}])
         (when join?
           (if branch
             [toolbar-button session (if relocate "Cancel move" "Done copying") "Esc" false editor/disarm-template]
