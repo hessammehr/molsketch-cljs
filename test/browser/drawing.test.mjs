@@ -9012,6 +9012,65 @@ test("find repeated fragments on the canvas and edit the selected occurrences", 
   }
 });
 
+test("edit structure search matches without selecting their whole group", async t => {
+  const { page, canvas, tools, tool, click, drag, countBonds } = await drawing(t, { viewport: { width: 520, height: 450 } });
+  await tool("Double bond");
+  for (const x of [100, 250]) await drag([x, 150], [x + 36, 150]);
+  await countBonds(2);
+  await tool("Oxygen (O)");
+  for (const x of [100, 250]) await click(x + 36, 150);
+  await canvas.getByText("O", { exact: true }).nth(1).waitFor();
+  const carbonyls = await canvas.locator("[data-bond]").evaluateAll(bonds => bonds.map(bond => bond.dataset.bond));
+  await tool("Benzene");
+  await click(395, 235);
+  await countBonds(8);
+
+  const status = page.getByRole("status");
+  const toolsCommand = async name => {
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name, exact: true }).click();
+  };
+  await toolsCommand("Select all");
+  await chooseArrangement(page, "Group");
+  await status.getByText("Selection grouped", { exact: true }).waitFor();
+  await click(470, 310);
+  const search = page.getByRole("search", { name: "Find structure", exact: true });
+  const find = async () => {
+    await toolsCommand("Find structure…");
+    await search.getByRole("textbox", { name: "Find structure by SMILES" }).fill("C=O");
+    await search.getByRole("button", { name: "Find", exact: true }).click();
+    await search.getByText("1 of 2 matches", { exact: true }).waitFor();
+  };
+  const coloured = () => canvas.locator("[data-bond]").evaluateAll(bonds => bonds
+    .filter(bond => bond.querySelector('[stroke="#355CAB" i], [fill="#355CAB" i]')).map(bond => bond.dataset.bond));
+  const paint = async () => {
+    const palette = await openSelectionColours(page);
+    await palette.getByRole("button", { name: "#355CAB", exact: true }).click();
+    await status.getByText("Colour applied to selection", { exact: true }).waitFor();
+  };
+  await find();
+  const expected = await canvas.locator("[data-bond-highlight]").getAttribute("data-bond-highlight");
+  await search.getByRole("button", { name: "Select match", exact: true }).click();
+  await paint();
+  assert.deepEqual(await coloured(), [expected]);
+  await toolsCommand("Undo");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await coloured(), []);
+  await click(470, 310);
+
+  await find();
+  await search.getByRole("button", { name: "Select all matches", exact: true }).click();
+  await paint();
+  assert.deepEqual(await coloured(), carbonyls);
+  const selected = await saveChainFixture(page, tools, "grouped-search-matches", "svg", true);
+  assert.equal((selected.buffer.toString().match(/data-bond=/g) ?? []).length, 2);
+  await screenshot(page, "grouped-search-matches.png");
+  await click(470, 310);
+  await click(395, 235);
+  await selectionAction(page, "Selection options").click();
+  await page.getByRole("menuitem", { name: "Ungroup", exact: true }).waitFor();
+});
+
 test("submit the latest structure query before the input has redrawn", async t => {
   const { page, canvas, tool, click, point, drag, countBonds } = await drawing(t);
   await tool("Double bond");

@@ -3,6 +3,7 @@
             [molsketch-cljs.drawing :as drawing]
             [molsketch-cljs.editor :as editor]
             [molsketch-cljs.events :as events]
+            [molsketch-cljs.groups :as groups]
             [molsketch-cljs.model :as m]
             [molsketch-cljs.selection :as selection]
             [molsketch-cljs.structure-search :as search]
@@ -68,7 +69,8 @@
                (cond
                  (not (identical? base (editor/document state))) state
                  (seq items)
-                 (assoc (editor/pointer-leave state) :selection items :symbol-selection nil :tool :select
+                 (assoc (editor/pointer-leave state) :selection (groups/member-selection (:groups base) items)
+                        :symbol-selection nil :tool :select
                         :message (if (= :all choice) "Matching fragments selected" "Matching fragment selected"))
                  :else (editor/change-view state view size)))
              state)))
