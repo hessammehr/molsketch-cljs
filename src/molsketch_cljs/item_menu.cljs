@@ -97,7 +97,7 @@
           :text (or (:route (reactions/artwork-scopes document target))
                     (reaction-geometry/linked-caption document id)
                     (and (reactions/plus-sign? object) (seq (reactions/plus-links document id))))
-          :bracket (or remove-repeat? (not (seq (:bracket-peers object))))
+          :bracket remove-repeat?
           (not (m/layerable-artwork? object))))))
 
 (defn open! [state targets point & [allow-overlap?]]
@@ -662,7 +662,6 @@
         kind (if ring :ring (item-kind document target))
         [_ id] target
         multiple? (boolean (next targets))
-        repeat? (and (= :bracket kind) (seq (get-in document (conj target :bracket-peers))))
         plus-link-count (when (and (= :objects (first target)) (reactions/plus-sign? (get-in document target)))
                           (count (reactions/plus-links document id)))
         label (case kind :atom "Atom options" :bond "Bond options" :arrow "Arrow options"
@@ -672,7 +671,7 @@
     [:div.item-menu (menu-attrs session (get section-labels section label) context menu)
      (when (and (not section) multiple?) [target-choices app-state document menu])
      (when (and (not section) target (not= :arrow kind)
-                (or (and (= :bracket kind) (not repeat?)) (select-item? state target targets)))
+                (select-item? state target targets))
        [:button {:type "button" :role "menuitem"
                  :on-click #(choose! session nil (fn [] (swap! app-state editor/select-item target)) false)}
         (str "Select this " (case kind :atom "atom" :bond "bond" :text "caption" :shape "shape"

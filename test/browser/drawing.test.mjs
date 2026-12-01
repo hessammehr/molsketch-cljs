@@ -28523,9 +28523,10 @@ test("select and fill one fused face inside grouped artwork", async t => {
   await status.getByText("Ring added to selection", { exact: true }).waitFor();
   assert.deepEqual(await savedBonds(), system);
   await rightClick(first);
+  await action("Select ring").waitFor();
   assert.equal(await action("Select ring system").count(), 0, "the fused system is the entire molecule");
-  await checkPreview(action("Select molecule"), system);
-  await action("Select molecule").click();
+  assert.equal(await action("Select molecule").count(), 0, "the entire molecule is already selected");
+  await page.keyboard.press("Escape");
   assert.deepEqual(await savedBonds(), system);
   assert.deepEqual(await lineGeometry(canvas), chemistry);
   await screenshot(page, "grouped-fused-ring-system.png");
@@ -31754,6 +31755,14 @@ test("change the alignment axis from a floating toolbar while keeping a stationa
   const file = tools.getByLabel("File", { exact: true });
   const shaft = canvas.locator('path[fill="none"][stroke-width]').first();
   const shaftBefore = await shaft.getAttribute("d");
+  await canvas.press("ControlOrMeta+a");
+  await selectionAction(page, "Selection options").click();
+  const options = page.getByRole("menu", { name: "Selection options", exact: true });
+  await options.waitFor();
+  assert.equal(await options.getByRole("menuitem", { name: "Align to artwork…", exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  await options.waitFor({ state: "hidden" });
+  await click(...blank);
   async function open() {
     await click(...first);
     await chooseArrangement(page, "Align to artwork…");
@@ -34616,6 +34625,11 @@ test("browse arrangement commands before applying them explicitly", async t => {
   await selectionAction(page, "Ring fill").waitFor();
   await page.mouse.click(...await point([225, 300]), { button: "right" });
   assert.equal(await page.getByRole("menu", { name: "Ring options", exact: true }).count(), 0);
+  await open();
+  assert.deepEqual(await menu.getByRole("group").evaluateAll(groups => groups.map(group => group.getAttribute("aria-label"))),
+    ["Edit", "Transform", "Grouping", "View & inspect"], "a single ring has nothing to align or space against");
+  await page.keyboard.press("Escape");
+  await menu.waitFor({ state: "hidden" });
   await tool("Ring");
   await click(530, 415);
   await countBonds(12);
@@ -34650,6 +34664,7 @@ test("browse arrangement commands before applying them explicitly", async t => {
     ["Edit", "Duplicate"], ["Transform", "Flip horizontally"], ["Grouping", "Group"],
     ["Alignment", "Align centres"], ["Spacing", "Space vertically"], ["View & inspect", "Fit selection"],
   ]) assert.equal(await inSection(section, label).count(), 1);
+  assert.equal(await action("Align to artwork…").count(), 0, "all artwork is selected");
   assert.equal(await menu.getByRole("menuitem", { name: /^Scale/ }).count(), 0);
   assert.equal(await action("Ungroup").count(), 0);
   assert.equal(await action("Send to back").count(), 0);
@@ -44419,7 +44434,7 @@ test("retain native aromatic circles when recolouring and thickening imported ri
 });
 
 test("keep selection chevron menus attached to their triggers", async t => {
-  const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t, {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
     viewport: { width: 480, height: 390 }, hasTouch: true,
   });
   const command = (menu, name) => menu.getByRole("menuitem", { name, exact: true });
@@ -44442,8 +44457,7 @@ test("keep selection chevron menus attached to their triggers", async t => {
   await click(...centre);
   await countBonds(6);
   await tool("Select");
-  await page.mouse.click(...await point(centre), { button: "right" });
-  await selectPointedRing(page);
+  await click(...centre);
   const ring = selectionAction(page, "Selected ring options");
   const ringMenu = page.getByRole("menu", { name: "Selected ring options", exact: true });
   const showCircles = command(ringMenu, "Show aromatic circles");
@@ -50770,6 +50784,38 @@ test("place both amide lone pairs and tether attached marks while dragging", asy
   assert.equal(nitrogen.getAttribute("Charge"), "-1");
   assert.equal(nitrogen.getAttribute("NumHydrogens"), "1");
   assert.equal([...xml.getElementsByTagName("graphic")].filter(g => g.getAttribute("SymbolType") === "LonePair").length, 2);
+});
+
+test("pick an imported single bracket and edit it from the selection", async t => {
+  const { page, canvas, tools, point } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const name = "single-bracket.cdxml";
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({
+    name, mimeType: "application/xml",
+    buffer: Buffer.from('<CDXML><page><graphic id="2" BoundingBox="50 100 50 40" GraphicType="Bracket" BracketType="Square" LipSize="60"/></page></CDXML>'),
+  });
+  await page.getByRole("status").getByText(`Opened ${name}`, { exact: false }).waitFor();
+  const bracket = canvas.locator("[data-repeat-bracket] polyline").first();
+  const at = await bracket.evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  const menu = page.getByRole("menu", { name: "Bracket options", exact: true });
+  await page.mouse.click(...at, { button: "right" });
+  await menu.getByRole("menuitem", { name: "Select this bracket", exact: true }).click();
+  const marks = selectionAction(page, "Bracket marks");
+  await marks.waitFor();
+  await page.mouse.move(...await point([655, 470]));
+  await canvas.press("Shift+F10");
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  assert.equal(await menu.count(), 0, "the selected bracket offers no new pointed action");
+  await marks.waitFor();
+  await chooseSelectionCommand(page, "Bracket marks", "Increase bracket charge");
+  const charge = canvas.locator("[data-bracket-annotation]").getByText("+", { exact: true });
+  await charge.waitFor();
+  await canvas.press("ControlOrMeta+z");
+  await charge.waitFor({ state: "detached" });
 });
 
 test("change bracket charge from the keyboard and add an attached transition-state mark", async t => {

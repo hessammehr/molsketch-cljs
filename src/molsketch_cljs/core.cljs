@@ -4661,6 +4661,7 @@
         faded? (some #(contains? (:group-opacity document) (second %)) outer-groups)
         eligible? (fn [[_ operation]]
                     (case operation
+                      :align-to (arrange/alignment-reference-available? document selection)
                       (:align :distribute) layout?
                       :group (next (m/group-members document selection))
                       :ungroup (seq outer-groups)

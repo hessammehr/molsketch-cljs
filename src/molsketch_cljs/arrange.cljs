@@ -1876,6 +1876,11 @@
 (defn align-atom [document atom axis reference & [options]]
   (apply-layout (atom-alignment document atom axis reference options)))
 
+(defn alignment-reference-available? [document selection]
+  (let [moving (into #{} cat (units document selection))]
+    (and (seq moving)
+         (some #(not-any? moving %) (drawing-units document)))))
+
 (defn alignment [document selection mode reference & [options]]
   (let [anchor (first (units document reference))
         {:keys [parts followers]} (layout-parts document (include-linked-conditions document (units document selection) anchor))
