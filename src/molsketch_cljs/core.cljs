@@ -5832,21 +5832,25 @@
                                (if typography? (if text-control 20 86) 0)
                                (if reaction-commands 86 0) (* 29 arrow-controls)
                                (cond (= :lone-pair symbol) 136 symbol 62 :else 0))
-            labelled-limit (if (= :arrow (:tool state)) estimated-width 326)
+            arrow-tool? (= :arrow (:tool state))
+            labelled-limit (if arrow-tool? estimated-width 326)
             action-count (+ edit-count (if arrange? 1 0) (if colour-items 1 0) (if stereo 1 0) (if symbol 1 0)
                             (if (= :lone-pair symbol) 1 0)
                             arrow-controls (if reaction-commands 1 0)
                             (count (filter seq [abbreviation-ids selected-shapes bracket-ids charge-ids])))
             short? (and (< canvas-width 400) (< canvas-height 132))
-            compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit) (> action-count 6)))
+            compact-pane? (or short? (and (< (- canvas-width 12) labelled-limit)
+                                          (or arrow-tool? (> action-count 6))))
             ;; Compact buttons use 24 px plus a 2 px gap. Include the ring
             ;; chevron as a slot because it shares its row with the Fill button.
             compact-controls (+ action-count (if ring-commands 1 0))
             row-chrome 6
             slot-width 26
+            icon-width (+ row-chrome (* slot-width compact-controls))
             compact-width (min (- canvas-width 12)
-                               (max (if ring-commands 106 88)
-                                    (+ row-chrome (* slot-width (js/Math.ceil (/ compact-controls 2))))))
+                               (if arrow-tool? icon-width
+                                 (max (if ring-commands 106 88)
+                                      (+ row-chrome (* slot-width (js/Math.ceil (/ compact-controls 2)))))))
             slots-per-row (max 1 (js/Math.floor (/ (- compact-width row-chrome) slot-width)))
             compact-rows (max 1 (js/Math.ceil (/ compact-controls slots-per-row)))
             regular-compact-height (+ 10 (* 29 compact-rows))
@@ -5892,7 +5896,6 @@
             narrow-position (when (and arrange? (not compact-pane?) (nil? (:max-width position)))
                               (floating-tools-style state bounds compact-width compact-height true obstacles))
             narrow? (some? (:max-width narrow-position))
-            icon-width (+ row-chrome (* slot-width compact-controls))
             ;; A single row can fit above a crowded drawing when two rows can only overlap it.
             icon-height (cond shallow? 28 face-centre 36 :else 38)
             icon-candidate (when (and (not narrow?) (nil? (:max-width position))

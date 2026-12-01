@@ -24282,17 +24282,24 @@ test("compact toolbar draws and reopens a filled fused ring reaction", async t =
   await tools.getByRole("button", { name: "Arrow", exact: true, pressed: true }).waitFor();
   await arrowOptions.getByRole("button", { name: "Follow molecules", exact: true }).waitFor();
   const arrowButtons = arrowOptions.getByRole("button");
-  assert.equal(await arrowButtons.count(), 4, JSON.stringify(await arrowButtons.evaluateAll(
-    buttons => buttons.map(button => button.getAttribute("aria-label")))));
+  assert.deepEqual(await arrowButtons.evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label"))),
+    ["Arrow formatting", "Add condition…", "Reaction", "Reverse arrow", "Follow molecules"]);
   const arrowRows = await arrowButtons.evaluateAll(buttons => buttons.map(button => {
     const { y, height } = button.getBoundingClientRect();
     return Math.round(y + height / 2);
   }));
   assert.equal(new Set(arrowRows).size, 1);
+  const arrowBar = await arrowOptions.boundingBox();
+  assert.ok(arrowBar.width <= 140 && arrowBar.height <= 38, JSON.stringify(arrowBar));
   for (const button of await arrowButtons.all()) {
     assert.ok(await button.getAttribute("title"));
     assert.equal(await button.locator("svg:visible").count(), 1);
   }
+  assert.equal(await canvas.locator("[data-arrow-handle]").evaluateAll(handles => handles.filter(handle => {
+    const box = handle.getBoundingClientRect();
+    return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("svg.canvas");
+  }).length), 3, "both endpoints and the bend handle remain reachable");
+  await screenshot(page, "armed-arrow-controls-320px.png");
   await tool("Select");
   await page.mouse.move(...await point([20, 80]));
   await canvas.press("f");

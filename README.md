@@ -8,13 +8,13 @@ A browser-based, keyboard-driven chemical drawing workspace in ClojureScript.
 
 ## First drawing
 
-1. In a blank drawing, click **Draw a bond** in the footer and drag on the canvas.
+1. In a blank drawing, choose **Bond** in the top toolbar and drag on the canvas.
 2. Choose the six-membered **Ring** and click the bond to build a cyclohexane ring.
 3. Choose **Bond** and click a ring atom to add a branch. Choose **O** and click the branch tip to turn it into OH.
 4. Place another six-membered ring to the right at the same height. Use **Double bond** on one edge. Drag with **Arrow** from inside the first ring to inside the second to link the reaction.
 5. From **File → Save**, choose **SVG** for scalable artwork or **CDX** for editing in ChemDraw. Use **Save selection** to export just the selected artwork.
 
-To start with a known structure, choose **Insert structure** in the footer or paste SMILES onto the canvas. You can also open or drop a drawing file.
+To start with a known structure, choose **File → Insert structure…** or paste SMILES onto the canvas. You can also open or drop a drawing file.
 
 Hover over a toolbar icon for its name and shortcut. Press **?** to search shortcuts. With **Select**, double-click an atom or bond to select its molecule. Press **Enter** over an item to edit it.
 
