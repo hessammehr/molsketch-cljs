@@ -34446,7 +34446,9 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   await page.mouse.move(unitBounds[2], unitBounds[3], { steps: 6 });
   await page.mouse.up();
   await selectionAction(page, "Bond formatting").getByText("4 bonds", { exact: true }).waitFor({ state: "attached" });
-  await removeBrackets.waitFor();
+  await removeBrackets.getByText(/^Remove( brackets)?$/).waitFor();
+  const boxActions = page.getByRole("toolbar", { name: "Selection actions", exact: true });
+  assert.deepEqual(await drawingInkUnder(canvas, await boxActions.boundingBox(), "[data-bond] line, [data-repeat-bracket] path, text"), []);
   await screenshot(page, "remove-box-selected-repeat-unit.png");
   await removeBrackets.click();
   await page.getByRole("status").getByText("Repeat unit removed", { exact: true }).waitFor();

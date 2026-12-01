@@ -5962,7 +5962,7 @@
             ;; text-and-icon row can fit without covering the drawing.
             removal-width (+ icon-width (if short? 34 40) (if (> removable-repeats 1) 16 0))
             removal-height (if short? 28 38)
-            labelled-removal (when (and remove-repeat? (not (or (seq atoms) (seq bonds)))
+            labelled-removal (when (and remove-repeat?
                                         (or compact-pane? (nil? (:max-width position)))
                                         (<= removal-width (- canvas-width 12)))
                                (selection-ink-layout state document bounds grips
