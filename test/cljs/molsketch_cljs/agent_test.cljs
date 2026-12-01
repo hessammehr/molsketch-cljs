@@ -1317,6 +1317,51 @@
       (is (= [[2 3]] (get-in turned [:schemes 10 1 :manual-map])))
       (is (thrown-with-msg? js/Error #"condition artwork" (agent/execute reagent (assoc command :atom 2)))))))
 
+(deftest unlink-explicit-reaction-artwork-without-changing-the-selection
+  (let [document (assoc m/blank
+                        :nodes {1 {:pos [0 60]} 2 {:pos [120 60]} 3 {:pos [240 60]}
+                                10 {:pos [50 28] :elem :Na :charge 1}
+                                11 {:pos [70 28] :elem :Cl :charge -1}
+                                12 {:pos [20 25]}}
+                        :objects {4 {:kind :arrow :from [20 60] :to [100 60]}
+                                  5 {:kind :arrow :from [140 60] :to [220 60]}
+                                  6 {:kind :text :text "Heat" :pos [60 80]}
+                                  7 {:kind :text :text "Workup" :pos [170 38]}
+                                  13 {:kind :plus :pos [14 46]}}
+                        :schemes {16 [{:id 14 :arrows [4] :reactants [[1] [12]] :products [[2]] :pluses [13]
+                                       :above [{:atoms [10 11]}] :below [{:object 6}]
+                                       :atom-map [[1 2]] :manual-map [[1 2]]}
+                                      {:id 15 :arrows [5] :reactants [[2]] :products [[3]]
+                                       :above [{:object 7}] :below [{:object 6}]}]})
+        selection #{[:objects 5]}
+        context {:document document :selection selection :ids {"heat" [:objects 6]}}
+        command {:op "unlink-reaction-artwork" :kind "conditions" :items [["objects" "heat"]]}
+        caption (agent/execute context command)
+        reagent (agent/execute caption (assoc command :kind "reagents" :items [["nodes" 10] ["nodes" 11]]))
+        separator (agent/execute reagent (assoc command :kind "pluses" :items [["objects" 13]]))
+        after (:document separator)
+        manual (-> (editor/create document)
+                   (assoc :selection #{[:objects 6]})
+                   (editor/unlink-selected-reaction-artwork :conditions)
+                   editor/document)]
+    (is (= (:schemes manual) (get-in caption [:document :schemes])))
+    (is (= (-> (:schemes document)
+               (assoc-in [16 0 :above] [])
+               (assoc-in [16 0 :below] [])
+               (assoc-in [16 0 :pluses] [])
+               (assoc-in [16 1 :below] []))
+           (:schemes after)))
+    (is (= selection (:selection caption) (:selection reagent) (:selection separator)))
+    (is (= (dissoc document :schemes) (dissoc after :schemes)))
+    (is (= (:document caption)
+           (:document (agent/execute (assoc context :selection #{[:objects 6]}) (dissoc command :items)))))
+    (doseq [invalid [(assoc command :items [["objects" 4]])
+                     (assoc command :kind "reagents" :items [["nodes" 10]])
+                     (assoc command :items [["objects" 13]])]]
+      (is (thrown-with-msg? js/Error #"complete reagents" (agent/execute context invalid))))
+    (is (thrown-with-msg? js/Error #"Unknown reaction artwork kind"
+          (agent/execute context (assoc command :kind "arrows"))))))
+
 (deftest transfer-a-reagent-set-with-its-existing-component-assignments
   (let [document (assoc m/blank
                         :nodes {1 {:pos [15 80]} 2 {:pos [100 80]} 3 {:pos [200 80]}

@@ -428,6 +428,7 @@
    "unlink-reaction-step" [:arrow]
    "retarget-reaction-end" [:id :end :atom :participant :scope] "move-reaction-condition" [:id :atom :atoms :arrow :side]
    "copy-reaction-conditions" [:captions :atoms :arrow :side]
+   "unlink-reaction-artwork" [:kind :items]
    "set-equilibrium" [:id :equilibrium-ratio :shaft-spacing :allow-overlap]
    "translate" [:items :delta :follow-conditions :allow-overlap :snap-angle] "rotate" [:items :center :angle :allow-overlap]
    "scale" [:items :center :factor :allow-overlap]
@@ -1035,6 +1036,12 @@
                                         copied (reaction-geometry/copy-conditions document entry arrow side)]
                                     (require! copied "Choose a destination arrow and artwork assigned to one condition row")
                                     (assoc context :document copied))
+      "unlink-reaction-artwork" (let [kind (choice (:kind command) #{:conditions :reagents :pluses} "reaction artwork kind")
+                                        picked (targets context command)
+                                        attachments (get (editor/selected-reaction-attachments document picked) kind)]
+                                    (require! (seq attachments)
+                                              "Choose linked captions, complete reagents or plus signs of the requested kind")
+                                    (assoc context :document (reaction-geometry/unlink-artwork document kind attachments)))
       "translate" (let [selection (targets context command) delta (point (:delta command))
                         follow? (:follow-conditions command false)
                         allow-overlap? (:allow-overlap command false)

@@ -76063,8 +76063,8 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
   await page.keyboard.down("Alt");
   await previewBend();
   await pinned.waitFor();
+  await waitForCurve(fixedPath);
   assert.deepEqual(await heatOrigin(), abovePosition);
-  assert.equal(await shafts.first().getAttribute("d"), fixedPath);
   await page.keyboard.up("Alt");
   await carried.waitFor();
   assert.notDeepEqual(await heatOrigin(), abovePosition);
@@ -76107,6 +76107,32 @@ test("link and unlink a caption along a curved reaction shaft", async t => {
   await captionOptions.getByRole("menuitem", { name: "Unlink reaction condition", exact: true }).click();
   await selectionAction(page, "Arrow formatting").waitFor();
   assert.deepEqual(stepRoles((await save("cdxml")).buffer), [[[], []], [[], []]]);
+  const detachedByHand = (await save("cdx")).buffer;
+  await canvas.press("Control+z");
+  await tools.getByLabel("Tools", { exact: true }).click();
+  await tools.getByRole("button", { name: "Commands…" }).click();
+  const panel = page.getByRole("dialog", { name: "Drawing commands" });
+  const snapshot = panel.getByRole("textbox", { name: "Drawing snapshot" });
+  const before = JSON.parse(await snapshot.inputValue());
+  const id = before.objects.find(object => object.text === "Heat").id;
+  assert.deepEqual(before.selection, [["objects", before.schemes[0].steps[1].arrows[0]]]);
+  await panel.getByRole("textbox", { name: "Command plan" }).fill(JSON.stringify({
+    version: 1, base: before.revision,
+    commands: [{ op: "unlink-reaction-artwork", kind: "conditions", items: [["objects", id]] }],
+  }));
+  await panel.getByRole("button", { name: "Preview commands" }).click();
+  await panel.getByText("1 reaction step changed", { exact: true }).waitFor();
+  await panel.getByText("Preview snapshot", { exact: true }).click();
+  const after = JSON.parse(await panel.getByRole("textbox", { name: "Preview snapshot" }).inputValue());
+  assert.deepEqual(after.selection, before.selection);
+  assert.deepEqual(after.objects, before.objects);
+  assert.deepEqual(after.schemes[0].steps[0].below, []);
+  assert.deepEqual(JSON.parse(await snapshot.inputValue()).schemes, before.schemes);
+  await screenshot(page, "unlink-condition-command-preview.png");
+  await panel.getByRole("button", { name: "Apply commands" }).click();
+  await panel.getByRole("button", { name: "Close drawing commands" }).click();
+  assert.deepEqual((await save("cdx")).buffer, detachedByHand);
+  await selectionAction(page, "Arrow formatting").waitFor();
   await canvas.press("Control+z");
   const exports = [await save("cdxml"), await save("cdx"), await save("svg")];
   assert.deepEqual(stepRoles(exports[0].buffer), linked);

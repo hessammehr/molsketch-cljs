@@ -6108,9 +6108,7 @@
   (let [doc (document state)
         attachments (get (selected-reaction-attachments doc (:selection state)) kind)]
     (if (seq attachments)
-      (let [unlinked (if (= :pluses kind)
-                       (reduce reactions/unlink-plus doc attachments)
-                       (reaction-geometry/remove-conditions doc attachments))
+      (let [unlinked (reaction-geometry/unlink-artwork doc kind attachments)
             single? (if (= :pluses kind) (= 1 (count attachments))
                         (= 1 (count (into #{} (map :entry) attachments))))]
         (assoc (commit state unlinked)

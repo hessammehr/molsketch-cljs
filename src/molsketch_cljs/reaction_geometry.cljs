@@ -926,13 +926,18 @@
 (defn remove-condition [document {:keys [path] :as source}]
   (remove-empty-condition-step (remove-condition-entries document source) path))
 
-(defn remove-conditions [document links]
+(defn- remove-conditions [document links]
   (let [unlinked (reduce remove-condition-entries document links)
         empty-schemes (into #{} (keep (fn [{[_ scheme :as path] :path}]
                                        (when-not (m/step-assigned? (get-in unlinked path)) scheme))) links)]
     (reduce (fn [doc scheme]
               (reactions/apply-draft doc scheme (filterv m/step-assigned? (get-in doc [:schemes scheme]))))
             unlinked (sort empty-schemes))))
+
+(defn unlink-artwork [document kind attachments]
+  (case kind
+    :pluses (reduce reactions/unlink-plus document attachments)
+    (:conditions :reagents) (remove-conditions document attachments)))
 
 (defn- place-linked-condition [document {:keys [path role entry entries] :as source}
                                {destination-path :path :keys [arrow contact] :as destination} side]
