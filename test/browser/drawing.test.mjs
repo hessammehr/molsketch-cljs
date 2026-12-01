@@ -13554,6 +13554,57 @@ test("keep Place reachable while scrolling caption settings in a short pane", as
   assert.deepEqual(await lineGeometry(canvas), geometry);
 });
 
+test("expand caption settings at the existing text toolbar", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 600, height: 500 } });
+  await tool("Ring");
+  await click(215, 144);
+  await countBonds(6);
+  const bonds = await lineGeometry(canvas);
+  await tool("Text");
+  await click(188, 366);
+  const dialog = page.getByRole("dialog", { name: "Place caption", exact: true });
+  const field = dialog.getByRole("textbox", { name: "Caption", exact: true });
+  const settings = dialog.getByRole("button", { name: "Text settings", exact: true });
+  const actions = dialog.getByRole("group", { name: "Text formatting", exact: true });
+  const size = dialog.getByRole("spinbutton", { name: "Caption size in points", exact: true });
+  const positions = () => actions.getByRole("button").evaluateAll(buttons => buttons.map(button => {
+    const box = button.getBoundingClientRect();
+    return [box.x, box.y, box.width, box.height];
+  }));
+
+  await field.fill("H2O, reflux");
+  await field.locator('[data-text-face="32"]').waitFor();
+  const initial = await positions();
+  const originalField = await field.boundingBox();
+  await settings.click();
+  await size.waitFor();
+  assert.deepEqual(await positions(), initial);
+  assert.deepEqual(await field.boundingBox(), originalField);
+  const panel = await dialog.locator(".caption-settings").boundingBox();
+  assert.ok(panel.y < initial[0][1], "the attached drawer opens into the space above the toolbar");
+  await screenshot(page, "caption-settings-attached.png");
+  await settings.click();
+  await size.waitFor({ state: "detached" });
+  assert.deepEqual(await positions(), initial);
+  assert.deepEqual(await field.boundingBox(), originalField);
+
+  await settings.click();
+  await size.fill("12");
+  await dialog.getByRole("button", { name: "Place", exact: true }).click();
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), bonds);
+  const saved = await saveChainFixture(page, tools, "attached-caption-settings", "cdxml");
+  const xml = new DOMParser().parseFromString(saved.buffer.toString(), "application/xml");
+  const caption = xml.getElementsByTagName("t").item(0);
+  assert.equal(caption.textContent, "H2O, reflux");
+  assert.ok(Array.from(caption.getElementsByTagName("s")).every(run => Number(run.getAttribute("size")) === 12));
+  await tools.getByLabel("File", { exact: true }).click();
+  await tools.locator("input[type=file]").setInputFiles(saved);
+  await page.getByRole("status").getByText("Opened " + saved.name, { exact: false }).waitFor();
+  await countBonds(6);
+  await canvas.getByText("H2O, reflux", { exact: true }).waitFor();
+});
+
 test("keep the controls and caret reachable when editing a long caption in a narrow window", async t => {
   const { page, canvas, tools, tool, click, countBonds } = await drawing(t, {
     viewport: { width: 370, height: 535 },
@@ -13586,6 +13637,10 @@ test("keep the controls and caret reachable when editing a long caption in a nar
         `expected the field and formatting inside the canvas, got ${JSON.stringify({ pageBox, textBox, controlBox })}`);
     }
     assert.ok(controlBox.y >= textBox.y + textBox.height || controlBox.y + controlBox.height <= textBox.y);
+    const settings = dialog.locator(".caption-settings");
+    if (await settings.count()) {
+      assert.ok(await settings.evaluate(panel => panel.clientHeight >= 28), "a setting fits below or above the action row");
+    }
     assert.ok(await field.evaluate(node => node.scrollHeight > node.clientHeight));
     assert.ok(await dialog.getByRole("button", { name: "Place", exact: true }).evaluate(button => {
       const { x, y, width, height } = button.getBoundingClientRect();

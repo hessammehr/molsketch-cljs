@@ -2503,12 +2503,14 @@
 (defn inline-text-layout [{:keys [view size]} [anchor-x anchor-y] style content alignment min-width
                           {:keys [prefer-above? control-height control-width minimum-control-height rotated-caption
                                   avoid-ink wrapped-ink compact? text-zoom reserve-controls? caption wrap-to-view?
-                                  control-obstacles compact-control-widths entry-clears-artwork? caption-ink fixed-left?]}]
+                                  control-obstacles compact-control-widths entry-clears-artwork? caption-ink fixed-left?
+                                  control-reserve-height]}]
   (let [[canvas-width canvas-height] size
         zoom (:zoom view)
         text-zoom (or text-zoom zoom)
         control-height (or control-height 165)
-        reserve (when reserve-controls? (caption-control-reserve canvas-width canvas-height control-height))
+        reserve (when reserve-controls?
+                  (caption-control-reserve canvas-width canvas-height (or control-reserve-height control-height)))
         canvas-room (max 26 (- canvas-width 12))
         height-limit (max 26 (- canvas-height (if reserve (+ 20 reserve) 12)))
         font-size (* text-zoom (:font-size style))
@@ -2866,7 +2868,7 @@
   (into [] (mapcat #(v/scale (v/displacement [x y] %) zoom)) (partition 2 box)))
 
 (defn- caption-input-layout [state {:keys [runs initial-runs caption anchor existing? positioned condition condition-caption?
-                                          base id preview remove? settings?]}
+                                          base id preview remove?]}
                              compact?]
   (let [value (captions/text runs)
         display-runs (if (= value (:text positioned)) (captions/editing-runs positioned) runs)
@@ -2898,13 +2900,15 @@
         alignment ({"start" :left "middle" :center "end" :right} anchor :left)
         layout (inline-text-layout state [x top] style (if (empty? value) "Text" display-runs) alignment 72
                                    {:prefer-above? (= :above (:side condition))
-                                    ;; A 27 px action row plus 6 px padding and 2 px border.
-                                    :control-height (if settings? 196 35)
-                                    :control-width (if settings? 336 246)
+                                    ;; Place the row once. Leave room for the first setting below
+                                    ;; one or two rows of actions when the entry fills the pane.
+                                    :control-reserve-height (if (< (first (:size state)) 400) 96 70)
+                                    :control-height 196
+                                    :control-width 336
                                     :control-obstacles (inline-control-boxes base id)
                                     ;; Keep the eight fixed actions within two rows
                                     ;; so settings can scroll beneath them.
-                                    :compact-control-widths (when settings? [246 218 172 132])
+                                    :compact-control-widths [246 218 172 132]
                                     :entry-clears-artwork? true
                                     :fixed-left? (and (= alignment :left) (not condition-caption?) (not rotated-caption)
                                                       (not (or (:wrap-width positioned) (seq (:wrap-breaks positioned)))))
@@ -2999,6 +3003,7 @@
                             :onNavigate (fn [_] (swap! app-state editor/reset-caption-typing))
                             :onSelection #(swap! app-state editor/change-caption-range %)})
      [:div.inline-text-tools.caption-tools {:style (cond-> controls drag (assoc :visibility "hidden"))
+                                            :data-drawer-up (when (:bottom controls) true)
                                             :data-narrow (when (< (:max-width controls 330) 172) true)}
       [:div.caption-controls {:role "group" :aria-label "Text formatting"}
        (for [[face label shortcut example] [[1 "Bold" "⌘/Ctrl+B" [:strong "B"]] [2 "Italic" "⌘/Ctrl+I" [:em "I"]]
