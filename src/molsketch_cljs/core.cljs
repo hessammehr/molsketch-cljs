@@ -6118,6 +6118,8 @@
     (cond
       (next removable) (str "Trash removes " (count removable) " repeat units")
       (seq removable) "Trash removes brackets only · Enter edits the repeat unit"
+      (and (seq (:bracket-peers bracket)) (= 1 (count items)))
+      "Right-click to remove repeat unit · Enter to edit"
       (and (:bracket-members bracket) (= 1 (count items)))
       (str "Enter edits the repeat unit · " bracket-annotation-hint)
       bracket bracket-annotation-hint)))
@@ -7578,7 +7580,12 @@
                (if (= :chain (get-in state [:gesture :mode]))
                  "Release to join · Shift flips · Alt allows overlap · Esc cancels"
                  "Release to connect to this atom"))
-             (when-let [message (editor/open-message state)] (message-with-analysis document message))
+             (when-let [message (editor/open-message state)]
+               (or (when (and (not (:pending-open state)) (not (:item-menu state))
+                              (#{:select :lasso} (:tool state)) (nil? (:gesture state))
+                              (seq (get-in document (conj (:hover state) :bracket-peers))))
+                     (bracket-hint state))
+                   (message-with-analysis document message)))
              (when (= :template (:tool state)) (template-status state))
              (when (= :bridge (:tool state))
                (let [{:keys [error spacing]} (editor/bridge-preview state)] (or error spacing)))
@@ -7596,6 +7603,8 @@
              (when (:blocked? spacing) "Adjust spacing or allow the overlap · Esc cancels")
              (when (and exact-transform? (get-in state [:transform-edit :blocked?]))
                "Adjust the transform or allow the overlap · Esc cancels")
+             (when (get-in state [:repeat-edit :editing?])
+               "Trash removes brackets only · Enter applies · Esc cancels")
              (when (or (:bond-edit state) (:repeat-edit state) floating-transform?) "Enter applies · Esc cancels")
              (when (= :arrow (:tool state)) (or (:error arrow-placement) (:blocked-arrow-message state)))
              (when (:chemistry-check state) "Checking structures…")

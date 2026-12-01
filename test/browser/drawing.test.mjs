@@ -34262,9 +34262,9 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
     await canvas.getByText("n", { exact: true }).waitFor();
     await canvas.getByText("m", { exact: true }).waitFor();
     if (format !== "native.cdxml") await charge.getByText("‡ −", { exact: true }).waitFor();
-    await tool("Select");
+    await page.getByRole("status").getByText(`Opened repeat-units.${format}`, { exact: false }).waitFor();
     await page.mouse.move(...await svgGlyphPoint(repeatLabel));
-    await page.getByRole("status").getByText(/Enter edits the repeat unit/).waitFor();
+    await page.getByRole("status").getByText(/^Right-click to remove repeat unit/).waitFor();
     await canvas.press("Enter");
     await label.waitFor();
     assert.equal(await label.inputValue(), "m", format);
@@ -34276,7 +34276,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   const beforeRemoval = await lineGeometry(canvas);
   const labelPoint = await svgGlyphPoint(repeatLabel);
   await page.mouse.move(...labelPoint);
-  await page.getByRole("status").getByText(/Enter edits the repeat unit/).waitFor();
+  await page.getByRole("status").getByText(/^Right-click to remove repeat unit/).waitFor();
   await page.mouse.click(...labelPoint);
   const remove = selectionAction(page, "Remove repeat unit");
   await remove.waitFor();
@@ -34293,7 +34293,7 @@ test("draw linear and branched repeat units and reopen both ChemDraw formats", a
   const keptLabel = canvas.getByText("n", { exact: true });
   await page.mouse.click(...await svgGlyphPoint(keptLabel));
   await remove.waitFor();
-  await page.mouse.click(...await bracketPoint(), { button: "right" });
+  await page.mouse.click(...labelPoint, { button: "right" });
   await bracketOptions.waitFor();
   const removePointed = bracketOptions.getByRole("menuitem", { name: "Remove repeat unit", exact: true });
   assert.equal(await removePointed.count(), 1);
@@ -34462,6 +34462,7 @@ test("remove one repeat unit by touch without deleting its chemistry", async t =
   await selectionAction(page, "Edit repeat unit").tap();
   const inspector = page.getByRole("dialog", { name: "Repeat unit" });
   const removeInEditor = inspector.getByRole("button", { name: "Remove repeat unit", exact: true });
+  await status.getByText(/^Trash removes brackets only · Enter applies/).waitFor();
   await inspector.getByRole("textbox", { name: "Repeat label", exact: true }).fill("draft");
   await canvas.getByText("draft", { exact: true }).waitFor();
   const controls = await inspector.getByRole("toolbar", { name: "Repeat unit formatting", exact: true }).boundingBox();
