@@ -5429,13 +5429,12 @@
   (let [[[kind id] & more] (m/expand-selection document selection)]
     (when (and (= :nodes kind) (empty? more) (get-in document [:nodes id :pos])) id)))
 
-(defn begin-transform-edit [state & [focus-field atom-position? pivot-atom]]
+(defn begin-transform-edit [state & [focus-field {:keys [items atom-id pivot-atom]}]]
   (let [state (cancel state)
         base (document state)
-        selection (:selection state)]
+        selection (or items (:selection state))]
     (if (empty? selection) (assoc state :message "Select artwork to transform")
-      (let [atom-id (when atom-position? (positionable-atom base selection))
-            [x y :as center] (if-let [anchor (or atom-id pivot-atom)]
+      (let [[x y :as center] (if-let [anchor (or atom-id pivot-atom)]
                               (get-in base [:nodes anchor :pos])
                               (arrange/placement-center base selection))
             display #(str (js/Number (.toFixed % 3)))]
@@ -5451,7 +5450,7 @@
                        (contains? (m/selection-nodes base selection) atom))
                 selection
                 (molecule-selection base atom))]
-    (begin-transform-edit (assoc state :selection items :message nil) :angle false atom)))
+    (begin-transform-edit (assoc state :message nil) :angle {:items items :pivot-atom atom})))
 
 (defn preview-spacing-edit [state value]
   (let [{:keys [base selection axis anchor allow-overlap?] :as draft} (:transform-edit state)

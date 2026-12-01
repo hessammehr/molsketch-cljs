@@ -455,7 +455,8 @@
   (let [id (second target)]
     [(when (editor/positionable-atom document #{target})
        [:button {:type "button" :role "menuitem" :title "Enter the atom’s exact X and Y coordinates"
-                 :on-click #(choose (fn [] (swap! app-state editor/begin-transform-edit :x true)) true)}
+                 :on-click #(choose! session nil
+                              (fn [] (swap! app-state editor/begin-transform-edit :x {:items #{target} :atom-id id})) true)}
         "Position atom…"])
      (when (or (seq (m/incident-bonds document id)) (and (selection target) (< 1 (count selection))))
        [:button {:type "button" :role "menuitem" :title "Rotate or scale with this atom as the pivot"

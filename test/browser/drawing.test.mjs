@@ -10887,6 +10887,95 @@ test("switch and dismiss crowded selection menus from their own toolbar", async 
   assert.deepEqual(await canvasMatrix(canvas), view);
 });
 
+test("edit an imported ecdysteroid from a pointed atom without replacing another selection", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t);
+  const file = tools.getByLabel("File", { exact: true });
+  const status = page.getByRole("status");
+  const name = "standalone-ecdysteroid.cdxml";
+  const source = await readFile(new URL(`../fixtures/transfer/${name}`, import.meta.url));
+  await file.click();
+  await tools.locator("input[type=file]").setInputFiles({ name, mimeType: "application/xml", buffer: source });
+  await status.getByText(`Opened ${name}`, { exact: false }).waitFor();
+  await countBonds(37);
+  await tool("Ring");
+  await click(1060, 615);
+  await countBonds(43);
+  await tool("Select");
+  await click(1060, 615);
+  const save = (format, selection = false) => saveChainFixture(page, tools, "targeted-ecdysteroid-transform", format, selection);
+  const spectator = (await save("svg", true)).buffer;
+  assert.equal((spectator.toString().match(/data-bond=/g) ?? []).length, 6);
+  const starting = await lineGeometry(canvas);
+  const identity = (await save("smiles")).buffer;
+  const xml = new DOMParser().parseFromString(source.toString(), "application/xml");
+  const pivot = xml.getElementById("54").getAttribute("p").split(" ").map(Number);
+  const screenPoint = () => canvas.locator("[data-canvas-layer]").evaluate((layer, coordinates) => {
+    const { x, y } = new DOMPoint(...coordinates).matrixTransform(layer.getScreenCTM());
+    return [x, y];
+  }, pivot);
+  const open = async command => {
+    await page.mouse.click(...await screenPoint(), { button: "right" });
+    await openItemSection(page, "Atom position");
+    await page.getByRole("menuitem", { name: command, exact: true }).click();
+  };
+  const cancel = async dialog => {
+    await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+    await dialog.waitFor({ state: "detached" });
+    assert.deepEqual(await lineGeometry(canvas), starting);
+    assert.ok((await save("svg", true)).buffer.equals(spectator), "Cancel keeps the companion ring selected");
+  };
+
+  await open("Transform around this atom…");
+  const transform = page.getByRole("dialog", { name: "Transform around atom", exact: true });
+  const angle = transform.getByRole("spinbutton", { name: "Rotation (°)", exact: true });
+  const marker = canvas.locator('[data-transform-pivot="54"]');
+  await marker.waitFor();
+  await angle.fill("15");
+  assert.notDeepEqual(await lineGeometry(canvas), starting);
+  assert.deepEqual((await lineGeometry(canvas)).slice(-6), starting.slice(-6));
+  await cancel(transform);
+
+  await open("Position atom…");
+  const position = page.getByRole("dialog", { name: "Position atom", exact: true });
+  const x = position.getByRole("spinbutton", { name: "X (pt)", exact: true });
+  near(Number(await x.inputValue()), pivot[0], 0.001);
+  const originalWedge = await paintedBondOutline(canvas, "57");
+  await x.fill(String(pivot[0] + 1.5));
+  await page.waitForFunction(original => {
+    const shape = document.querySelector('[data-bond="57"] > polygon, path[data-stereo-junction~="57"]');
+    return shape && (shape.getAttribute("points") ?? shape.getAttribute("d")) !== original;
+  }, originalWedge);
+  assert.deepEqual((await lineGeometry(canvas)).slice(-6), starting.slice(-6));
+  await cancel(position);
+  assert.equal(await paintedBondOutline(canvas, "57"), originalWedge);
+
+  await open("Transform around this atom…");
+  await angle.fill("15");
+  const preview = await lineGeometry(canvas);
+  await screenshot(page, "pointed-ecdysteroid-transform.png");
+  await transform.getByRole("button", { name: "Apply", exact: true }).click();
+  await transform.waitFor({ state: "detached" });
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.ok((await save("svg", true)).buffer.equals(spectator), "Apply keeps the companion ring selected");
+  await canvas.press("ControlOrMeta+z");
+  await status.getByText("Undone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), starting);
+  await canvas.press("ControlOrMeta+Shift+z");
+  await status.getByText("Redone", { exact: true }).waitFor();
+  assert.deepEqual(await lineGeometry(canvas), preview);
+  assert.ok((await save("svg", true)).buffer.equals(spectator), "Undo and Redo keep the companion ring selected");
+
+  const exports = [];
+  for (const format of ["svg", "cdx", "cdxml"]) exports.push(await save(format));
+  for (const exported of exports) {
+    await file.click();
+    await tools.locator("input[type=file]").setInputFiles(exported);
+    await status.getByText(`Opened ${exported.name}`, { exact: false }).waitFor();
+    await countBonds(43);
+    assert.deepEqual((await save("smiles")).buffer, identity);
+  }
+});
+
 test("keep open selection menus clear of a tightly fitted ecdysteroid", async t => {
   const { page, canvas, tools, countBonds } = await drawing(t, { viewport: { width: 480, height: 420 } });
   const source = resolve(import.meta.dirname, "../fixtures/transfer/standalone-ecdysteroid.cdxml");
@@ -73903,8 +73992,13 @@ test("rotate and scale a drawn reaction about an atom in its shared intermediate
   const fixed = fragments.filter(fragment => fragment !== intermediate).flatMap(bondIds);
   const fixedStrokes = await lineGeometry(canvas, fixed);
   const controlStrokes = await lineGeometry(canvas, bondIds(control));
+  const intermediateBond = `[data-canvas-layer] [data-bond="${bondIds(intermediate)[0]}"]`;
+  const originalBond = await canvas.locator(intermediateBond).innerHTML();
   await angle.fill("30");
-  assert.notDeepEqual(await lineGeometry(canvas), originalStrokes);
+  await page.waitForFunction(([selector, original]) => {
+    const bond = document.querySelector(selector);
+    return bond && bond.innerHTML !== original;
+  }, [intermediateBond, originalBond]);
   assert.deepEqual(await lineGeometry(canvas, fixed), fixedStrokes, "only the pivot molecule moves by default");
   await x.fill(String(pivot[0] + 7));
   assert.deepEqual(await markerPosition(), [pivot[0] + 7, pivot[1]]);

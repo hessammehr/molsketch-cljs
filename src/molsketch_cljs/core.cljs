@@ -1921,14 +1921,14 @@
         editing-arrows (or (get-in state [:arrow-edit :ids]) (some-> (get-in state [:arrow-edit :id]) vector))
         formatting-captions (get-in state [:caption-format :ids])
         editing-repeat (:repeat-edit state)
-        editing-artwork (when (= :artwork-size (get-in state [:transform-edit :kind]))
-                          (get-in state [:transform-edit :selection]))
+        transforming (when (#{:transform :artwork-size} (get-in state [:transform-edit :kind]))
+                       (get-in state [:transform-edit :selection]))
         selected (cond
                    selection-preview selection-preview
                    editing-arrows (into #{} (map #(vector :objects %)) editing-arrows)
                    formatting-captions (into #{} (map #(vector :objects %)) formatting-captions)
                    (seq editing-bonds) (into #{} (map #(vector :bonds %)) editing-bonds)
-                   editing-artwork editing-artwork
+                   transforming transforming
                    editing-repeat #{}
                    :else
                    (when-not (or bridge? erase? painting-element? painting-bond? moving-mark? pointed-context? branch-preview? drop-join? (:math-edit state)
@@ -1936,12 +1936,11 @@
                      (or (get-in state [:gesture :selection-preview]) (:selection state))))
         following-step (when-not branch-preview? (editor/selected-following-step state))
         condition-drop (:condition-drop (or (:gesture state) (:template-preview state)))
-        exact-transform? (or editing-artwork (= :transform (get-in state [:transform-edit :kind])))
         frame (when-not (or pointed-context? selection-preview similar (seq editing-bonds) editing-arrows formatting-captions editing-repeat
                             moving-mark? (:math-edit state) branch-preview?)
-                (when-let [frame (editor/selection-frame (cond-> state editing-artwork (assoc :selection editing-artwork)))]
-                  (cond-> frame (or condition-drop exact-transform?) (assoc :outline-only? true))))
-        [active-arrow active-grip] (when-not (or pointed-context? frame similar branch-preview? exact-transform?)
+                (when-let [frame (editor/selection-frame (cond-> state transforming (assoc :selection transforming)))]
+                  (cond-> frame (or condition-drop transforming) (assoc :outline-only? true))))
+        [active-arrow active-grip] (when-not (or pointed-context? frame similar branch-preview? transforming)
                                      (editor/active-arrow-handle state))
         zoom (get-in state [:view :zoom])
         roots (cond
