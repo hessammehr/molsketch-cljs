@@ -42270,6 +42270,95 @@ test("preview single and triple bond changes on a drawn fused-ring structure", a
   }
 });
 
+test("aim a wedge near a fitted fused junction without sprouting another bond", async t => {
+  const { page, canvas, tools, tool, click, countBonds } = await drawing(t, { viewport: { width: 680, height: 410 } });
+  const midpoint = ([a, b], fraction = 0.5) => a.map((value, i) => value + (b[i] - value) * fraction);
+  const bondEnds = id => canvas.locator(`[data-bond="${id}"] line`).evaluate(line => [0, line.getTotalLength()]
+      .map(distance => line.getPointAtLength(distance).matrixTransform(line.getScreenCTM()))
+      .map(({ x, y }) => [x, y]));
+  await tool("Ring");
+  await click(270, 180);
+  await countBonds(6);
+  const rightEdge = await canvas.locator("[data-bond] line").evaluateAll(lines => {
+    const contacts = lines.map(line => {
+      const p = line.getPointAtLength(line.getTotalLength() / 2).matrixTransform(line.getScreenCTM());
+      return { x: p.x, id: line.closest("[data-bond]").dataset.bond };
+    });
+    return contacts.reduce((a, b) => a.x > b.x ? a : b).id;
+  });
+  await page.mouse.click(...midpoint(await bondEnds(rightEdge)));
+  await countBonds(11);
+  await tool("Bond");
+  await page.mouse.click(...(await bondEnds(rightEdge))[0]);
+  await countBonds(12);
+  const branch = await canvas.locator("[data-bond]").last().getAttribute("data-bond");
+  await page.mouse.move(...midpoint(await bondEnds(branch)));
+  await wheelZoom(page, 1550);
+  await page.waitForFunction(() => document.querySelector("[data-canvas-layer]").getScreenCTM().a < 0.6);
+
+  const junctions = await bondEnds(rightEdge);
+  const ends = await bondEnds(branch);
+  if (Math.hypot(...ends[0].map((value, i) => value - junctions[0][i])) > 0.1) ends.reverse();
+  const at = midpoint(ends, 0.32);
+  const painted = canvas.locator(`[data-bond="${branch}"][data-bond-hover-preview]`);
+  await tool("Wedge bond");
+  await page.mouse.move(...at);
+  await painted.waitFor({ state: "attached" });
+  await paintedBondPolygons(canvas, branch).first().waitFor();
+  await screenshot(page, "fitted-wedge-preview.png");
+  await page.mouse.click(...at);
+  await painted.waitFor({ state: "detached" });
+  await countBonds(12);
+  await paintedBondPolygons(canvas, branch).first().waitFor();
+
+  const history = async name => {
+    await tools.getByLabel("Tools", { exact: true }).click();
+    await tools.getByRole("button", { name, exact: true }).click();
+  };
+  await history("Undo");
+  await tool("Select");
+  await page.mouse.move(...at);
+  await canvas.press("w");
+  await paintedBondPolygons(canvas, branch).first().waitFor();
+  await countBonds(12);
+
+  await tools.getByLabel("Bond options", { exact: true }).click();
+  await tools.locator(".bond-picker").getByRole("button", { name: /^Hashed wedge/ }).click();
+  await page.mouse.click(...junctions[1]);
+  await countBonds(13);
+  const hash = await canvas.locator("[data-bond]").last().getAttribute("data-bond");
+  await history("Undo");
+  await countBonds(12);
+  await history("Undo");
+  await canvas.locator(`[data-bond="${branch}"] line`).waitFor({ state: "attached" });
+  await history("Redo");
+  await paintedBondPolygons(canvas, branch).first().waitFor();
+  await history("Redo");
+  await countBonds(13);
+  await tool("Select");
+  const save = format => saveChainFixture(page, tools, "fitted-fused-stereo", format);
+  const expected = "C[C@]12CCCC[C@]1(C)CCCC2";
+  const identity = async () => (await save("smiles")).buffer.toString().trim();
+  assert.equal(await identity(), expected);
+  const outputs = [];
+  for (const format of ["svg", "cdx", "cdxml"]) outputs.push(await save(format));
+  const xml = new DOMParser().parseFromString(outputs[2].buffer.toString(), "application/xml");
+  assert.equal(xml.getElementById(branch).getAttribute("Display"), "WedgeBegin");
+  assert.equal(xml.getElementById(hash).getAttribute("Display"), "WedgedHashBegin");
+  for (const format of ["cdx", "cdxml"]) {
+    const name = `native-fitted-fused-stereo.${format}`;
+    const buffer = await readFile(new URL(`../fixtures/native/fitted-fused-stereo.${format}`, import.meta.url));
+    outputs.push({ name, mimeType: "application/octet-stream", buffer });
+  }
+  for (const output of outputs) {
+    await tools.getByLabel("File", { exact: true }).click();
+    await tools.locator("input[type=file]").setInputFiles(output);
+    await page.getByRole("status").getByText(`Opened ${output.name}`, { exact: false }).waitFor();
+    await countBonds(13);
+    assert.equal(await identity(), expected);
+  }
+});
+
 test("edit a label-clipped bond by pointing at the visible shaft at fit scale", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

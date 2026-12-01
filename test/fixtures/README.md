@@ -326,6 +326,8 @@ native/grown-intermediate-condition.cdx is ChemDraw 18’s re-save of the standa
 
 native/ecdysteroid-epimer.cdx and .cdxml are ChemDraw 18 re-saves of the reference ecdysteroid redrawn from a blank canvas and inverted at one side-chain centre. The two bonds that mark that centre swap wedge and hash. Both re-saves retain all 11 oriented stereobonds and the same epimer. CDX retains all 34 atom positions exactly, and CDXML rounds them by at most 0.006 pt.
 
+native/fitted-fused-stereo.cdx and .cdxml are ChemDraw 18 re-saves of the pointer-drawn dimethyldecalin. The standalone walkthrough aims the wedge brush along a short bond and sprouts the opposite hashed branch at the other junction. Both re-saves retain the stereochemical SMILES, all 13 bonds and atom positions within 0.004 pt.
+
 native/ecdysteroid-unknown.cdx and .svg come from ChemDraw 18 after marking that centre unknown in Molsketch. The sample keeps nine oriented stereobonds and one wavy bond. The wavy bond’s Bézier controls agree with the native wave within 0.001 after aligning and scaling along its axis. The oxygen end differs by 0.187 pt along the axis.
 
 native/added-co-reactant.cdx and .svg record the ChemDraw 18 re-save of a standalone route after adding a co-reactant and a centred separator. The re-save retains both step identities, the separator's link and position, and every atom position.

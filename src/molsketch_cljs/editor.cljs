@@ -1592,23 +1592,38 @@
 
 (def ^:private selection-grab-pixels 2)
 
-(defn- bond-near-atom [document point atom zoom reach]
+(def opposite-bond-brush
+  (assoc m/opposite-wedge-end :dative :dative-end :dative-end :dative))
+
+(defn- directional-brush? [display]
+  (contains? opposite-bond-brush display))
+
+(defn- bond-near-atom [document point atom zoom reach & [prefer-stroke?]]
   (let [centre (get-in document [:nodes atom :pos])
         core (/ (atom-pick-radius document atom centre (/ 4 zoom)) 2)]
-    ;; Keep the junction and its ordinary axial stroke available for atom
-    ;; drags. An offset stroke or wedge flank can compete with the rest of
-    ;; the atom's hit area when the pointer directly meets that ink.
+    ;; Keep the junction available for atom drags and sprouting. Selection
+    ;; can reach a flank here, and directional brushes can aim on the axis.
     (when (> (v/distance point centre) core)
       (let [flank? #(off-axis-contact? document (get-in document [:bonds %1]) atom %2)
             [distance id ink] (selection/bond-hit document point (/ reach zoom)
                                 (fn [id ink]
                                   ;; Rounded pixels between strokes can still reach
                                   ;; the flank. Actual ink on the axis keeps priority.
-                                  (and (or (= point ink) (flank? id ink))
+                                  (and (if prefer-stroke?
+                                         (> (v/distance ink centre) core)
+                                         (or (= point ink) (flank? id ink)))
                                        (exposed-bond-contact? document point id ink))))]
-        (when (and id (flank? id ink)
+        (when (and id (or prefer-stroke? (flank? id ink))
                    (closer-than-label? document point atom distance))
           {:item [:bonds id] :ink-point ink})))))
+
+(defn- directional-bond-at [document point atom zoom]
+  ;; Some pointer events round both coordinates to whole pixels.
+  (:item (bond-near-atom document point atom zoom 1.25 true)))
+
+(defn directional-stroke-target [state point [kind id] display]
+  (when (and point (= :nodes kind) (directional-brush? display))
+    (directional-bond-at (document state) point id (get-in state [:view :zoom]))))
 
 (defn pointer-radius [view] (/ 10 (:zoom view)))
 
@@ -1665,6 +1680,7 @@
   ([state point painted-artwork-only? radius]
    (let [doc (document state) view (:view state)
          picking? (#{:select :lasso} (:tool state))
+         directional? (and (= :bond (:tool state)) (directional-brush? (get-in state [:bond-properties :display])))
          label (when picking?
                  (or (when-let [id (stereo-label-at doc point)] [:nodes id])
                      (some (fn [[item {:keys [box]}]]
@@ -1683,8 +1699,9 @@
                                      (hit doc point radius (when painted-artwork-only? (complement selection/painted-artwork-outline))))
                target (or (when (and (= :nodes kind) (or picking? (= :arrow (:tool state))))
                             (arrow-near-atom doc point id zoom))
-                          (when (and (= :nodes kind) picking?)
-                            (:item (bond-near-atom doc point id zoom selection-grab-pixels)))
+                          (when (= :nodes kind)
+                            (cond directional? (directional-bond-at doc point id zoom)
+                                  picking? (:item (bond-near-atom doc point id zoom selection-grab-pixels))))
                           item)]
            (or (when (and (mechanism-arrow-tool? state) (arrow-item? doc target)
                           (not= [0 (second target)] (selection/object-ink-hit doc point 1e-8)))
@@ -3927,9 +3944,6 @@
                         {:bond-collision {:unpainted-ends ends :obstacles {:nodes ends} :document document}})))
       candidate)))
 
-(def opposite-bond-brush
-  (assoc m/opposite-wedge-end :dative :dative-end :dative-end :dative))
-
 (defn brush-reversal [document [kind id] display]
   (when (= :bonds kind)
     (when-let [opposite (opposite-bond-brush display)]
@@ -3945,9 +3959,6 @@
   (let [old (merge {:order 1 :display :solid} (get-in document [:bonds id]))]
     (if (and (not (:query-order old)) (= properties (select-keys old (keys properties)))) document
       (construction/change-bond document id properties))))
-
-(defn- directional-brush? [display]
-  (contains? opposite-bond-brush display))
 
 (defn- pointed-bond-properties [document id point {:keys [display] :as properties} & [swept?]]
   (if-not (directional-brush? display)
@@ -7150,7 +7161,9 @@
       (assoc state :message "Point at an atom to sprout branches or at a bond to add a ring"))))
 
 (defn bond-shortcut [state properties & [allow-overlap?]]
-  (let [selection (when-not (import-placement? state) (active-selection state))
+  (let [stroke (directional-stroke-target state (pointer-position state) (:hover state) (:display properties))
+        state (cond-> state stroke (assoc :hover stroke))
+        selection (when-not (import-placement? state) (active-selection state))
         [kind id] (when (= 1 (count selection)) (first selection))
         ids (when (and (#{:select :lasso} (:tool state)) (= :solid (:display properties)))
               (seq (bond-key-targets state (:hover state))))]

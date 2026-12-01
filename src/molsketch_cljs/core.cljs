@@ -1327,7 +1327,9 @@
                          (shortcuts/atom-element key (.-shiftKey event)))
           atom-point (when (and (not command) (not (:gesture state)) (or atom-element charge (= key ".")))
                        (editor/pointer-position state))
-          pointed (when atom-point (editor/target state atom-point))
+          pointed (when atom-point
+                    (let [hit (editor/target state atom-point)]
+                      (or (editor/directional-stroke-target state atom-point hit (:display bond-properties)) hit)))
           use-pointed-item (fn [current] (cond-> current atom-point (assoc :hover pointed)))
           atom-item (if pointed (when (= :nodes (first pointed)) pointed)
                       (when (and (= 1 (count selection)) (= :nodes (ffirst selection))) (first selection)))
@@ -1530,7 +1532,7 @@
             (= key "9") (do (when-not (.-repeat event) (swap! app-state editor/branch-shortcut alt?)) true)
             bond-properties
             (do (when-not (.-repeat event)
-                  (swap! app-state editor/bond-shortcut bond-properties alt?)) true)
+                  (swap! app-state #(editor/bond-shortcut (use-pointed-item %) bond-properties alt?))) true)
             ring-key
             (do (when-not (.-repeat event)
                   (swap! app-state editor/graft-ring (js/parseInt ring-key) (.-shiftKey event) (.-altKey event))) true)
