@@ -532,50 +532,32 @@
       {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
        :replaced-hydrogens replaced})))
 
-(defn- plain-carbon-vertex? [document id]
-  (let [node (get-in document [:nodes id])]
-    (and (m/skeletal-carbon? node)
-         (empty? (:chemical-symbols node))
-         (not-any? node [:ring-bond-count :unsaturation :substitution-count])
-         (branch-junction? document id))))
-
-(defn- plain-pi-bond? [bond orders]
-  (and (orders (:order bond))
-       (#{:solid :bold} (:display bond :solid))
-       (nil? (:query-order bond))))
-
 (defn- ring-bond-at? [document atom bond]
   (m/ring-path document atom (first (disj (:nodes bond) atom))))
 
-(defn- plain-join-junction? [document atom]
-  (and (branch-junction? document atom)
-       (not-any? (get-in document [:nodes atom]) [:ring-bond-count :unsaturation :substitution-count :hydrogen-query])))
+(defn- join-site? [document id]
+  (let [node (get-in document [:nodes id])]
+    (and (not-any? node [:attachment-point :mol-parity :tetrahedral-order :stereo-group])
+         (every? #(or (construction/joinable-single-bond? id %)
+                      (and (#{1.5 2 3} (:order %)) (not (:query-order %))
+                           (not (pos? (:mol-stereo % 0)))))
+                 (m/incident-bonds document id)))))
 
-(defn- terminal-single? [document atom]
-  (let [[bond & others] (m/incident-bonds document atom)]
-    (and bond (empty? others) (construction/joinable-single-bond? atom bond) (plain-join-junction? document atom))))
+(defn fitted-join-anchor? [document id]
+  (and (seq (m/incident-bonds document id)) (join-site? document id)))
 
-(defn fitted-join-kind
-  "Classify a receiving atom that can accept a rigid join preview."
-  [document source target]
+(defn fitted-join-kind [document source target]
   (let [bonds (m/incident-bonds document target)
-        source-node (get-in document [:nodes source])
-        target-node (get-in document [:nodes target])
-        carbon-donor? (= :C (:elem source-node :C))
-        shareable? #(or (construction/joinable-single-bond? target %)
-                        (and carbon-donor? (plain-pi-bond? % #{1.5 2}) (ring-bond-at? document target %)))]
-    (cond
-      (and (seq bonds) (plain-carbon-vertex? document target))
+        incoming (m/incident-bonds document source)]
+    (when (and (or (seq bonds) (atoms/labelled? (get-in document [:nodes target])))
+               (join-site? document target))
       (cond
-        (and carbon-donor? (= 1 (count bonds)) (plain-pi-bond? (first bonds) #{2 3})) :unsaturated
-        ;; An aromatic hydrogen can give way without changing the ring's bond orders.
-        (every? shareable? bonds) :skeletal)
-      (and (seq bonds) (not (m/skeletal-carbon? target-node)) (m/allowed-valences target-node)
-           (plain-join-junction? document target) (every? shareable? bonds)
-           (if carbon-donor?
-             (construction/join-placeholder? document source)
-             (and (= 1 (count bonds)) (terminal-single? document source)
-                  (= (construction/join-identity source-node) (construction/join-identity target-node))))) :labelled)))
+        (empty? bonds) :isolated
+        (and (= 1 (count bonds) (count incoming))
+             (m/linear-continuation? (:order (first bonds)) (:order (first incoming)))) :linear
+        (and (not= :C (get-in document [:nodes source :elem] :C))
+             (= (get-in document [:nodes source :elem]) (get-in document [:nodes target :elem]))) :matching
+        :else :ordinary))))
 
 (defn- split-moving-fragment [document atoms items]
   (let [attached (m/attached-object-items document atoms)
@@ -588,26 +570,26 @@
          (update :bonds #(apply dissoc % (keys (:bonds fragment))))
          (update :objects #(apply dissoc % object-ids)))]))
 
-(defn- fit-shared-vertex [document atoms source target kind join]
+(defn- fit-shared-vertex [document atoms source target kind]
   (let [items (m/molecular-items document atoms)
         [fragment stationary] (split-moving-fragment document atoms items)
         captions (analysis/marked-ids fragment)
         place (fn [transform]
-                (let [joined (join (m/transform-selection document items transform false))]
-                  (if (seq captions)
-                    (update joined :document #(analysis/reconcile-captions document % captions))
-                    joined)))
-        linear? (and (= kind :unsaturated)
-                     (m/linear-continuation? (:order (first (m/incident-bonds stationary target))) 1))
-        original-angle-priority (when (and (= kind :labelled)
+                (let [moved (m/transform-selection document items transform false)
+                      {joined :document :keys [vertex] :as placement}
+                      (construction/drop-atom moved source target #{[:nodes source]})]
+                  (doseq [end (m/neighbours document target)]
+                    (require-visible-attachment! joined (construction/edge-id joined vertex end) vertex))
+                  (cond-> placement
+                    (seq captions) (update :document #(analysis/reconcile-captions document % captions)))))
+        original-angle-priority (when (and (#{:matching :isolated} kind)
                                            (not-any? (partial ring-bond-at? stationary target)
                                                      (m/incident-bonds stationary target)))
-                                  ;; Matching labels can carry a drawn linkage, for example between sugar chairs.
-                                  (if (= :C (get-in document [:nodes source :elem] :C)) :last :first))
+                                  :first)
         options (cond-> {:turn 0 :clear? true :share? true :original-angle-priority original-angle-priority}
                   ;; A formula can widen when the two components become one molecule.
                   (seq captions) (assoc :place place)
-                  linear? (assoc :angle (construction/open-direction stationary target)))
+                  (= kind :linear) (assoc :angle (construction/open-direction stationary target)))
         {:keys [transform placement ring-collision]} (attachment-placement stationary fragment target source options)]
     (when-not transform
       (throw (ex-info (stroke-obstruction-message "The joined group" ring-collision
@@ -615,40 +597,13 @@
                       {:ring-collision ring-collision})))
     (or placement (place transform))))
 
-(defn fitted-join-anchor? [document id]
-  (let [node (get-in document [:nodes id])]
-    (if (= :C (:elem node :C))
-      (let [bonds (m/incident-bonds document id)]
-        (and (seq bonds) (plain-carbon-vertex? document id)
-             (every? #(construction/joinable-single-bond? id %) bonds)
-             (pos? (construction/substitutable-bond-room document id))))
-      (branch-junction? document id))))
-
 (defn fit-atom-join
-  "Fit a moving fragment at a skeletal or labelled join site."
+  "Orient the moving component around the shared atom without moving the host."
   [document source target]
   (let [atoms (m/component document source)
-        kind (fitted-join-kind document source target)
-        labelled? (= :labelled kind)
-        added-order (m/bond-order document target)]
-    (when (and (not (atoms target))
-               kind
-               (fitted-join-anchor? document source)
-               (or labelled? (>= (construction/substitutable-bond-room document source) added-order)))
-      (fit-shared-vertex
-       document atoms source target kind
-       (fn [moved]
-         (let [{joined :document :keys [vertex]}
-               (if (or labelled? (= :C (get-in document [:nodes source :elem] :C)))
-                 {:document (construction/join-atoms moved source target) :vertex target}
-                 (let [replacements (construction/hydrogen-replacements document {source added-order})
-                       joined (-> (m/join-atoms moved target source)
-                                  (construction/consume-hydrogens source (get replacements source 0)))
-                       joined (drawing/reflow-imported-labels document joined [source])]
-                   (doseq [end (m/neighbours document target)]
-                     (require-visible-attachment! joined (construction/edge-id joined source end) source))
-                   {:document joined :vertex source}))]
-           {:document (mechanism-arrows/refit-merged-anchors document joined #{vertex}) :vertex vertex}))))))
+        kind (fitted-join-kind document source target)]
+    (when (and kind (not (atoms target)) (fitted-join-anchor? document source))
+      (fit-shared-vertex document atoms source target kind))))
 
 (defn move-branch
   "Rotate and reattach a branch, retaining its atom and bond IDs."

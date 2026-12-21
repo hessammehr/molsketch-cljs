@@ -1031,17 +1031,90 @@
     (is (nil? (get-in preview [:gesture :join-preview :error])))
     (is (= base (e/document (e/cancel preview))))))
 
-(deftest a-drop-onto-a-saturated-different-element-leaves-the-graph-unchanged
+(deftest a-drop-replaces-even-a-saturated-target-label
   (let [base (-> (assoc m/blank :nodes {1 {:elem :O :pos [0 0]} 2 {:elem :F :pos [25 0]} 3 {:pos [55 0]}})
                  (m/connect 2 3))
         held (e/pointer-down (e/create base) [0 0] {})
         preview (e/pointer-move held [25 0] {})
-        released (e/pointer-up preview [25 0] {})]
+        released (e/pointer-up preview [25 0] {})
+        result (e/document released)]
     (is (= 2 (get-in preview [:gesture :join-preview :target])))
-    (is (= "Join blocked · The atoms have different chemical properties" (e/join-status preview)))
-    (is (= "The atoms have different chemical properties" (:message released)))
-    (is (= base (e/document preview) (e/document released)))
-    (is (empty? (get-in released [:history :past])))))
+    (is (= result (e/document preview)))
+    (is (= #{1 3} (set (keys (:nodes result)))))
+    (is (= {:elem :O :pos [25 0]} (select-keys (get-in result [:nodes 1]) [:elem :pos])))
+    (is (= #{3} (m/neighbours result 1)))
+    (is (= base (e/document (e/undo released))))))
+
+(deftest a-drop-keeps-the-host-bonds-and-takes-the-dragged-label
+  (doseq [[source target order] [[{} {:elem :O} 2]
+                                 [{:elem :N :hydrogen-count 2} {:elem :O} 2]
+                                 [{} {:elem :N} 3]
+                                 [{} {:label "R"} 1]
+                                 [{:elem :N} {} 2]]]
+    (let [base (-> (assoc m/blank :nodes {1 (assoc source :pos [40 80]) 2 {:pos [40 116]}
+                                          3 (assoc target :pos [200 80]) 4 {:pos [236 80]}})
+                   (m/connect 1 2) (m/connect 3 4 {:order order}))
+          held (e/pointer-down (e/create base) [40 80] {})
+          preview (e/pointer-move held [200 80] {})
+          released (e/pointer-up preview [200 80] {})
+          result (e/document released)]
+      (is (= 1 (get-in preview [:gesture :join-preview :vertex])))
+      (is (= result (e/document preview)))
+      (is (= #{2 4} (m/neighbours result 1)))
+      (is (= (:elem source :C) (get-in result [:nodes 1 :elem] :C)))
+      (is (nil? (get-in result [:nodes 1 :label])))
+      (is (= order (:order (first (m/incident-bonds result 4)))))
+      (is (= [200 80] (get-in result [:nodes 1 :pos])))
+      (is (= base (e/document (e/undo released)))))))
+
+(deftest a-drop-can-share-an-internal-alkene-carbon
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [40 80]} 2 {:pos [40 116]}
+                                        3 {:pos [200 80]} 4 {:pos [236 80]} 5 {:pos [182 111]}})
+                 (m/connect 1 2) (m/connect 3 4 {:order 2}) (m/connect 3 5))
+        result (-> (e/create base) (e/pointer-down [40 80] {}) (e/pointer-move [200 80] {})
+                   (e/pointer-up [200 80] {}) e/document)]
+    (is (= #{2 4 5} (m/neighbours result 3)))
+    (is (= 4 (m/bond-order result 3)))
+    (is (= (select-keys (:nodes base) [3 4 5]) (select-keys (:nodes result) [3 4 5])))))
+
+(deftest clearing-a-condensed-label-keeps-the-external-bonds
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [40 80]} 2 {:pos [76 80]} 3 {:pos [94 111]}})
+                 (m/connect 1 2) (m/connect 2 3))
+        [condensed id] (e/condense-selection base #{[:nodes 2]} "Link" 2)
+        cleared (e/delete-items (assoc (e/create condensed) :hover [:nodes id]))
+        result (e/document cleared)]
+    (is (= 2 (count (get-in condensed [:nodes id :abbreviation :ports]))))
+    (is (m/skeletal-carbon? (get-in result [:nodes id])))
+    (is (= #{1 3} (m/neighbours result id)))
+    (is (every? #(nil? (m/bond-port % id)) (m/incident-bonds result id)))
+    (is (= condensed (e/document (e/undo cleared))))))
+
+(deftest a-bonded-tip-can-be-dropped-onto-an-isolated-label
+  (let [base (-> (assoc m/blank :nodes {1 {:pos [40 80]} 2 {:pos [40 116]} 3 {:elem :Cl :pos [200 80]}})
+                 (m/connect 1 2))
+        result (-> (e/create base) (e/pointer-down [40 80] {}) (e/pointer-move [200 80] {})
+                   (e/pointer-up [200 80] {}) e/document)]
+    (is (= #{1 2} (set (keys (:nodes result)))))
+    (is (= [200 80] (get-in result [:nodes 1 :pos])))
+    (is (= [200 116] (get-in result [:nodes 2 :pos])))))
+
+(deftest hover-delete-clears-a-visible-label-then-erases-the-node
+  (doseq [node [{:elem :O} {:elem :N :isotope 15 :charge 1 :hydrogen-count 3}
+                {:label "R"} {:label-visibility :show} {:mol-alias "Me"}
+                {:label "OMe" :label-runs [{:text "OMe"}]}]]
+    (let [base (-> (assoc m/blank :nodes {1 (assoc node :pos [20 40]) 2 {:pos [56 40]} 3 {:pos [74 71]}})
+                   (m/connect 1 2) (m/connect 2 3))
+          before (assoc (e/create base) :hover [:nodes 1])
+          cleared (e/delete-items before)
+          after (e/delete-items cleared)
+          doc (e/document cleared)]
+      (is (m/skeletal-carbon? (get-in doc [:nodes 1])))
+      (is (empty? (drawing/atom-runs doc 1)))
+      (is (= (:bonds base) (:bonds doc)))
+      (is (= #{2 3} (set (keys (:nodes (e/document after))))))
+      (is (= doc (e/document (e/undo after))))
+      (is (= base (e/document (e/undo cleared))))
+      (is (= (e/document after) (e/document (e/delete-items (assoc before :selection #{[:nodes 1]}))))))))
 
 (deftest a-primary-amine-fits-a-skeletal-vertex-and-preserves-its-substituent
   (let [base (-> (assoc m/blank :nodes {1 {:pos [54 120]}

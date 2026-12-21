@@ -536,6 +536,19 @@
 (defn external-bonds [document id]
   (sort-by key (filter (fn [[_ bond]] (contains? (:nodes bond) id)) (:bonds document))))
 
+(defn remove-shell
+  "Keep the external bonds when replacing a condensed label with a single atom."
+  [document id]
+  (if-not (get-in document [:nodes id :abbreviation]) document
+    (let [detached (reduce (fn [doc [bond-id bond]]
+                             (if (some? (m/bond-port bond id))
+                               (update-in doc [:bonds bond-id] m/set-bond-port id nil)
+                               doc))
+                           document (external-bonds document id))]
+      (-> detached
+          (update-in [:nodes id] dissoc :abbreviation :abbreviation-axis)
+          (redirect-anchors #(if (= [:nodes id] (:item %)) (dissoc % :fragment-site) %))))))
+
 (defn linker-attachments [document id]
   (let [external (external-bonds document id)]
     (when (and (= 2 (count external)) (every? (comp m/plain-single-bond? val) external))

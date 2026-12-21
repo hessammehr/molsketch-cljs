@@ -406,65 +406,6 @@
 (defn- inferred-hydrogens [document id]
   (m/hydrogens (update-in document [:nodes id] dissoc :hydrogen-count) id))
 
-(defn- compatible-join-hydrogens? [document from to]
-  (let [counts (map #(get-in document [:nodes % :hydrogen-count]) [from to])]
-    (or (apply = counts)
-        (every? true? (map (fn [id count]
-                             (or (nil? count) (= count (inferred-hydrogens document id))))
-                           [from to] counts)))))
-
-(defn join-atoms
-  "Share one atom between two pieces of artwork. The target keeps its ID and position."
-  [document from to & [moving]]
-  (let [source (get-in document [:nodes from])
-        target (get-in document [:nodes to])]
-    (when-not (and source target (not= from to))
-      (throw (ex-info "Choose two different atoms to join" {})))
-    (when-not (every? #(and (atoms/simple-label? %) (nil? (:abbreviation %))) [source target])
-      (throw (ex-info "Expand abbreviations or resolve display labels before joining atoms" {})))
-    (let [outgoing (incident-bonds document from)
-          incoming (incident-bonds document to)
-          identity (join-identity source)
-          placeholder? (join-placeholder? document from)
-          touched #{[:nodes from] [:nodes to]}]
-      (when-not (or placeholder? (and (= identity (join-identity target))
-                                     (compatible-join-hydrogens? document from to)))
-        (throw (ex-info "The atoms have different chemical properties" {:reason :incompatible-atoms})))
-      (when (or (some #(or (:mol-parity %) (:tetrahedral-order %)) [source target])
-                (some #(#{from to} (m/wedged-atom %)) (concat (vals outgoing) (vals incoming))))
-        (throw (ex-info "Join at an atom without assigned tetrahedral stereochemistry" {})))
-      (when (some #(and (#{:unsupported-chemistry :unsupported-mol} (:kind %))
-                        (or (nil? (:items %)) (some touched (:items %)))) (:warnings document))
-        (throw (ex-info "Resolve the source atom annotations before joining" {})))
-      (when (or (and (outgoing to) (not (m/plain-single-bond? (outgoing to))))
-                (some (fn [[neighbour bond]]
-                        (when-let [existing (incoming neighbour)]
-                          (not (and (m/plain-single-bond? bond) (m/plain-single-bond? existing)))))
-                      outgoing))
-        (throw (ex-info "The join would discard a multiple or stereochemical bond" {})))
-      (let [component (m/component document from)
-            moving (or moving (if (component to) #{[:nodes from]} (m/molecular-items document component)))
-            offset (v/displacement (:pos source) (:pos target))
-            joined (-> (m/transform-selection document moving #(v/translate % offset)) (m/join-atoms from to))
-            added (- (m/bond-order joined to) (m/bond-order document to))
-            hydrogens (or (:hydrogen-count target) 0)
-            ;; A bonded target can substitute a written hydrogen. A standalone
-            ;; formula keeps its explicit composition when used as a label.
-            replaced (when (and (pos? hydrogens) (pos? added) (or (not placeholder?) (seq incoming)))
-                       (let [room (max 0 (- (inferred-hydrogens document to) hydrogens))]
-                         (min hydrogens (- added room))))
-            charge (when (and placeholder? (seq incoming))
-                     (inferred-bond-charge document to added (or replaced 0)))
-            joined (cond-> (consume-hydrogens joined to (or replaced 0))
-                     charge (set-inferred-charge to charge))
-            node (get-in joined [:nodes to])
-            valences (or (m/allowed-valences node) (when (= :H (:elem node)) [1]))
-            limit (when (seq valences) (apply max valences))
-            order (+ (m/covalent-bond-order document to) added (or (:hydrogen-count node) 0) (m/radical-valence node))]
-        (when (and limit (> order limit))
-          (throw (ex-info "The join would exceed the target atom’s valence" {:atom to})))
-        (mechanism-arrows/refit-merged-anchors document (drawing/reflow-imported-labels document joined #{to}) #{to})))))
-
 (defn available-hydrogens [document id]
   (let [fixed (get-in document [:nodes id :hydrogen-count])]
     (if (some? fixed)
@@ -487,6 +428,85 @@
   (into {} (keep (fn [[id added]]
                    (when-let [replaced (explicit-hydrogens-to-replace document id added)] [id replaced])))
         attachments))
+
+(defn- compatible-join-hydrogens? [document from to]
+  (let [counts (map #(get-in document [:nodes % :hydrogen-count]) [from to])]
+    (or (apply = counts)
+        (every? true? (map (fn [id count]
+                             (or (nil? count) (= count (inferred-hydrogens document id))))
+                           [from to] counts)))))
+
+(defn- check-join-bonds [document from to]
+  (let [source (get-in document [:nodes from])
+        target (get-in document [:nodes to])
+        outgoing (incident-bonds document from)
+        incoming (incident-bonds document to)
+        touched #{[:nodes from] [:nodes to]}]
+    (when (or (some #(or (:mol-parity %) (:tetrahedral-order %)) [source target])
+              (some #(#{from to} (m/wedged-atom %)) (concat (vals outgoing) (vals incoming))))
+      (throw (ex-info "Join at an atom without assigned tetrahedral stereochemistry" {})))
+    (when (some #(and (#{:unsupported-chemistry :unsupported-mol} (:kind %))
+                      (or (nil? (:items %)) (some touched (:items %)))) (:warnings document))
+      (throw (ex-info "Resolve the source atom annotations before joining" {})))
+    (when (or (and (outgoing to) (not (m/plain-single-bond? (outgoing to))))
+              (some (fn [[neighbour bond]]
+                      (when-let [existing (incoming neighbour)]
+                        (not (and (m/plain-single-bond? bond) (m/plain-single-bond? existing)))))
+                    outgoing))
+      (throw (ex-info "The join would discard a multiple or stereochemical bond" {})))))
+
+(defn- merge-at-site [document from to {:keys [substitute? infer-charge?]}]
+  (check-join-bonds document from to)
+  (let [joined (m/join-atoms document from to)
+        added (- (m/bond-order joined to) (m/bond-order document to))
+        replaced (when substitute? (explicit-hydrogens-to-replace document to added))
+        charge (when infer-charge? (inferred-bond-charge document to added (or replaced 0)))
+        joined (cond-> (consume-hydrogens joined to (or replaced 0))
+                 charge (set-inferred-charge to charge))
+        node (get-in joined [:nodes to])
+        valences (or (m/allowed-valences node) (when (= :H (:elem node)) [1]))
+        order (+ (m/covalent-bond-order joined to) (or (:hydrogen-count node) 0) (m/radical-valence node))]
+    (when (and (seq valences) (> order (apply max valences)))
+      (throw (ex-info "The join would exceed the atom’s valence" {:atom to})))
+    (when (and (:abbreviation node) (not (abbreviations/replaceable? joined to)))
+      (throw (ex-info "Expand the abbreviation before adding more attachments" {:atom to})))
+    (drawing/reflow-imported-labels document joined #{to})))
+
+(defn drop-atom
+  "The dragged atom supplies the chemistry. Its destination supplies the position and bonds."
+  [document source target moving]
+  (let [a (get-in document [:nodes source])
+        b (get-in document [:nodes target])
+        delta (v/displacement (:pos a) (:pos b))
+        placed (if (= [0 0] delta) document (m/transform-selection document moving #(v/translate % delta)))
+        ;; Keep the host vertex for an ordinary skeletal join, including a spiro junction.
+        [discard vertex] (if (and (m/skeletal-carbon? a) (m/skeletal-carbon? b))
+                           [source target] [target source])
+        joined (merge-at-site (abbreviations/remove-shell placed discard) discard vertex
+                              {:substitute? true :infer-charge? true})]
+    {:document (mechanism-arrows/refit-merged-anchors document joined #{vertex}) :vertex vertex}))
+
+(defn join-atoms
+  "Share matching atoms for an explicit join or template placement, keeping the target ID."
+  [document from to & [moving]]
+  (let [source (get-in document [:nodes from])
+        target (get-in document [:nodes to])]
+    (when-not (and source target (not= from to))
+      (throw (ex-info "Choose two different atoms to join" {})))
+    (when-not (every? #(and (atoms/simple-label? %) (nil? (:abbreviation %))) [source target])
+      (throw (ex-info "Expand abbreviations or resolve display labels before joining atoms" {})))
+    (let [placeholder? (join-placeholder? document from)
+          bonded? (seq (m/incident-bonds document to))]
+      (when-not (or placeholder? (and (= (join-identity source) (join-identity target))
+                                      (compatible-join-hydrogens? document from to)))
+        (throw (ex-info "The atoms have different chemical properties" {:reason :incompatible-atoms})))
+      (let [component (m/component document from)
+            moving (or moving (if (component to) #{[:nodes from]} (m/molecular-items document component)))
+            offset (v/displacement (:pos source) (:pos target))
+            placed (m/transform-selection document moving #(v/translate % offset))
+            joined (merge-at-site placed from to {:substitute? (or (not placeholder?) bonded?)
+                                                  :infer-charge? (and placeholder? bonded?)})]
+        (mechanism-arrows/refit-merged-anchors document joined #{to})))))
 
 (defn- ring-attachment-charge [document id added]
   (inferred-bond-charge document id added (or (explicit-hydrogens-to-replace document id added) 0)))

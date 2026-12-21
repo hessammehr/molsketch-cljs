@@ -2242,19 +2242,21 @@
       (let [base (document element hydrogens direction)
             {joined :document :keys [ids]} (inspect base)
             moved (get-in joined [:nodes 3 :pos])]
-        (is (= [:nodes 2] (ids "shared")))
-        (is (= #{2 3 4} (set (keys (:nodes joined)))))
-        (is (= target (get-in joined [:nodes 2 :pos])))
+        (is (= [:nodes 1] (ids "shared")))
+        (is (= #{1 3 4} (set (keys (:nodes joined)))))
+        (is (= target (get-in joined [:nodes 1 :pos])))
         (is (= left (get-in joined [:nodes 4 :pos])))
-        (is (= (dec hydrogens) (get-in joined [:nodes 2 :hydrogen-count])))
+        (is (= (dec hydrogens) (m/hydrogens joined 1)))
         (is (< (abs (- length (v/distance target moved))) 1e-8))
         (if (= direction 180)
           (is (< (abs (- 120 (abs (v/signed-angle (- (v/angle (v/displacement target moved)) 180))))) 1e-8))
           (is (< (v/distance moved (v/translate target (v/rotate-degrees [length 0] direction))) 1e-8)))))
-    (is (thrown-with-msg? js/Error #"compatible attachment atoms"
-                          (inspect (assoc-in (document :O 1 180) [:nodes 1 :isotope] 18))))))
+    (let [isotopic (-> (document :O 1 180)
+                       (assoc-in [:nodes 1 :isotope] 18)
+                       (assoc-in [:nodes 4 :pos] (v/translate left [(- length) 0])))]
+      (is (= 18 (get-in (inspect isotopic) [:document :nodes 1 :isotope]))))))
 
-(deftest a-fitted-skeletal-endpoint-substitutes-the-hydrogen-on-a-written-amine
+(deftest a-fitted-skeletal-endpoint-replaces-a-written-amine
   (let [site [120 80]
         length (:bond-length m/default-style)
         fixed (v/translate site [(- length) 0])
@@ -2266,24 +2268,24 @@
                  (m/connect 1 3) (m/connect 2 4) (m/connect 2 5))
         command {:op "join" :from 1 :to 2 :fit true :id "shared"}
         {joined :document :keys [ids]} (agent/execute {:document base :ids {}} command)
-        target (get-in joined [:nodes 2])
+        vertex (get-in joined [:nodes 1])
         moved (get-in joined [:nodes 3 :pos])
         deuterium (-> base (update-in [:nodes 2] dissoc :hydrogen-count)
                       (assoc-in [:nodes 20] {:elem :H :isotope 2 :pos [120 94]})
                       (m/connect 2 20))
-        deuterated-cation (:document (agent/execute {:document deuterium} command))]
-    (is (= [:nodes 2] (ids "shared")))
-    (is (= #{3 4 5} (set (m/neighbours joined 2))))
-    (is (= {:pos site :elem :N :isotope 15 :hydrogen-count 0}
-           (select-keys target [:pos :elem :isotope :hydrogen-count])))
+        deuterated (:document (agent/execute {:document deuterium} command))]
+    (is (= [:nodes 1] (ids "shared")))
+    (is (= #{3 4 5} (set (m/neighbours joined 1))))
+    (is (= site (:pos vertex)))
+    (is (m/skeletal-carbon? vertex))
     (is (= (select-keys (:nodes base) [4 5]) (select-keys (:nodes joined) [4 5])))
     (is (< (v/distance moved (v/translate site (v/rotate-degrees [length 0] 60))) 1e-8))
     (is (= 0 (get-in (construction/join-atoms base 1 2) [:nodes 2 :hydrogen-count])))
-    (is (= 1 (get-in deuterated-cation [:nodes 2 :charge])))
-    (is (= #{3 4 5 20} (set (m/neighbours deuterated-cation 2))))
-    (is (= (get-in deuterium [:nodes 20]) (get-in deuterated-cation [:nodes 20])))))
+    (is (m/skeletal-carbon? (get-in deuterated [:nodes 1])))
+    (is (= #{3 4 5 20} (set (m/neighbours deuterated 1))))
+    (is (= (get-in deuterium [:nodes 20]) (get-in deuterated [:nodes 20])))))
 
-(deftest a-fitted-join-to-a-terminal-multiple-bond-keeps-the-receiving-atom
+(deftest a-fitted-join-retains-the-multiple-bond-and-the-dragged-element
   (let [length (:bond-length m/default-style)
         site [120 80]
         end (v/translate site [length 0])
@@ -2305,8 +2307,11 @@
         (is (= order (get-in joined [:bonds id :order])))
         (is (< (abs (- length (v/len moved))) 1e-8))
         (is (< (abs (- (if (= order 3) 180 120) (abs (v/angle moved)))) 1e-8))
-        (is (thrown-with-msg? js/Error #"compatible attachment atoms"
-                              (inspect (assoc-in base [:nodes 1 :elem] :N))))
+        (let [{nitrogen :document} (inspect (assoc-in base [:nodes 1 :elem] :N))]
+          (is (= :N (get-in nitrogen [:nodes 1 :elem])))
+          (is (= (when (= 3 order) 1) (get-in nitrogen [:nodes 1 :charge])))
+          (is (= #{1 4} (get-in nitrogen [:bonds id :nodes])))
+          (is (= order (get-in nitrogen [:bonds id :order]))))
         (is (thrown-with-msg? js/Error #"compatible attachment atoms"
                               (inspect (assoc-in base [:bonds id :query-order] :single-or-double))))
         (when (= 2 order)

@@ -93,6 +93,7 @@
      ["Toggle Bold in the bond editor" "B"]
      ["Place selected double strokes left / right / centre" "L / R / C"]
      ["Find structure" "⌘/Ctrl + F"]
+     ["Clear a hovered atom label, then delete the atom" "Delete / Backspace"]
      ["Delete the selection or highlighted item" "Delete / Backspace"]
      ["Switch to Eraser" "Shift + Delete"]
      ["Duplicate selection in clear space" "⌘/Ctrl + D"]

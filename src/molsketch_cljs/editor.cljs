@@ -3675,7 +3675,11 @@
                                                  (not (covering-object document pos [:nodes id])))
                                       :let [reachable? (terminal-join-reachable? terminal pos)
                                             fit-kind (when (and @fit? (not (@component id)))
-                                                       (templates/fitted-join-kind document anchor id))]
+                                                       (let [kind (templates/fitted-join-kind document anchor id)]
+                                                         ;; A loose label in reach needs only a local pivot.
+                                                         (when-not (and (= kind :isolated)
+                                                                        (or reachable? (:limits terminal)))
+                                                           kind)))]
                                       :when (or reachable? fit-kind)]
                                   [id reachable? fit-kind])))
           ;; The printed part being held leads when it reaches another atom.
@@ -3685,9 +3689,9 @@
           (or (when fit-kind (join-dragged-fragment document anchor target))
               (when reachable?
                 (try
-                  (let [joined (construction/join-atoms document anchor target selection)]
-                    (prepare-join document {:target target :document joined
-                                            :selection (m/molecular-items joined (m/component joined target))}))
+                  (let [{joined :document :keys [vertex]} (construction/drop-atom document anchor target selection)]
+                    (prepare-join document {:target target :vertex vertex :document joined
+                                            :selection (m/molecular-items joined (m/component joined vertex))}))
                   (catch :default error
                     (join-failure {:target target} error))))))))))
 
@@ -5997,7 +6001,17 @@
     state))
 
 (defn delete-items
-  ([state] (delete-items state (if (seq (:selection state)) (:selection state) (active-selection state))))
+  ([{:keys [selection hover gesture] :as state}]
+   (let [[kind id] hover
+         doc (document state)
+         node (get-in doc hover)]
+     (if (and (nil? gesture) (empty? selection) (= :nodes kind)
+              (seq (drawing/atom-runs doc id)) (atoms/labelled? node))
+       (-> state
+           (assoc :message "Label removed")
+           (commit (-> (abbreviations/remove-shell doc id)
+                       (m/edit-atom id (atoms/clear-label node)))))
+       (delete-items state (if (seq selection) selection (active-selection state))))))
   ([state items]
    (if (and (seq items) (nil? (:gesture state)))
      (-> (erase-items state (m/expand-selection (document state) items)

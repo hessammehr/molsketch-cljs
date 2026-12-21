@@ -389,6 +389,19 @@
       (seq style) (m/restyle style)
       (some? label-face) (set-typeface label-face inherited-font))))
 
+(defn labelled? [node]
+  (or (not= :C (:elem node :C)) (= :show (:label-visibility node))
+      (not (zero? (:charge node 0))) (pos? (:radical node 0))
+      (some node [:label :label-runs :mol-alias :abbreviation :generic-nickname :element-list
+                  :isotope :mass-difference :hydrogen-count])))
+
+(defn clear-label [node]
+  (-> (update-node node {:elem :C :label nil :label-visibility :auto :charge nil :isotope nil
+                         :radical nil :hydrogen-count nil :element-list nil :generic-nickname nil})
+      (as-> n (apply dissoc n label-cache))
+      (dissoc :abbreviation :abbreviation-axis :chemical-symbols :valence :mass-difference :mol-alias)
+      (assoc :replace-source-atom? true)))
+
 (defn choose-element [node element]
   (if (and (= element (:elem node :C)) (not (:abbreviation node)) (not (:mol-alias node)) (simple-label? node))
     node
