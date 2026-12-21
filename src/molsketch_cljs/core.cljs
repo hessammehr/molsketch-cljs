@@ -1711,9 +1711,9 @@
 
 (defn- highlighted-bond-primitives [shape colour]
   (let [highlight (fn [paint] (if (and paint (not= paint "none")) colour "none"))]
-    (for [[tag attributes :as primitive] (drawing/bond-primitives shape)]
-      (with-meta [tag (-> attributes (update :stroke highlight) (update :fill highlight))]
-        (meta primitive)))))
+    (map-indexed (fn [i [tag attributes]]
+                   ^{:key i} [tag (-> attributes (update :stroke highlight) (update :fill highlight))])
+                 (drawing/bond-primitives shape))))
 
 (defn bond-highlight [document id colour & [reveal?]]
   (when-let [shape (get (drawing/bond-artwork document (not reveal?)) id)]
@@ -4539,20 +4539,18 @@
     (finally (vreset! prepared nil))))
 
 (defn- save-submenu [{:keys [app-state] :as session} selection? artwork-note]
-  (let [chemdraw-stereobonds? (:chemdraw-stereobonds? @app-state)
-        save (fn [format]
+  (let [save (fn [format]
                (if (= :pdf format) (print! session selection?)
-                   (save! session format selection? chemdraw-stereobonds?)))]
+                   (save! session format selection? (:chemdraw-stereobonds? @app-state))))]
     [file-submenu (if selection? "Save selection" "Save")
      (for [[format label] save-formats
            :let [action (case format
                           :native (if selection? "Save selection as editable drawing" "Save editable drawing")
                           :pdf (if selection? "Print selection / PDF" "Print / PDF")
                           (str (if selection? "Save selection as " "Save ") label))]]
-       ^{:key format}
        (if (= format :svg)
-         [svg-drag-action session selection? action #(save :svg)]
-         [menu-action session label #(save format)
+         ^{:key format} [svg-drag-action session selection? action #(save :svg)]
+         ^{:key format} [menu-action session label #(save format)
           {:aria-label action :note (when (#{:cdx :cdxml} format) artwork-note)
            :title (when (and (= :native format) (not selection?)) "Save editable drawing (⌘/Ctrl-S)")}]))]))
 

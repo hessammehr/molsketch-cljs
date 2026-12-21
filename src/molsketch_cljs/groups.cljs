@@ -1,8 +1,15 @@
 (ns molsketch-cljs.groups
   (:require [clojure.set :as set]))
 
+;; Moving artwork changes its coordinates but retains the same group memberships.
+(defonce ^:private parent-indices (js/WeakMap.))
+
 (defn parent-index [groups]
-  (into {} (for [[id members] groups member members] [member [:groups id]])))
+  (if (empty? groups) {}
+    (or (.get parent-indices groups)
+        (let [parents (into {} (for [[id members] groups member members] [member [:groups id]]))]
+          (.set parent-indices groups parents)
+          parents))))
 
 (defn root [parents item]
   (loop [item item]

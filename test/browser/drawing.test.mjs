@@ -6361,6 +6361,32 @@ test("pivot one terminal bond clear of a neighbouring atom label", async t => {
   }
 });
 
+test("drag a molecule without printing editor state from the Save menus or bond highlights", async t => {
+  const { page, canvas, tool, point, drag, countBonds } = await drawing(t);
+  const warnings = [];
+  // In development, a missing key can print the entire undo history on every move.
+  page.on("console", message => {
+    if (["warning", "error"].includes(message.type()) && /unique .*key/.test(message.text())) {
+      warnings.push(message.text().slice(0, 140));
+    }
+  });
+  await tool("Bond");
+  await drag([225, 250], [261, 250]);
+  await drag([261, 250], [292, 268]);
+  await countBonds(2);
+  await tool("Select");
+  await page.mouse.move(...await point([243, 250]));
+  await canvas.locator("[data-bond-highlight]").waitFor({ state: "attached" });
+  await page.mouse.dblclick(...await point([243, 250]));
+  await canvas.locator("[data-transform-frame]").waitFor();
+  const before = await lineEnd(canvas, 0, 1);
+  await drag([243, 250], [393, 330]);
+  const after = await lineEnd(canvas, 0, 1);
+  near(after[0] - before[0], 150, 1);
+  near(after[1] - before[1], 80, 1);
+  assert.deepEqual(warnings, []);
+});
+
 test("drag an amine onto a chain vertex or a manually drawn branch tip", async t => {
   const { page, canvas, tools, tool, countBonds } = await drawing(t);
   const status = page.getByRole("status");
