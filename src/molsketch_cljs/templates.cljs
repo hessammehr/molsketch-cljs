@@ -449,7 +449,13 @@
                     (into [] (comp (map #(edge-points document %))
                                    (filter #(< (bridges/point-gap % start) reach))) (vals (:bonds document))))
         strokes (when clear? (fragment-strokes fragment (vals (:bonds fragment))))
-        host-directions (if (some? angle) [angle] (attachment-directions document target))
+        ;; A shared junction already supplies the bend. Align its open sector
+        ;; with the host bond instead of turning a chain end a second time.
+        host-directions (cond
+                          (some? angle) [angle]
+                          (and share? (next (m/neighbours fragment anchor)))
+                          [(construction/open-direction document target)]
+                          :else (attachment-directions document target))
         local-directions (cond
                            share? [(construction/open-direction fragment anchor)]
                            axis [(v/angle axis)]
@@ -532,9 +538,6 @@
       {:document joined :selection (conj selection [:bonds id]) :attachment id :atom target
        :replaced-hydrogens replaced})))
 
-(defn- ring-bond-at? [document atom bond]
-  (m/ring-path document atom (first (disj (:nodes bond) atom))))
-
 (defn- join-site? [document id]
   (let [node (get-in document [:nodes id])]
     (and (not-any? node [:attachment-point :mol-parity :tetrahedral-order :stereo-group])
@@ -548,14 +551,14 @@
 
 (defn fitted-join-kind [document source target]
   (let [bonds (m/incident-bonds document target)
-        incoming (m/incident-bonds document source)]
+        incoming (m/incident-bonds document source)
+        terminals? (= 1 (count bonds) (count incoming))]
     (when (and (or (seq bonds) (atoms/labelled? (get-in document [:nodes target])))
                (join-site? document target))
       (cond
         (empty? bonds) :isolated
-        (and (= 1 (count bonds) (count incoming))
-             (m/linear-continuation? (:order (first bonds)) (:order (first incoming)))) :linear
-        (and (not= :C (get-in document [:nodes source :elem] :C))
+        (and terminals? (m/linear-continuation? (:order (first bonds)) (:order (first incoming)))) :linear
+        (and terminals? (not= :C (get-in document [:nodes source :elem] :C))
              (= (get-in document [:nodes source :elem]) (get-in document [:nodes target :elem]))) :matching
         :else :ordinary))))
 
@@ -582,11 +585,8 @@
                     (require-visible-attachment! joined (construction/edge-id joined vertex end) vertex))
                   (cond-> placement
                     (seq captions) (update :document #(analysis/reconcile-captions document % captions)))))
-        original-angle-priority (when (and (#{:matching :isolated} kind)
-                                           (not-any? (partial ring-bond-at? stationary target)
-                                                     (m/incident-bonds stationary target)))
-                                  :first)
-        options (cond-> {:turn 0 :clear? true :share? true :original-angle-priority original-angle-priority}
+        options (cond-> {:turn 0 :clear? true :share? true}
+                  (#{:matching :isolated} kind) (assoc :original-angle-priority :first)
                   ;; A formula can widen when the two components become one molecule.
                   (seq captions) (assoc :place place)
                   (= kind :linear) (assoc :angle (construction/open-direction stationary target)))

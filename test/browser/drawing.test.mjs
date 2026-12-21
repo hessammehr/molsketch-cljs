@@ -6591,6 +6591,47 @@ test("fit a nearby carbon fragment onto a manually drawn branch tip", async t =>
   }
 });
 
+test("butane and benzene give a radial propyl bond in either drag direction", async t => {
+  const { page, canvas, tools, tool, click, point, drag, countBonds } = await drawing(t);
+  const chain = [[215, 280], [246, 262], [277, 280], [308, 262]];
+  await tool("Bond");
+  for (let i = 1; i < chain.length; i++) await drag(chain[i - 1], chain[i]);
+  await tool("Benzene");
+  await click(580, 280);
+  await countBonds(9);
+  await tool("Select");
+
+  const ring = await point([544, 280]);
+  const tip = await lineEnd(canvas, 2, 2);
+  const before = await lineGeometry(canvas);
+  for (const [from, to] of [[ring, tip], [tip, ring]]) {
+    await page.mouse.move(...from);
+    await page.mouse.down();
+    await page.mouse.move(...to, { steps: 8 });
+    await canvas.locator('[data-atom-join="ready"]').waitFor();
+    const preview = await lineGeometry(canvas);
+    await page.mouse.up();
+    await page.getByRole("status").getByText("Atoms joined", { exact: true }).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), preview);
+    await screenshot(page, from === ring ? "benzene-onto-butane.png" : "butane-onto-benzene.png");
+    const save = format => saveChainFixture(page, tools, "propylbenzene", format);
+    assert.equal((await save("smiles")).buffer.toString().trim(), "CCCc1ccccc1");
+    const xml = new DOMParser().parseFromString((await save("cdxml")).buffer.toString(), "application/xml");
+    const atoms = new Map(Array.from(xml.getElementsByTagName("n"), node =>
+      [node.getAttribute("id"), node.getAttribute("p").split(" ").map(Number)]));
+    const bonds = Array.from(xml.getElementsByTagName("b"), b => [b.getAttribute("B"), b.getAttribute("E")]);
+    const [id, [x, y]] = [...atoms].find(([id]) => bonds.filter(edge => edge.includes(id)).length === 3);
+    const angles = bonds.filter(edge => edge.includes(id)).map(edge => {
+      const [a, b] = atoms.get(edge.find(end => end !== id));
+      return Math.atan2(b - y, a - x) * 180 / Math.PI;
+    }).sort((a, b) => a - b);
+    for (let i = 0; i < 3; i++) near((angles[(i + 1) % 3] - angles[i] + 360) % 360, 120, 0.05);
+    await canvas.press("ControlOrMeta+z");
+    await page.getByRole("status").getByText("Undone", { exact: true }).waitFor();
+    assert.deepEqual(await lineGeometry(canvas), before);
+  }
+});
+
 test("fit two drawn rings into a visible spiro join from their vertices", async t => {
   const { page, canvas, tools, tool, click, point, countBonds } = await drawing(t);
   const status = page.getByRole("status");

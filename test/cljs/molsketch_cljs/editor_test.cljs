@@ -1067,6 +1067,24 @@
       (is (= [200 80] (get-in result [:nodes 1 :pos])))
       (is (= base (e/document (e/undo released)))))))
 
+(deftest sharing-a-ring-vertex-with-a-chain-tip-bisects-the-exterior-angle
+  (doseq [size (range 3 9)
+          angle [0 37 150]]
+    (let [{chain :atoms chain-doc :document} (construction/chain m/blank {:at [80 80] :bonds 3 :angle angle})
+          {ring :atoms base :document} (construction/ring chain-doc {:at [240 80] :size size :angle 25})
+          [tip neighbour] chain
+          [site next-site] ring
+          expected (+ 90 (/ 180 size))]
+      (doseq [[from to] [[site tip] [tip site]]]
+        (let [{joined :document :keys [vertex]} (templates/fit-atom-join base from to)
+              position #(get-in joined [:nodes % :pos])
+              direction #(v/angle (v/displacement (position vertex) (position %)))]
+          (is (= (get-in base [:nodes to :pos]) (position vertex)))
+          (is (= #{neighbour next-site (peek ring)} (m/neighbours joined vertex)))
+          (doseq [adjacent [next-site (peek ring)]]
+            (let [actual (abs (v/signed-angle (- (direction adjacent) (direction neighbour))))]
+              (is (< (abs (- actual expected)) 1e-6) (str size "-ring, " from " onto " to)))))))))
+
 (deftest a-drop-can-share-an-internal-alkene-carbon
   (let [base (-> (assoc m/blank :nodes {1 {:pos [40 80]} 2 {:pos [40 116]}
                                         3 {:pos [200 80]} 4 {:pos [236 80]} 5 {:pos [182 111]}})
