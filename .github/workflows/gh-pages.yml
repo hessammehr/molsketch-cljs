@@ -2,70 +2,70 @@ name: Deploy to GitHub Pages
 
 on:
   push:
-    branches:
-      - master
+    branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: 'pages'
+  group: pages-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '20'
-
-      - name: Install dependencies
-        run: npm ci
-    
-      - name: Install Java
-        uses: actions/setup-java@v4
+          # Match the runtime used to produce the exact SVG baselines.
+          node-version: '26'
+          cache: npm
+      - uses: actions/setup-java@v6
         with:
           java-version: '21'
-          distribution: 'temurin'
+          distribution: temurin
 
-      - name: Install Clojure CLI
-        uses: DeLaGuardo/setup-clojure@13.2
-        with:
-          cli: latest
-
+      - run: npm ci
       - name: Test molecular operations and file formats
         run: npm test
 
       - name: Retain rendering comparisons
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drawing-regressions
           path: |
             target/visual-regressions/
             test/fixtures/
 
-      - name: Build with shadow-cljs
+      - name: Build the standalone editor
         run: npm run build
 
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@v3
+      - name: Prepare the Pages site
+        if: github.ref == 'refs/heads/master'
+        run: |
+          cd resources/public
+          test -s js/compiled/main.js
+          sed -i -e "s|js/compiled/main.js|&?v=$GITHUB_SHA|" -e "s|css/style.css|&?v=$GITHUB_SHA|" index.html
+
+      - uses: actions/upload-pages-artifact@v5
+        if: github.ref == 'refs/heads/master'
         with:
-          path: ./resources/public
+          path: resources/public
 
   deploy:
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/master'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - id: deployment
+        uses: actions/deploy-pages@v5

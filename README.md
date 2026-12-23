@@ -2,7 +2,7 @@
 
 A browser-based, keyboard-driven chemical drawing workspace in ClojureScript.
 
-[Try the published app](https://hessammehr.github.io/molsketch-cljs/) (the published version may lag local development).
+[Open Molsketch](https://hessammehr.github.io/molsketch-cljs/)
 
 ![The Molsketch editor showing a Williamson ether synthesis with curved electron-flow arrows above pastel ring fills on 20-hydroxyecdysone and kanamycin A.](screenshot.png)
 
@@ -23,7 +23,7 @@ Hover over a toolbar icon for its name and shortcut. Press **?** to search short
 
 ## Development
 
-Install Node.js and a JDK, then:
+Install Node.js 26 and a JDK, then:
 
 ~~~sh
 npm ci
