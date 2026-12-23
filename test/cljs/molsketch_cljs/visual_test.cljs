@@ -13,10 +13,27 @@
             [molsketch-cljs.symbols :as symbols]
             [molsketch-cljs.util :as v]
             [reagent.dom.server :as server]
-            ["fs" :as fs]
-            ["crypto" :as crypto]))
+            ["fs" :as fs]))
 
-(defn digest [source] (.digest (.update (crypto/createHash "sha256") source) "hex"))
+(defn comparable-artwork [svg]
+  ;; Linux and macOS can differ in the last bits of a coordinate. Round only
+  ;; geometry in the comparison, keeping the saved SVG and fixtures untouched.
+  (str/replace svg
+               #"( (?:viewBox|width|height|d|points|transform|[xy][12]?|c[xy]|r[xy]?)=\")([^\"]*)\"(?=[^<>]*>)"
+               (fn [[_ prefix value]]
+                 (str prefix
+                      (str/replace value #"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?"
+                                   #(.toFixed (js/Number %) 10))
+                      "\""))))
+
+(deftest artwork-comparison-preserves-visible-changes
+  (let [svg "<svg><path d=\"M 1 2 L 231.84159443459842 4\" stroke-width=\"1.1\"/><text>1.1</text></svg>"
+        matches? #(= (comparable-artwork svg) (comparable-artwork %))]
+    (is (matches? (str/replace svg "231.84159443459842" "231.84159443459845")))
+    (is (not (matches? (str/replace svg "231.84159443459842" "231.84159444"))))
+    (is (not (matches? (str/replace svg " L " " M "))))
+    (is (not (matches? (str/replace svg ">1.1<" ">1.100000000001<"))))
+    (is (not (matches? (str/replace svg "width=\"1.1\"" "width=\"1.100000000001\""))))))
 
 (deftest native-atom-joins-retain-the-shared-element-and-separated-arms
   (let [relative (fn [document]
@@ -237,9 +254,10 @@
   (let [actual (fixtures/artwork document)]
     (fixtures/output! id actual)
     (let [expected (fs/readFileSync (str fixtures/fixture-root "expected/" id ".svg") "utf8")
+          matches? (or (= expected actual) (= (comparable-artwork expected) (comparable-artwork actual)))
           restored (svg/read (svg/write document))
           binary (-> document chemdraw/write cdx/write cdx/read chemdraw/read)]
-      (is (= (digest expected) (digest actual)) (str id ": render changed; inspect " fixtures/actual-root "index.html"))
+      (is matches? (str id ": render changed; inspect " fixtures/actual-root "index.html"))
       (is (not (re-find #"NaN|Infinity" actual)) (str id ": invalid geometry"))
       (is (str/starts-with? (server/render-to-static-markup [:svg (drawing/structure document)]) "<svg")
           (str id ": canvas markup"))
